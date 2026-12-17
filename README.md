@@ -18,7 +18,12 @@ implementations, and its `schema_version` bumped, together.
 ## Planned
 
 - **Rolling series**: live data arriving while the series is plotted, with the
-  pyramid extended as samples come in rather than rebuilt.
+  pyramid extended as samples come in rather than rebuilt. Proposed design:
+  [doc/rolling-series.md](doc/rolling-series.md).
+- **seriessource**: a separate package, beside this one, that describes source
+  recordings (HDF5, raw, CSV, logs that grow) for lightspeed and other tools,
+  read from scratch or incrementally. Proposed design:
+  [doc/seriessource.md](doc/seriessource.md).
 
 ## Python
 
