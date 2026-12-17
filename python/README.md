@@ -26,6 +26,7 @@ The PyPI name is `lightspeed-series`; the import name is `lightspeed`.
 | Module | Needs | What it does |
 |---|---|---|
 | `lightspeed` (`cache`, `query`) | numpy, h5py | Builds and opens caches; `query_range` returns the buckets (or raw samples) for an x range |
+| `lightspeed.pieces` | numpy, h5py | `SeriesPiece` and `PiecewiseView`: parts of series, followed as one; `pyramid_in_memory` |
 | `lightspeed.view` | numpy, h5py | What to draw: `SeriesView` follows a series through pans and zooms and returns a `Frame` for each view |
 | `lightspeed.mpl` | matplotlib (`[mpl]`) | Draws frames with matplotlib: `ZoomSync`, `plot_envelope` |
 
@@ -50,6 +51,28 @@ plt.show()
 sync.disconnect()
 close_cache(handle)
 ```
+
+### In pieces
+
+`plot_pieces` draws parts of one or more series as one line, each placed on
+the axis by itself: a recording with gaps, or the parts of a series within
+some windows. The pieces of one array share its pyramid, so cutting it up or
+moving a part along the axis builds nothing.
+
+```python
+from lightspeed import SeriesPiece
+from lightspeed.mpl import plot_pieces
+
+source = spec.open_y()
+plot_pieces(ax, [
+    SeriesPiece(handle, source, rows=(0, 5_000_000), x0=0.0, dx=0.001),
+    SeriesPiece(handle, source, rows=(9_000_000, 9_200_000), x0=6000.0, dx=0.001),
+])
+```
+
+A piece can be given its own `x` array in place of `x0` and `dx`.
+`pyramid_in_memory(values)` gives the `(handle, source)` of an array that is
+not in a file. Without matplotlib, `PiecewiseView` gives the frames.
 
 `examples/demo.py` builds a 20-million-sample source and zooms into it.
 

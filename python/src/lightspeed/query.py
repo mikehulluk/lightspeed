@@ -53,8 +53,15 @@ def query_range(
     x_end: float,
     target_buckets: int,
     *,
+    rows: tuple[int, int] | None = None,
     timing: TimingProbeLike | None = None,
 ) -> QueryResult:
+    """The samples from `x_start` to `x_end`, reduced to about `target_buckets` buckets.
+
+    With `rows`, only the samples from the first row up to (not including) the
+    second are seen. A cached bucket that also holds samples outside them is
+    worked out again from the samples inside.
+    """
     if target_buckets <= 0:
         raise UnsupportedQueryError("target_buckets must be positive")
     if x_start > x_end:
@@ -63,8 +70,9 @@ def query_range(
     start = timing.start() if timing is not None else None
 
     i0, i1 = sample_index_range_for_x(handle, spec, x_start, x_end)
-    i0 = max(0, i0)
-    i1 = min(handle.source_length, i1)
+    first_row, stop_row = rows if rows is not None else (0, handle.source_length)
+    i0 = max(0, first_row, i0)
+    i1 = min(handle.source_length, stop_row, i1)
     if i0 >= i1:
         empty = np.array([], dtype=MINMAX_DTYPE)
         result = QueryResult(
@@ -99,6 +107,16 @@ def query_range(
                 centers = (np.arange(bucket_id0, bucket_id1, dtype=np.float64) + 0.5) * bucket_width
                 x = spec.x_of_coord(centers)
 
+            if rows is not None:
+                for position in sorted({0, bucket_id1 - bucket_id0 - 1}):
+                    bucket_start = (bucket_id0 + position) * bucket_width
+                    bucket_stop = bucket_start + bucket_width
+                    start_row, end_row = max(bucket_start, first_row), min(bucket_stop, stop_row)
+                    if (start_row, end_row) != (bucket_start, bucket_stop):
+                        x[position], y_min[position], y_max[position], missing[position] = summarise_rows(
+                            handle, spec, start_row, end_row
+                        )
+
             fields = _without_skipped(
                 {"x": x, "y_min": y_min, "y_max": y_max, "missing": missing}, ~_skipped_buckets(y_min, missing)
             )
@@ -121,6 +139,47 @@ def query_range(
         )
 
     return result
+
+
+def summarise_rows(handle: CacheHandle, spec: SourceSpec, start: int, stop: int) -> tuple[float, float, float, int]:
+    """(x, y_min, y_max, missing) of some rows as one bucket.
+
+    Whole chunks are taken from level 0, so at most two chunks of samples are read.
+    """
+    chunk = handle.chunk_size
+    first_chunk, stop_chunk = -(-start // chunk), stop // chunk
+    if first_chunk < stop_chunk:
+        raw_ranges = [(start, first_chunk * chunk), (stop_chunk * chunk, stop)]
+    else:
+        raw_ranges = [(start, stop)]
+
+    parts = [_raw_fallback(handle, spec, a, b, 1) for a, b in raw_ranges if a < b]
+    lows = [part.y_min for part in parts]
+    highs = [part.y_max for part in parts]
+    masks = [part.missing for part in parts]
+    if first_chunk < stop_chunk:
+        group = handle.level_group(0)
+        lows.append(np.asarray(group["y_min"][first_chunk:stop_chunk]))
+        highs.append(np.asarray(group["y_max"][first_chunk:stop_chunk]))
+        masks.append(np.asarray(group["missing"][first_chunk:stop_chunk]))
+    low, high = np.concatenate(lows), np.concatenate(highs)
+
+    if handle.irregular_x:
+        x_array = spec.open_x()
+        assert x_array is not None
+        try:
+            first_x, last_x = x_array.read_range(start, start + 1)[0], x_array.read_range(stop - 1, stop)[0]
+        finally:
+            x_array.close()
+        x = spec.x_of_coord((float(first_x) + float(last_x)) / 2.0)
+    else:
+        x = spec.x_of_coord((start + stop) / 2.0)
+    return (
+        float(x),
+        float(np.fmin.reduce(low)) if low.size else np.nan,
+        float(np.fmax.reduce(high)) if high.size else np.nan,
+        int(np.bitwise_or.reduce(np.concatenate(masks))) if masks else 0,
+    )
 
 
 def _raw_fallback(
@@ -176,6 +235,8 @@ def _raw_fallback(
     else:
         n_buckets = y_min.shape[0]
         bucket_centers = (np.arange(n_buckets, dtype=np.float64) + 0.5) * bucket_width
+        # The last bucket can be shorter than the others.
+        bucket_centers[-1] = ((n_buckets - 1) * bucket_width + sample_count) / 2.0
         bucket_x = spec.x_of_coord(i0 + bucket_centers)
 
     fields = _without_skipped(
