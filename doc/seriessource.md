@@ -596,11 +596,10 @@ seriessource directly, and on lightspeed only for plots, as now.
 
 ## 10. Open questions
 
-1. **Delay for rolling recordings.** A reader sees rows once their part is
-   listed: `part_seconds` behind. Is a few seconds enough? If not, a part
-   could also be read while written, through HDF5's single-writer,
-   multiple-reader mode; that breaks "never read what is being written" and
-   would be a later, separate reader.
+1. **Delay for rolling recordings:** settled (2026-12-17), not a concern.
+   It arises only for recordings written by `RollingWriter`, whose rows a
+   reader sees once their part is written, `part_seconds` later. Logs from
+   another process have none: every complete line is read when a reader asks.
 2. **Who writes rolling recordings?** `RollingWriter` assumes the recording
    program can call Python, or that a separate program follows its output.
    What writes the real data?
