@@ -72,11 +72,63 @@ class SelfFile:
 
 SELF = SelfFile()
 
-File = Union[Path, Url, SelfFile]
+# The extension each kind of document is saved with, so a tool can tell
+# them apart before opening one (section 4.3). JSON inside.
+EXTENSIONS = {"recording": ".ssrec", "template": ".sstemplate", "followerState": ".ssfollow"}
+
+
+def document_kind(path: str) -> str:
+    """The kind of document a path's extension names, or SpecError."""
+    ext = os.path.splitext(path)[1]
+    for kind, known in EXTENSIONS.items():
+        if ext == known:
+            return kind
+    raise SpecError(f"{path} is not a seriessource document: their names end in "
+                    + ", ".join(f"{e} ({k})" for k, e in EXTENSIONS.items()))
+
+
+def require_extension(path: str, kind: str, what: str) -> None:
+    if os.path.splitext(path)[1] != EXTENSIONS[kind]:
+        raise SpecError(f"{what} is saved with a name ending in {EXTENSIONS[kind]}, not {os.path.basename(path)!r}")
+
+
+_PATTERN = re.compile(r"^(\{file\}|\{dir\}/)")
+
+
+@dataclass(frozen=True)
+class FilePattern:
+    """A file named after a template's matched file (section 8): `{file}` its
+    absolute path, `{dir}` its folder, `{stem}` its name without its last
+    extension. It begins with `{file}` or `{dir}/`. Only templates hold
+    patterns; `scan` fills them in."""
+
+    pattern: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.pattern, str) or not _PATTERN.match(self.pattern):
+            raise SpecError(f"a file pattern begins with {{file}} or {{dir}}/, not {self.pattern!r}")
+        rest = re.sub(r"\{(file|dir|stem)\}", "", self.pattern)
+        if "{" in rest or "}" in rest:
+            raise SpecError(f"a file pattern holds {{file}}, {{dir}} and {{stem}}, and no other braces: "
+                            f"{self.pattern!r}")
+
+    def fill(self, matched: str) -> "Path":
+        """The file this pattern names for the matched file."""
+        folder, name = os.path.split(matched)
+        stem = os.path.splitext(name)[0]
+        return Path(self.pattern.replace("{file}", matched).replace("{dir}", folder).replace("{stem}", stem))
+
+    def __str__(self) -> str:
+        return self.pattern
+
+
+FILE = FilePattern("{file}")
+
+File = Union[Path, Url, SelfFile, FilePattern]
 
 
 def as_file(file: File | str | os.PathLike[str]) -> File:
-    if isinstance(file, (Path, Url, SelfFile)):
+    if isinstance(file, (Path, Url, SelfFile, FilePattern)):
         return file
     if isinstance(file, (str, os.PathLike)):
         return Path(file)
@@ -99,6 +151,8 @@ def file_to_json(
     JSON goes in) where they can be; the file `self_path` is written as self."""
     if isinstance(file, SelfFile):
         return {"kind": "self"}
+    if isinstance(file, FilePattern):
+        return {"kind": "pattern", "pattern": file.pattern}
     if isinstance(file, Url):
         return {"kind": "url", "url": file.url, "sha256": file.sha256, "sizeBytes": file.size_bytes}
     if self_path is not None and os.path.abspath(os.fspath(self_path)) == file.path:
@@ -115,7 +169,8 @@ def _field(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
     return value
 
 
-_FIELDS = {"path": {"kind", "path"}, "url": {"kind", "url", "sha256", "sizeBytes"}, "self": {"kind"}}
+_FIELDS = {"path": {"kind", "path"}, "url": {"kind", "url", "sha256", "sizeBytes"}, "self": {"kind"},
+           "pattern": {"kind", "pattern"}}
 _DRIVE = re.compile(r"^[A-Za-z]:[/\\]")
 
 
@@ -142,4 +197,6 @@ def file_from_json(
         return Url(_field(obj, "url", str, "file"), _field(obj, "sha256", str, "file"), _field(obj, "sizeBytes", int, "file"))
     if kind == "self":
         return Path(self_path) if self_path is not None else SELF
-    raise SpecError(f"a file's kind is path, url or self, not {kind!r}")
+    if kind == "pattern":
+        return FilePattern(_field(obj, "pattern", str, "file"))
+    raise SpecError(f"a file's kind is path, url, self or pattern, not {kind!r}")

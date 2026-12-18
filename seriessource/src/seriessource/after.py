@@ -119,23 +119,32 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
                 old = previous.table(table.name)
             except KeyError:
                 raise SpecError(f"previous has no table {table.name!r}") from None
-            if old.columns != table.columns or old.index.identity_json() != table.index.identity_json():
+            # Columns as dataSha256 sees them: a label or unit may change.
+            if [c.identity_json() for c in old.columns] != [c.identity_json() for c in table.columns] or \
+                    old.index.identity_json() != table.index.identity_json():
                 raise SpecError(f"table {table.name!r} has other columns or another index than in previous")
-            if (old.first_position or 0) != (table.first_position or 0):
-                raise SourceRewrittenError(f"table {table.name!r} begins at position {table.first_position or 0}, "
-                                           f"not {old.first_position or 0} as before")
-            if len(old.parts) > len(table.parts):
-                raise SourceRewrittenError(f"table {table.name!r} has fewer parts than before")
             reader = old_reading.table(table.name)
             counts = [reader.count(n) for n in range(len(old.parts))]
             position = (old.first_position or 0) + sum(counts)
+            # Parts of previous wholly before spec's firstPosition were dropped
+            # (drop: "oldest"); the rest must be a prefix of spec (section 10).
+            begins, reached, dropped = table.first_position or 0, old.first_position or 0, 0
+            while dropped < len(old.parts) and reached < begins:
+                reached += counts[dropped]
+                dropped += 1
+            if reached != begins:
+                raise SourceRewrittenError(f"table {table.name!r} begins at position {begins}, which is not where a "
+                                           "part read before begins")
+            olds, counts = old.parts[dropped:], counts[dropped:]
+            if len(olds) > len(table.parts):
+                raise SourceRewrittenError(f"table {table.name!r} has fewer parts than before")
             parts: list[Part] = []
-            if old.parts:
-                last = len(old.parts) - 1
+            if olds:
+                last = len(olds) - 1
                 for number in range(last):
-                    if not _same_part(old.parts[number], table.parts[number]):
+                    if not _same_part(olds[number], table.parts[number]):
                         raise SourceRewrittenError(f"table {table.name!r}, part {number} is not what it was")
-                old_part, new_part = old.parts[last], table.parts[last]
+                old_part, new_part = olds[last], table.parts[last]
                 where = f"table {table.name!r}, part {last}"
                 if (old_part.start, old_part.start_row) != (new_part.start, new_part.start_row) or \
                         [(k, n) for k, n, _ in old_part.all_arrays()] != [(k, n) for k, n, _ in new_part.all_arrays()]:
@@ -158,11 +167,11 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
                 if rest.known_count() != 0:
                     parts.append(rest)
                     checks.append((table.name, last, before))
-                elif len(table.parts) > len(old.parts):
+                elif len(table.parts) > len(olds):
                     checks.append((table.name, last + 1, 0))
-            elif table.parts:
+            elif table.parts and not dropped:
                 checks.append((table.name, 0, 0))
-            parts.extend(table.parts[len(old.parts):])
+            parts.extend(table.parts[len(olds):])
             tables.append(replace(table, parts=parts, first_position=position))
     _check_order(spec, checks)
     return replace(spec, tables=tables)

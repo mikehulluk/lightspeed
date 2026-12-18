@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as folder:
     # checked() hashes every block and writes rowCount: from now on the same
     # values are read every time, or reading raises.
     spec = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms", units={"force": "mN"}).checked()
-    spec.save(folder / "lab" / "run.recording.json")   # written in one step; paths relative
+    spec.save(folder / "lab" / "run.ssrec")   # written in one step; paths relative
 
     data = spec.identity()            # dataSha256: what the values are, never where
     print(data)
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as folder:
     # Move the folder: loaded again, same identity (and same contentSha256,
     # since paths are saved relative).
     shutil.move(folder / "lab", folder / "archive")
-    moved = ss.load(folder / "archive" / "run.recording.json")
+    moved = ss.load(folder / "archive" / "run.ssrec")
     print(moved.identity() == data)                                       # True
     print(moved.content_sha256() == spec.content_sha256(base=folder / "lab"))  # True
 

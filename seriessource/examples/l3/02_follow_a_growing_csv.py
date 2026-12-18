@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
                                  "force": ss.CsvColumn(ss.FILE, "Force (N)")}))])
 
     total = 0.0
-    state = folder / "sum.state.json"                       # beside the output it describes
+    state = folder / "sum.ssfollow"                       # beside the output it describes
     for run, rows in enumerate([range(0, 3), range(3, 5), range(5, 9)]):
         with open(log, "a") as out:                         # the logger writes more
             out.writelines(f"{i * 0.1:.1f},{i}\n" for i in rows)

@@ -27,6 +27,7 @@ from .arrays import (
 from .canonical import digest
 from .csvarrays import CsvColumn
 from .errors import SourceChangedError, SpecError
+from .files import EXTENSIONS, FilePattern, document_kind, require_extension
 from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
 
 VERSION = 1
@@ -518,6 +519,10 @@ class RecordingSpec:
         for table in tables:
             for number, part in enumerate(table.parts):
                 where = f"table {table.name!r}, part {number}"
+                for kind, name, array in part.all_arrays():
+                    if isinstance(array.file, FilePattern):
+                        raise SpecError(f"{where}, {kind}[{name!r}] names a file pattern ({array.file}), which only "
+                                        "a template holds: scan the template for a spec")
                 if part.status and self.status_codes is None:
                     raise SpecError(f"{where} gives status, so the recording lists what its codes mean "
                                     "(status_codes, such as ss.VALID_INVALID)")
@@ -599,6 +604,7 @@ class RecordingSpec:
         """Writes the JSON form, paths relative to its folder, replacing the
         file in one step."""
         path = os.path.abspath(os.fspath(path))
+        require_extension(path, "recording", "a RecordingSpec")
         folder = os.path.dirname(path)
         text = json.dumps(self.to_json(base=folder), indent=1, ensure_ascii=False) + "\n"
         handle, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
@@ -740,9 +746,11 @@ def _count_of(arrays: Mapping[tuple[str, str], ArraySpec], where: str) -> int:
     return next(iter(counts.values())) if counts else 0
 
 
-def load(path: str | os.PathLike[str]) -> RecordingSpec:
-    """A saved spec, paths taken from its folder."""
+def load(path: str | os.PathLike[str]) -> Any:
+    """A saved spec or template, paths taken from its folder; or a
+    follower's state file, whose spec it gives (section 11.1)."""
     path = os.path.abspath(os.fspath(path))
+    named = document_kind(path)  # before opening: a name that is not ours explodes at once
     try:
         with open(path, encoding="utf-8") as handle:
             obj = json.load(handle)
@@ -752,8 +760,18 @@ def load(path: str | os.PathLike[str]) -> RecordingSpec:
         raise _os_error(path, error, "read") from error
     except ValueError as error:
         raise SpecError(f"{path} is not JSON: {error}") from None
-    if isinstance(obj, dict) and obj.get("kind") == "template":
-        raise SpecError(f"{path} holds a template, which this version does not read yet (step 4)")
+    kind = obj.get("kind") if isinstance(obj, dict) else None
+    if kind != named:
+        raise SpecError(f"{path} is named as a {named} ({EXTENSIONS[named]}) but holds "
+                        + (f"a {kind}" if isinstance(kind, str) else "no seriessource document"))
+    if kind == "template":
+        from .templates import RecordingSpecTemplate
+
+        return RecordingSpecTemplate.from_json(obj, base=os.path.dirname(path))
+    if kind == "followerState":
+        from .templates import _state_spec
+
+        return _state_spec(obj, path)
     return RecordingSpec.from_json(obj, base=os.path.dirname(path))
 
 

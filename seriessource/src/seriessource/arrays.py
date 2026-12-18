@@ -21,7 +21,7 @@ import numpy as np
 from . import fetching as _fetching
 from .canonical import digest
 from .errors import Error, SourceChangedError, SourceMissingError, SpecError
-from .files import File, Path, SelfFile, Url, as_file, file_from_json, file_to_json
+from .files import File, FilePattern, Path, SelfFile, Url, as_file, file_from_json, file_to_json
 from .hashing import BLOCK_ROWS, hash_values, type_name
 
 
@@ -277,6 +277,8 @@ class ArraySpec:
         return {"rows": list(self.rows)} if self.rows is not None else {}
 
     def _local_path(self) -> str:
+        if isinstance(self.file, FilePattern):
+            raise SpecError(f"{self.file} is a template's file pattern, filled in when the template is scanned")
         if isinstance(self.file, SelfFile):
             raise SpecError("this spec names the file holding it, which is not known here: load it from that file")
         if isinstance(self.file, Url):

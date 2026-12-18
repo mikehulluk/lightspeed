@@ -709,6 +709,11 @@ class CsvShare:
             return found
 
 
+class _IncompleteHeader(SourceChangedError):
+    """A CSV's header lines are not all there yet: a file still being
+    started (section 9)."""
+
+
 class _CsvCore(_Core):
     """Reads one column of a CSV: rows are the file's records after its
     header; block k is records 65,536·k onwards."""
@@ -806,7 +811,7 @@ class _CsvCore(_Core):
             for _ in range(count):
                 stop = data.find(b"\n", pos)
                 if stop < 0:
-                    raise SourceChangedError(f"{self.path} ends before its {what} ({count} lines)")
+                    raise _IncompleteHeader(f"{self.path} ends before its {what} ({count} lines)")
                 pos = stop + 1
 
         skip_lines(fmt["skip_lines"], "lines before the header")
@@ -814,8 +819,9 @@ class _CsvCore(_Core):
         if fmt["header"]:
             ends, _ = _record_ends(data[pos:], self._parser.quote_byte, False)
             if ends.size == 0:
-                raise SourceChangedError(f"{self.path}'s header line has no line end"
-                                         + (" within 16 MB" if limit < self._size else ""))
+                if limit < self._size:
+                    raise SourceChangedError(f"{self.path}'s header line has no line end within 16 MB")
+                raise _IncompleteHeader(f"{self.path}'s header line has no line end")
             line = data[pos:pos + int(ends[0])]
             try:
                 (names,), _ = self._parser.records(line, literal=True)

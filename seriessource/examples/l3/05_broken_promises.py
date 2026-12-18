@@ -65,6 +65,6 @@ with tempfile.TemporaryDirectory() as folder:
         print("append:", error)            # run-0.csv is new, but sorts before run-2.csv, already read
 
     # To start again, follow from scratch (and rebuild the output).
-    state = folder / "out.state.json"
+    state = folder / "out.ssfollow"
     with growing.follow(state=state, from_scratch=True) as new:
         print(new.from_scratch, new.reason)               # True asked

@@ -3,7 +3,8 @@
 Built so far (doc/seriessource.md, section 16): level-1 specs for
 HDF5, `.npy` and raw binary files (step 1) and CSV columns (step 2), with
 block checks, extents, the checks made at every open, and downloads of
-`https` files; level-2 `RecordingSpec`s, read lazily, with helpers (step 3).
+`https` files; level-2 `RecordingSpec`s, read lazily, with helpers (step 3); level-3
+templates, scanned and followed (step 4).
 """
 
 from .arrays import (
@@ -32,11 +33,12 @@ from .errors import (
     SourceRewrittenError,
     SpecError,
 )
-from .files import SELF, Path, SelfFile, Url
+from .files import EXTENSIONS, FILE, SELF, FilePattern, Path, SelfFile, Url
 from .hashing import BLOCK_ROWS
 from .helpers import from_csv, from_hdf5, from_npy, from_raw
 from .reading import ColumnSource, PartReader, Recording, TableReader
 from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, load
+from .templates import Follow, Glob, RecordingSpecTemplate, TableTemplate
 from .timeindex import (
     IrregularArray,
     IrregularCalendar,
@@ -58,4 +60,5 @@ __all__ = [
     "PartIndex", "PartReader", "Recording", "RecordingSpec", "RegularCalendar", "RegularFloat", "RegularInt",
     "RegularTime", "StatusCode", "Table", "TableReader", "VALID_INVALID", "from_csv", "from_hdf5", "from_npy",
     "from_raw", "load",
+    "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
 ]

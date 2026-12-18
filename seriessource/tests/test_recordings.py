@@ -292,11 +292,11 @@ def test_same_as_a_status_array(tmp_path):
 
 def test_save_and_load(tmp_path):
     spec = _csv_spec(tmp_path).checked()
-    spec.save(tmp_path / "a.recording.json")
+    spec.save(tmp_path / "a.ssrec")
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
-    text = (tmp_path / "a.recording.json").read_text()
+    text = (tmp_path / "a.ssrec").read_text()
     assert '"path": "a.csv"' in text
-    loaded = ss.load(tmp_path / "a.recording.json")
+    loaded = ss.load(tmp_path / "a.ssrec")
     assert loaded == spec and loaded.content_sha256() == spec.content_sha256(base=tmp_path)
     with pytest.raises(ss.SpecError, match="give base"):
         spec.content_sha256()
@@ -319,9 +319,9 @@ def test_identity_follows_values_not_places(tmp_path):
     (tmp_path / "a").mkdir()
     _npy(tmp_path / "a" / "x.npy", np.arange(5.0))
     spec = ss.from_npy(tmp_path / "a" / "x.npy", step="1 ms", units={"x": "mm"}).checked()
-    spec.save(tmp_path / "a" / "r.json")
+    spec.save(tmp_path / "a" / "r.ssrec")
     shutil.move(tmp_path / "a", tmp_path / "b")
-    moved = ss.load(tmp_path / "b" / "r.json")
+    moved = ss.load(tmp_path / "b" / "r.ssrec")
     assert moved.identity() == spec.identity()
     relabelled = ss.from_npy(tmp_path / "b" / "x.npy", step="1 ms", units={"x": "m"}, id="other").checked()
     assert relabelled.identity() == spec.identity()

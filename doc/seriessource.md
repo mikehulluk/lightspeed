@@ -121,6 +121,24 @@ one that fails while being read is `SourceChangedError`. A caller's own
 mistake, such as rows outside an array, raises Python's `IndexError`,
 `ValueError` or `TypeError`, as any Python call would.
 
+### 4.3 File extensions
+
+Decided 2026-12-18. Each kind of saved document has its own extension, with
+JSON inside, so a GUI can offer the right files in an open dialog and a
+system can link each kind to a tool:
+
+| Extension | Holds | `kind` |
+|---|---|---|
+| `.ssrec` | a `RecordingSpec` (level 2) | `"recording"` |
+| `.sstemplate` | a `RecordingSpecTemplate` (level 3) | `"template"` |
+| `.ssfollow` | a follower's state (section 11.1) | `"followerState"` |
+
+One extension, not `.ssrec.json`: systems choose a file's program by its last
+extension. `save` refuses any other name, `follow` a state path not ending in
+`.ssfollow`, and `ss.load` a name that is not one of these, or a document
+whose `kind` is not the one its name says. Level 1 has no saved document of
+its own yet: an `ArraySpec` is saved within a recording.
+
 ## 5. Level 1: `ArraySpec`
 
 ### 5.1 Files
@@ -762,7 +780,7 @@ One function per kind of file, each giving an ordinary `RecordingSpec`
 `ss.Hdf5`, `ss.Npy`, `ss.Raw`, decided after review):
 
 ```python
-spec = ss.load("trial-07.recording.json")      # a saved spec (or template: whichever the file holds)
+spec = ss.load("trial-07.ssrec")      # a saved spec (or template: whichever the file holds)
 spec = ss.load("run.h5")                       # a file holding its own spec (RecordingWriter output)
 
 spec = ss.from_hdf5("big.h5", "/y", step="1 ms")
@@ -983,7 +1001,7 @@ lives where the script says, normally beside the output, and is deleted with
 it.
 
 ```python
-with template.follow(state="results/peaks.state.json") as new:   # a path, required
+with template.follow(state="results/peaks.ssfollow") as new:   # a path, required
     if new.from_scratch:
         peaks.clear()
     with new.spec.open() as recording:
@@ -1094,7 +1112,7 @@ spec = out.spec                                             # checked; also stor
   the dataset `/seriessource.json` (a dataset, because HDF5 attributes are
   limited to 64 KB and a checked spec can be larger), naming its own file as
   `{"kind": "self"}`, so the file can be renamed; `ss.load("run.h5")` reads it.
-  For CSV it is written beside the data as `run.recording.json`.
+  For CSV it is written beside the data as `run.ssrec`.
 
 ### 12.2 Options
 
@@ -1170,7 +1188,7 @@ with ss.RecordingWriter("results/rig/", rollover=ss.Every("1 h"), name="rig-{n:0
     out.table(...)
     while running:
         out.write("t", read_sensors())
-out.template.save("results/rig.template.json")
+out.template.save("results/rig.sstemplate")
 ```
 
 - Rolling by data time (`Every`) cuts files at row times, so the same data
@@ -1290,7 +1308,7 @@ spec = spec.renamed({"Time (s)": "time", "Position (mm)": "x", "Force (N)": "for
 with ts.Recording.open(spec) as rec:
     running = (rec["state"] == "RUN").windows()
     print(rec["force"].per_window(running).mean())
-spec.checked().save("trial-07.recording.json")     # freeze it, with block checks
+spec.checked().save("trial-07.ssrec")     # freeze it, with block checks
 ```
 
 **3. Hand-written: two HDF5 files, the second starting after a pause.**
@@ -1339,7 +1357,7 @@ template = ss.RecordingSpecTemplate(
         part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)"),
                              "force": ss.CsvColumn(ss.FILE, "Force (N)")}))],
 )
-with template.follow(state="hourly-means.state.json") as new:
+with template.follow(state="hourly-means.ssfollow") as new:
     if new.from_scratch:
         means.clear()
     with ts.Recording.open(new.spec) as rec:      # only the rows since the last run
@@ -1383,7 +1401,7 @@ and a time that goes backwards between files raises.
 
 ```python
 template = ss.RecordingSpecTemplate(files=ss.Glob("/exports/daily.csv"), updates="replace", ...)
-with template.follow(state="report/state.json") as new:
+with template.follow(state="report/state.ssfollow") as new:
     if new.from_scratch:
         report.rebuild(new.spec)      # a rewrite, even of one value, is never given as an increment
 ```
@@ -1400,7 +1418,7 @@ If the file is rewritten on purpose, use updates="replace".
 **10. A checked spec read after its file was edited.**
 
 ```python
-spec = ss.load("trial-07.recording.json")                  # block checks
+spec = ss.load("trial-07.ssrec")                  # block checks
 spec.open().table_of("force")...                           # raises SourceChangedError at the first edited block,
                                                            # before any of its values are given out
 ```
@@ -1417,7 +1435,7 @@ in  Limelight.Manifest::{
 ```
 
 ```python
-project.add_dataset(ss.load("trial-07.recording.json"))
+project.add_dataset(ss.load("trial-07.ssrec"))
 fig.line(x="trial-07['time']", y="trial-07['force']")
 ```
 
@@ -1546,9 +1564,13 @@ lightspeed/
    and `contentSha256`, signatures carried, the helpers of section 7.7, save
    and load. Examples in `seriessource/examples/l2`, written first as the
    interface to build to.
-4. **Level 3 and following:** templates, `scan`, `updates`, `drop`, `follow`,
-   state. Tested with a logger in another process, scanning in random
-   increments: the spec must equal one scan at the end, block for block.
+4. **Level 3 and following** (built 2026-12-18): templates, globs and file
+   patterns, `scan` and `scan(since=)`, `updates`, `drop`, `follow` with its
+   lock, version and state, `templateSha256`, template save and load, and the
+   file extensions of section 4.3. Tested with a logger in another process,
+   and with a file grown in random cuts (mid-header, mid-record, across
+   blocks): the spec equals one scan at the end, block for block. Examples in
+   `seriessource/examples/l3`, written first as the interface to build to.
 5. **lightspeed:** `plot_series(spec)`, pyramids keyed by identity, memo
    version 2, the `SourceSpec` wrappers.
 6. **limelight:** the language, the reader, the writer layer, packages,
@@ -1698,7 +1720,7 @@ template's own normal form for `templateSha256` (section 8).
   date-times, numbers with `unit=` a duration unit, or dates with `unit=` a
   period; periods need `types={col: "calendarPeriod"}`, since types are
   never guessed.
-- **Not yet:** reading a template with `ss.load` (step 4), a file holding
+- **Not yet:** a file holding
   its own spec (step 7), and faster CSV conversion: four checked columns of
   a million rows read in 3 s in step, against 0.8 s for `numpy.loadtxt`;
   converting cells, not reading or splitting them, is now most of it.
@@ -1718,7 +1740,9 @@ files and comparing columns as `dataSha256` does; files gone, in one order;
 `ss.load` of a state file gives its spec; the open part waits for a paired
 file; `templateSha256` holds the absolute glob and `updates`;
 `partsFromFiles` waits for the writer (step 7); under `"replace"`, growth
-counts as replaced.
+counts as replaced. Then, from the owner: each saved document has its own
+extension (section 4.3), `.ssrec`, `.sstemplate` and `.ssfollow`; none yet
+for one array.
 
 ## 17. Open questions
 

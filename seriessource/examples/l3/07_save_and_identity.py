@@ -26,9 +26,9 @@ def template(unit, step="1 s"):
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     t = template("N")
-    t.save(folder / "rig.template.json")
-    print((folder / "rig.template.json").read_text()[:300])
-    loaded = ss.load(folder / "rig.template.json")       # a template or a spec: whichever the file holds
+    t.save(folder / "rig.sstemplate")
+    print((folder / "rig.sstemplate").read_text()[:300])
+    loaded = ss.load(folder / "rig.sstemplate")       # a template or a spec: whichever the file holds
     print(type(loaded).__name__)                         # RecordingSpecTemplate
 
     print(template("N").identity() == template("kN").identity())               # True: units are labels

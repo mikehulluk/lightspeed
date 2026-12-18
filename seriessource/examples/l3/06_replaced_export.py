@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as folder:
             columns=[ss.Column("day", "calendarPeriod"), ss.Column("sales", "integer")],
             part=ss.Part(arrays={"day": ss.CsvColumn(ss.FILE, "day"), "sales": ss.CsvColumn(ss.FILE, "sales")}))])
 
-    state = folder / "report.state.json"
+    state = folder / "report.ssfollow"
     for night, text in enumerate(["day,sales\n2024-03-01,5\n2024-03-02,7\n",          # first
                                   "day,sales\n2024-03-01,5\n2024-03-02,7\n",          # unchanged
                                   "day,sales\n2024-03-01,6\n2024-03-02,7\n2024-03-03,4\n"]):  # corrected and extended
