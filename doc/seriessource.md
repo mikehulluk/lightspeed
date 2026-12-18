@@ -1,7 +1,7 @@
 # seriessource: describing source recordings
 
-Status: **proposed** (2026-12-17), not built. Nothing here is agreed yet;
-section 10's questions are open. Design before code, as for
+Status: **proposed** (2026-12-17, revised 2026-12-18 to two levels), not
+built. What is decided is marked so; section 10's questions are open. Design before code, as for
 [rolling-series.md](rolling-series.md), which this note builds on and does not
 replace.
 
@@ -37,8 +37,9 @@ Both libraries take their input from it. Then:
 - **Not the live stream of rolling-series.md.** A `RollingSeries` is samples
   appended in memory, by the process that draws them, 20 times a second.
   seriessource is for recordings kept on disk. The two meet in section 7.3.
-- **Not a file format of its own**, except the small description files of
-  section 5 and the stores of converted inputs (section 4.3).
+- **Not a file format of its own**, except `recording.jsonl` (section 5),
+  which is the object model written down, and the stores of converted inputs
+  (section 4.4).
 
 ## 3. Requirements
 
@@ -59,7 +60,7 @@ Both libraries take their input from it. Then:
 7. **Identity.** Every array can say what it is and whether it has changed,
    so caches built from it (pyramids, stored results) can be found again and
    thrown away when stale.
-8. **Language neutral.** The description files are JSON, specified as
+8. **Language neutral.** Every object has a JSON form, specified as
    cache-format.md is, so the Haskell implementation can read them later.
 9. **Few dependencies.** numpy, and filelock for locks between processes (as
    lightspeed already uses); h5py for HDF5 inputs, as an extra.
@@ -71,9 +72,33 @@ Both libraries take their input from it. Then:
 
 ## 4. The object model
 
-Three layers. Each is useful without the ones above it.
+Two levels. Each is useful without the one above it.
 
-### 4.1 Arrays
+1. **Arrays:** how to read rows of one 1-D array, and whether it has changed.
+2. **Recordings:** channels, how they are sampled, and where their rows are,
+   as rows of level-1 arrays.
+
+### 4.1 Rules for every object
+
+- **One JSON form each.** Every object of both levels has exactly one JSON
+  form. `obj.to_json()` gives it and `seriessource.from_json(...)` reads it
+  back; the two are inverse, and the tests check the round trip for every
+  class. An array inside a recording is written in exactly its level-1 form,
+  with no shorter form of its own.
+- **Values, not handles.** A `Recording` and its parts never change once made.
+  What grows is a **source** (section 6): `source.snapshot()` gives the
+  `Recording` it holds now.
+- **Paths** in JSON are relative to the folder of the file they are written
+  in, so a recording can be moved or copied whole. Absolute paths are allowed.
+- **`identity()` is not written.** It describes a file as it is now, so it is
+  worked out from the file when read, not stored.
+- **An array in memory has no JSON form.** Its values are in no file, so
+  `to_json()` raises and says to save it first.
+- **Sources have JSON forms too.** A source (section 6), such as `from_csv`
+  over `LogFiles` with its columns, times and `updates=`, is written the same
+  way; its JSON form names its state folder (section 6.6).
+
+### 4.2 Level 1: arrays
 
 `ArraySource` moves here from lightspeed, unchanged, and gains an identity:
 
@@ -87,84 +112,118 @@ class ArraySource(Protocol):
     def close(self) -> None: ...
 ```
 
-`ArrayIdentity` is `(kind, location, version)`: for example
-`("hdf5", "/data/run.h5::/x[3]", (size, mtime_ns))`. Two arrays with equal
-identities hold the same values; a cache keyed on it is valid while it is
-unchanged. An array from a rolling recording's finished part never changes, so
-its identity is stable for as long as the part exists.
+One class per kind of storage, each with its JSON form:
 
-Implementations:
-
-| Input | Reads by range | Notes |
+| Python | JSON | Notes |
 |---|---|---|
-| HDF5 dataset, or a column of a 2-D one | yes | today's `HdfArraySource`; needs h5py |
-| `.npy` file | yes | memory-mapped |
-| raw binary | yes | given dtype (with byte order), offset, and optionally a row stride for interleaved columns |
-| array in memory | yes | identity from its content hash |
-| CSV column | no | converted: section 4.3 |
+| `HdfArray("run.h5", "/x")` | `{"hdf5": {"file": "run.h5", "dataset": "/x"}}` | today's `HdfArraySource`; needs h5py |
+| `HdfArray("t.h5", "/values", column=3)` | `{"hdf5": {"file": "t.h5", "dataset": "/values", "column": 3}}` | one column of a 2-D dataset |
+| `NpyArray("x.npy")` | `{"npy": {"file": "x.npy"}}` | memory-mapped |
+| `RawArray("x.bin", dtype="<f4", offset=0)` | `{"raw": {"file": "x.bin", "dtype": "<f4", "offset": 0}}` | optionally a `stride` for interleaved columns |
+| `MemoryArray(values)` | none (section 4.1) | identity from a hash of its content |
 
-lightspeed keeps importing `ArraySource` and `HdfArraySource` from its own
+They can be used directly, with no recording and no files of seriessource's
+own:
+
+```python
+x = ss.HdfArray("run.h5", "/x")
+x.length                  # 3_600_000
+x.read_range(0, 1000)     # the first 1000 values
+x.identity()              # ("hdf5", "/data/run.h5::/x", (size, mtime_ns))
+```
+
+`ArrayIdentity` is `(kind, location, version)`. Two arrays with equal
+identities hold the same values, so a cache built from one (a lightspeed
+pyramid, a timeseries.basis stored result) is valid while the identity is
+unchanged.
+
+lightspeed keeps `ArraySource` and `HdfArraySource` importable from its own
 namespace (re-exported), so nothing that uses them today changes.
 
-### 4.2 Channels and sample times
+### 4.3 Level 2: recordings
 
 ```python
-recording.id                    # stays the same as it grows
-recording.anchors               # id -> UTC moment
-recording.channels["x"]         # Channel
-channel.kind                    # "continuous" | "boolean" | "categorical"
-channel.unit, channel.description   # plain text, or None
-channel.labels                  # categorical: code -> label
-channel.status                  # optional: a StatusMap, and where its codes are
-channel.sample_times            # the name of a SampleTimes, shared by channels sampled together
+ss.Recording(
+    channels={
+        "x": ss.Channel("continuous", dtype="<f4", unit="mm", sample_times="fast"),
+        "state": ss.Channel("categorical", dtype="<i2", labels={0: "REST", 1: "RUN"},
+                            sample_times="fast", status=ss.StatusMap([(0, "valid"), (9, "absent")])),
+    },
+    parts=[
+        ss.Part(
+            times={"fast": ss.RegularTimes(anchor="2026-12-17T10:00:00Z", first=0, count=5000, spacing_s=0.001)},
+            arrays={"x": ss.HdfArray("parts/000001.h5", "/x"), "state": ss.HdfArray("parts/000001.h5", "/state")},
+            status={"state": ss.HdfArray("parts/000001.h5", "/state_status")},
+        ),
+    ],
+)
 ```
 
-A channel's rows have an **absolute index**, as in rolling-series.md: row `i`
-of a channel is the same row of every channel that shares its sample times.
-A **run** says when its rows are:
+```json
+{"seriessource": 1, "id": "7f4c...",
+ "channels": {
+   "x": {"kind": "continuous", "dtype": "<f4", "unit": "mm", "sample_times": "fast"},
+   "state": {"kind": "categorical", "dtype": "<i2", "labels": {"0": "REST", "1": "RUN"},
+             "sample_times": "fast", "status": [[0, "valid"], [9, "absent"]]}},
+ "parts": [
+   {"times": {"fast": {"regular": {"anchor": "2026-12-17T10:00:00Z", "first": 0, "count": 5000, "spacing_s": 0.001}}},
+    "arrays": {"x": {"hdf5": {"file": "parts/000001.h5", "dataset": "/x"}},
+               "state": {"hdf5": {"file": "parts/000001.h5", "dataset": "/state"}}},
+    "status": {"state": {"hdf5": {"file": "parts/000001.h5", "dataset": "/state_status"}}}}]}
+```
 
-- **regular:** anchor, `start_offset_s`, `spacing_s`, and the index of its
-  first row: row `i` is at `anchor + start_offset_s + (i - first) * spacing_s`;
-- **irregular:** anchor, and an array of offsets in seconds, one per row.
+**The recording.** `id` is different for every recording and stays the same
+as it grows; caches built from it are recognised by it. `seriessource` is the
+version of the JSON forms.
 
-A recording that restarts (a new anchor, a new spacing) starts a new run.
-**A gap is a jump in the index** inside a run: the rows between are missing,
-the same rule as `RollingSeries.append(values, start=idx)`. timeseries.basis
-makes each unbroken stretch a segment; lightspeed draws the jump as missing.
+**A channel** has a `kind` (`continuous`, `boolean` or `categorical`), its
+stored `dtype`, optionally a `unit` and `description` (plain text), `labels`
+for a categorical channel, and a `status` map (valid, skip, absent:
+`StatusMap`, moved here from lightspeed, since it says what a sample means;
+how lightspeed turns it into mask bits stays in lightspeed). `sample_times`
+names the channels sampled together: channels with the same name share their
+times in every part.
 
-`StatusMap` (valid, skip, absent) moves here from lightspeed too, since it
-says what a sample *means*; how lightspeed turns it into mask bits stays in
-lightspeed.
+**A part** holds consecutive rows of its channels: for each channel, a level-1
+array (all of its rows, by default, or `{"array": ..., "rows": [start, end]}`
+for some of them), and for each `sample_times` name, when its rows are:
 
-### 4.3 Where the rows are: parts
+- **regular:** `anchor` (a UTC moment), `first`, `count`, `spacing_s`, and
+  optionally `start_offset_s`. Row `i` is at
+  `anchor + start_offset_s + (i - first) * spacing_s`.
+- **irregular:** `anchor`, `first`, `count`, and `offsets_s`: a level-1 array
+  of offsets in seconds, one per row.
 
-A channel's rows are held in **parts**. A part is a run of consecutive rows of
-one or more channels, each channel's rows being a row range of an
-`ArraySource`:
+Every part carries its times whole, so nothing about times is split between
+places.
+
+**Rows have an absolute index**, as in rolling-series.md: `first` is the index
+of a part's first row, and row `i` of a channel is the same row of every
+channel sampled with it. A part that starts after the previous one ended
+leaves a **gap**: the rows between are missing, the same rule as
+`RollingSeries.append(values, start=idx)`. A part with another anchor or
+spacing starts a new run. timeseries.basis makes each unbroken stretch a
+segment; lightspeed draws a gap as missing.
+
+**Reading it** gives the pieces of a channel, the shape `SeriesPiece` already
+takes (`pieces.py`) and the shape of a segment in timeseries.basis, so neither
+library needs a new idea to read it:
 
 ```python
-snapshot = recording.snapshot()
-for piece in snapshot.channel("x").pieces():
+for piece in recording.channel("x").pieces():
     piece.index_range           # (first, end): absolute indexes
-    piece.array, piece.rows     # an ArraySource, and its rows that hold them
+    piece.array, piece.rows     # a level-1 array, and its rows that hold them
     piece.status                # the matching rows of the status array, or None
-    piece.times                 # the run, cut to these rows
+    piece.times                 # the part's times, cut to these rows
 ```
 
-This is the shape `SeriesPiece` already takes (`pieces.py`), and the shape of
-a segment in timeseries.basis, so neither library needs a new idea to read it.
+### 4.4 Inputs that cannot be read by range: CSV
 
-A **finished recording** has a fixed list of parts. A **rolling recording**
-has a list that grows at the end, and may lose parts from the start. Each part
-is complete before it is listed (section 5.2), so nothing reads a part being
-written.
-
-**Converted inputs (CSV).** A CSV cannot be read by row range, so describing
-it names the columns wanted, and the first snapshot converts **all of them in
-one pass**:
+A CSV cannot be read by row range, so describing it names the columns wanted,
+and the first snapshot converts **all of them in one pass**:
 
 ```python
-recording = seriessource.from_csv(
+source = seriessource.from_csv(
     "log.csv",
     channels={"x": "Position (mm)", "y": "Force", "state": "State"},
     times=seriessource.TimesFromColumn("Time", unit="s", anchor="2026-12-17T10:00:00Z"),
@@ -173,92 +232,69 @@ recording = seriessource.from_csv(
 ```
 
 - The file is read once, in blocks of rows; each block's chosen columns are
-  parsed together and appended to one store per column. Memory is one block,
+  parsed together and appended to one array per column. Memory is one block,
   whatever the file's size.
-- The stores are `.npy` files (or raw binary) in a store folder, keyed by the
-  CSV's identity (path, size, modification time) and the description of the
-  columns. Opening the same CSV again with the same columns finds them and
-  reads nothing; changing a column or the file converts again.
+- The converted columns are a **store**: a recording of its own, with `.npy`
+  parts and a `recording.jsonl` (section 5), in the source's state folder
+  (section 6.6). Opening the same CSV again with the same columns finds it and
+  reads nothing; changing a column or the file converts again. Without a
+  state folder (`store=False`), the columns are converted into `MemoryArray`s
+  and nothing is written.
 - Column types: numbers become float64 (or int64 if every value is an
   integer, as an option), `true` / `false` become Boolean, anything else
   categorical, with its labels. Empty cells are NaN, or an absent status for
   non-numeric channels.
-- **A CSV that grows**, or a set of log files that roll over, is rolling:
-  each run converts only what was added since the last, into a new part of
-  the store. Section 6.
+- **A CSV that grows**, or a set of log files, is rolling: each run converts
+  only what was added since the last, into a new part of the store. Section 6.
 - Sample times from a time column are irregular unless every step is the same
-  within a tolerance, in which case the run is regular. timeseries.basis
-  decides tolerance elsewhere, so the option is the caller's, defaulting to
-  exact.
+  within a tolerance, in which case they are regular. timeseries.basis decides
+  tolerance elsewhere, so the option is the caller's, defaulting to exact.
 
-The same "convert once, in one pass, into stores keyed by the input's
+The same "convert once, in one pass, into a store keyed by the input's
 identity" serves any other input that cannot be read by range later
 (compressed text, a vendor format).
 
-## 5. Description files
+## 5. The recording file: `recording.jsonl`
 
-A recording that is not just "this HDF5 file" or "this CSV" is described by
-files beside its data. Two, so that the one that grows is only ever appended
-to:
+A recording kept on disk is one file, beside its data. It is the recording's
+JSON form (section 4.3) written one object a line, so that a recording that
+grows is only ever appended to:
 
 ```text
 run/
-  recording.json        what the channels are: written once
-  parts.jsonl           where the rows are: one line per part, appended
-  parts/000001.h5 ...   the parts, when seriessource wrote them
+  recording.jsonl     the recording
+  parts/000001.h5 ... its parts, when seriessource wrote them
 ```
 
-### 5.1 `recording.json`
+### 5.1 Lines
 
 ```json
-{
-  "seriessource": 1,
-  "id": "7f4c...",
-  "anchors": {"start": "2026-12-17T10:00:00.000000Z"},
-  "sample_times": {
-    "fast": {"regular": {"spacing_s": 0.001}},
-    "events": {"irregular": {}}
-  },
-  "channels": {
-    "x": {"kind": "continuous", "dtype": "<f4", "unit": "mm", "sample_times": "fast"},
-    "state": {"kind": "categorical", "dtype": "<i2", "labels": {"0": "REST", "1": "RUN"},
-              "sample_times": "fast", "status": {"map": [[0, "valid"], [9, "absent"]]}}
-  }
-}
-```
-
-### 5.2 `parts.jsonl`
-
-One JSON object per line, appended by the one writer. A reader takes only
-lines that end in a newline.
-
-```json
-{"part": "parts/000001.h5", "runs": {"fast": {"anchor": "start", "first": 0, "count": 5000, "start_offset_s": 0.0}},
- "arrays": {"x": {"hdf5": "/x"}, "state": {"hdf5": "/state", "status": "/state_status"}}}
-{"part": "parts/000002.h5", "runs": {"fast": {"anchor": "start", "first": 5000, "count": 5000, "start_offset_s": 0.0}}, "arrays": {...}}
+{"seriessource": 1, "id": "7f4c...", "channels": {"x": {"kind": "continuous", "dtype": "<f4", "unit": "mm", "sample_times": "fast"}}}
+{"part": {"times": {"fast": {"regular": {"anchor": "2026-12-17T10:00:00Z", "first": 0, "count": 5000, "spacing_s": 0.001}}}, "arrays": {"x": {"hdf5": {"file": "parts/000001.h5", "dataset": "/x"}}}}}
+{"part": {"times": {"fast": {"regular": {"anchor": "2026-12-17T10:00:00Z", "first": 5000, "count": 5000, "spacing_s": 0.001}}}, "arrays": {"x": {"hdf5": {"file": "parts/000002.h5", "dataset": "/x"}}}}}
 {"drop_before": {"fast": 5000}}
 {"finished": true}
 ```
 
-- A part line is written only after its file is complete and renamed into
-  place, so a listed part can always be read.
-- `first` is the absolute index of the part's first row. A part that starts
-  after the last one ended leaves a gap; one that starts with a new anchor or
-  spacing starts a new run.
-- `drop_before` lets the oldest rows go, as `keep` does for a
-  `RollingSeries`. Their files are deleted after the line is written. A reader
-  with one open keeps reading it on Linux and macOS; on Windows the writer
-  retries later.
-- `finished` ends it: nothing is appended afterwards.
-- A part's arrays can be anything section 4.1 reads: `{"hdf5": ...}`,
-  `{"npy": "x.npy"}`, `{"raw": "x.bin", "dtype": "<f4", "offset": 0}`. So an
-  existing folder of files is described by writing these two files, without
-  converting anything.
+- **The first line** is the recording without its parts. It is written once.
+- **A part line** is one part's JSON form, written only after the part's
+  files are complete and renamed into place, so a listed part can always be
+  read.
+- **`drop_before`** lets the oldest rows go, as `keep` does for a
+  `RollingSeries`. Their files are deleted after the line is written. A
+  reader with one open keeps reading it on Linux and macOS; on Windows the
+  writer retries later.
+- **`finished`** ends it: nothing is appended afterwards.
+- A reader takes only lines that end in a newline, so a line being written is
+  never half-read.
 
-A finished single file needs no `parts.jsonl`: `recording.json` can list its
-parts inline under `"parts"`.
+A finished recording may also be written as one `.json` document, the form of
+section 4.3. Both read back to the same `Recording`. An existing folder of
+HDF5, `.npy` or raw files is described, where it is and without converting
+it, by writing either file; `ss.Recording(...).save("run/recording.json")`
+does it from Python.
 
-### 5.3 Writing a rolling recording
+### 5.2 Writing a rolling recording
 
 ```python
 with seriessource.RollingWriter("run/", channels=..., part_seconds=5) as writer:
@@ -305,9 +341,9 @@ read some other way without saying so.
 ### 6.2 Snapshots
 
 ```python
-snapshot = recording.snapshot()     # fixed: these parts, these rows
+snapshot = source.snapshot()        # a Recording: these parts, these rows
 snapshot.version                    # (recording id, parts listed, drop point)
-recording.changed_since(snapshot)   # cheap: the size of parts.jsonl, or of the files
+source.changed_since(snapshot)      # cheap: the size of recording.jsonl, or of the files
 ```
 
 A snapshot never changes, so a calculation or a plot on it is repeatable. A
@@ -322,12 +358,12 @@ The case this is for: a process, not ours, that writes a log while it runs.
 ```python
 logs = seriessource.LogFiles("logs/run-*.csv")      # rolled over: many files
 logs = seriessource.LogFiles("logs/run.csv")        # or one file, appended to
-recording = seriessource.from_csv(logs, channels={"x": "Position (mm)", "y": "Force"}, times=...,
+source = seriessource.from_csv(logs, channels={"x": "Position (mm)", "y": "Force"}, times=...,
                                    updates="append")
 ```
 
 `LogFiles` is the input: an ordered set of text files, each only ever
-appended to, read as one stream of lines. The CSV reader of section 4.3 reads
+appended to, read as one stream of lines. The CSV reader of section 4.4 reads
 that stream, every chosen column in one pass, as for a single file. Each
 file's header line is checked against the first file's and skipped.
 
@@ -367,7 +403,7 @@ the logs, which are never written to. By default the CSV store keeps it with
 the converted parts.
 
 ```python
-changes = recording.changes(since=cursor)      # since=None: from scratch
+changes = source.changes(since=cursor)         # since=None: from scratch
 changes.added      # per channel: new pieces, in order (index range, array, rows)
 changes.dropped    # per channel: index ranges that are gone (files deleted by the logger)
 changes.kind       # "unchanged", "appended" or "from_scratch" (section 6.1)
@@ -389,14 +425,14 @@ changes.cursor     # where the next run starts
 ### 6.5 Writing what changed
 
 The CSV store uses this itself: each run converts `changes.added` into a new
-immutable part, appends it to its `parts.jsonl`, then saves the cursor. A
+immutable part, appends it to its `recording.jsonl`, then saves the cursor. A
 reader of the store (section 5) sees a rolling recording, so lightspeed and
 timeseries.basis follow a growing CSV exactly as they follow any other.
 
 Any other writer does the same:
 
 ```python
-changes = recording.changes(since=Cursor.load(path))   # Cursor.load gives None if there is none
+changes = source.changes(since=Cursor.load(path))   # Cursor.load gives None if there is none
 output.append(changes.added)
 changes.cursor.save(path)            # only after the append succeeded
 ```
@@ -412,14 +448,14 @@ changes no row and no index, is left for later (section 10).
 ### 6.6 The state folder: `.seriessource/<fingerprint>`
 
 Everything seriessource keeps between runs lives in one folder per source,
-named by a fingerprint of the source's description, so the caller names no
+named by a fingerprint of the source's JSON form, so the caller names no
 paths:
 
 ```text
 .seriessource/
   3f9a0c.../                    one source, by fingerprint
-    source.json                 its description, for people and for ss.states()
-    store/                      converted columns (CSV): parts/ and parts.jsonl
+    source.json                 the source's JSON form, for people and for ss.states()
+    store/                      converted columns (CSV): parts/ and recording.jsonl
     store.cursor.json           how far the store has read the input
     cursors/
       peaks.json                one per follower, by name
@@ -429,11 +465,11 @@ paths:
       cursor-peaks.lock         held while "peaks" is following
 ```
 
-- **The fingerprint** is BLAKE2b (16 bytes, hex) of the description as
-  canonical JSON: the input's absolute paths or pattern, the columns chosen,
-  the sample times, `updates=`, and the description format's version. The
-  same description from any script finds the same folder; changing a column
-  or a promise gives a new one.
+- **The fingerprint** is BLAKE2b (16 bytes, hex) of the source's JSON form
+  (section 4.1), written canonically: the input's absolute paths or
+  pattern, the columns chosen, the sample times, `updates=`, and the version
+  of the JSON forms. The same source from any script finds the same folder;
+  changing a column or a promise gives a new one.
 - **Where:** the `state_dir=` argument, else `$SERIESSOURCE_DIR`, else the
   user's cache folder (`~/.cache/seriessource` on Linux, `$XDG_CACHE_HOME` if
   set, `%LOCALAPPDATA%` on Windows), as lightspeed finds its cache. Decided
@@ -441,11 +477,11 @@ paths:
   the logger's to own. A project can point `$SERIESSOURCE_DIR` at its own
   `.seriessource/` to keep state with the project.
 - **Two kinds of state, kept apart.** The **store** is shared: it is
-  determined by the description and the input, so any script can use it and
+  determined by the source and its input, so any script can use it and
   all get the same rows. A **cursor** belongs to one follower: two scripts
   that each turn new rows into their own output must each have their own
   position, so a cursor is named (`"peaks"`) and the name is required.
-- `ss.states()` lists the folders with their descriptions, sizes and last
+- `ss.states()` lists the folders with their sources, sizes and last
   use; `ss.forget(source)` removes one. Nothing is removed otherwise.
 
 ### 6.7 Several processes
@@ -456,14 +492,14 @@ Each thing written has one rule. Readers never take a lock.
 |---|---|---|
 | The input (logs) | the logger, not us | never written by seriessource; its promise is `updates=` |
 | A part file | the one holding the store lock | written under a temporary name and renamed: readers see all of it or none |
-| `parts.jsonl` | the one holding the store lock | appended whole lines only; readers take only lines that end in a newline |
+| The store's `recording.jsonl` | the one holding the store lock | appended whole lines only; readers take only lines that end in a newline |
 | The store's cursor | the one holding the store lock | written to a temporary file and renamed |
 | A follower's cursor | the one holding that cursor's lock | as above, and checked against the version it was read at |
 
 **Converting (the store).** Any process that wants new rows takes
 `store.lock`, reads the store's cursor again (another process may have just
 converted), converts what is still new, writes the parts, appends them to
-`parts.jsonl`, saves the cursor, and lets go. A second process waits and then
+its `recording.jsonl`, saves the cursor, and lets go. A second process waits and then
 finds nothing, or less, to do. Two scripts on one log therefore convert each
 row once, and see the same rows.
 
@@ -514,12 +550,13 @@ block others.
 
 ### 7.1 timeseries.basis
 
-- `Recording.open(path)` accepts a seriessource description (or a CSV via
-  `from_csv`) and builds its `Channel`s from a snapshot: each unbroken stretch
+- `Recording.open(path)` accepts a seriessource recording (`recording.json`
+  or `.jsonl`, or a CSV via `from_csv`) and builds its `Channel`s from a
+  snapshot: each unbroken stretch
   of a run is a segment, its `TimeBase` from the run's anchor and offsets.
 - Its own recording format becomes one way seriessource can find rows: a
   reader for "a timeseries.basis HDF5 file", so existing files still open.
-  Whether `save()` keeps writing that layout, or writes a description and one
+  Whether `save()` keeps writing that layout, or writes a `recording.json` and one
   part, is open (section 10).
 - "Nothing lazy" is unaffected: operations run at once on the snapshot. "No
   reading files mid-recording" still holds: only listed parts are read.
@@ -565,7 +602,7 @@ lightspeed/
   seriessource/    seriessource (import seriessource): numpy; h5py as an extra
     pyproject.toml, src/seriessource/, tests/
   haskell/
-  doc/seriessource-format.md   the description files, specified (from section 5)
+  doc/seriessource-format.md   the JSON forms and recording.jsonl, specified (from sections 4 and 5)
 ```
 
 Released on its own, tagged `seriessource-v*`, as the Python and Haskell
@@ -577,8 +614,9 @@ seriessource directly, and on lightspeed only for plots, as now.
 1. **Arrays:** move `ArraySource`, `HdfArraySource` and `StatusMap` to
    seriessource, with identities; lightspeed re-exports them. No behaviour
    change; all of lightspeed's tests pass.
-2. **Finished recordings:** channels, sample times, parts; `.npy` and raw
-   inputs; `recording.json` with inline parts; snapshots.
+2. **Recordings:** `Recording`, `Channel`, `Part`, the times; `.npy` and raw
+   arrays; JSON forms with round-trip tests for every class; `recording.json`
+   and `recording.jsonl` read and written.
 3. **CSV in one pass:** `from_csv`, stores keyed by identity. Tested against
    reading each column on its own with numpy, on files with empty cells,
    quoted fields, and a last line without a newline.
@@ -587,11 +625,11 @@ seriessource directly, and on lightspeed only for plots, as now.
    to one CSV, and one that starts new files, against one full read; and that
    a replaced or shortened file raises under `updates="append"` and reloads
    under `updates="replace"`.
-5. **Rolling recordings:** `parts.jsonl`, `RollingWriter`, `drop_before`,
+5. **Rolling recordings:** appending to `recording.jsonl`, `RollingWriter`, `drop_before`,
    `changed_since`. Tested with a writer and a reader in separate processes.
 6. **lightspeed:** `build_or_get_cache` from any `ArraySource`; snapshots as
    `SeriesPiece`s.
-7. **timeseries.basis:** `Recording.open` on a description; segments across
+7. **timeseries.basis:** `Recording.open` on a seriessource recording; segments across
    parts; its own format as a reader.
 
 ## 10. Open questions
@@ -600,14 +638,14 @@ seriessource directly, and on lightspeed only for plots, as now.
    It arises only for recordings written by `RollingWriter`, whose rows a
    reader sees once their part is written, `part_seconds` later. Logs from
    another process have none: every complete line is read when a reader asks.
-2. **Who writes rolling recordings?** `RollingWriter` assumes the recording
-   program can call Python, or that a separate program follows its output.
-   What writes the real data?
+2. **Who writes rolling recordings:** settled (2026-12-17). Other programs,
+   writing a CSV they append to or new files (section 6.3). `RollingWriter`
+   stays, for recordings written from Python.
 3. **Part files.** HDF5 (one file a part, every channel in it; needs h5py) or
    `.npy` (one file per channel per part; numpy only, many more files)?
    Proposed: HDF5 by default, either readable.
 4. **timeseries.basis' `save()`:** keep its own layout, or write a
-   description and one part, so there is one format?
+   `recording.json` and one part, so there is one format?
 5. **CSV sample times:** a time column, regular times given by the caller, or
    both? And is "regular if every step is equal" right, or should the caller
    always say?
