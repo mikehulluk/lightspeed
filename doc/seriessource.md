@@ -110,6 +110,11 @@ Every error is a `seriessource.Error`:
 | `RowsLostError` | rows a follower had not reached were dropped (section 10) |
 | `FollowerConflictError` | a follower's state was changed by another process (section 11.1) |
 
+A file that cannot be read (no permission, a folder) is `SourceMissingError`;
+one that fails while being read is `SourceChangedError`. A caller's own
+mistake, such as rows outside an array, raises Python's `IndexError`,
+`ValueError` or `TypeError`, as any Python call would.
+
 ## 5. Level 1: `ArraySpec`
 
 ### 5.1 Files
@@ -127,7 +132,9 @@ Every level-1 spec names a file:
   in the reader's own download folder, which nothing else writes. Whose hosts
   are trusted is the reader's setting (limelight keeps its Allowed and Blocked
   hosts, section 15.3). A file not downloaded raises `SourceMissingError`,
-  which a viewer shows as "not downloaded".
+  which a viewer shows as "not downloaded". A file already in the download
+  folder is hashed once per process before it is used, and downloaded again
+  if it is not the declared bytes.
 - A local file is checked by blocks (section 6), never by a whole-file hash,
   which would mean reading the whole file at every open.
 - limelight's three locations are all `path` or `url` (section 15.2).
@@ -216,11 +223,12 @@ on them.
 
 A checked array has a `blocks` check. Block k holds the array's rows
 `65536·k` to `65536·(k+1)`, counted from the first row of the file's data (not
-of a `rows` or `bytes` range, so every range of one file shares one set of
-blocks). The last block may be shorter; while a file grows it is re-hashed as
-rows arrive, and earlier blocks never change. Blocks are never joined or
-regrouped, so the same data always has the same blocks, however it was read
-or scanned.
+of a `rows` or `bytes` range, so every range of one file shares its whole
+blocks). The last block ends where the extent ends, so it may be shorter, and
+the same rows always give the same check, whatever follows them in the file.
+While a file grows the last block is re-hashed as rows arrive, and earlier
+blocks never change. Blocks are never joined or regrouped, so the same data
+always has the same blocks, however it was read or scanned.
 
 ```json
 "check": {"kind": "blocks", "dtype": "f4", "firstBlock": 0,
@@ -256,7 +264,8 @@ or scanned.
 Every block, when it is read, before any of its values are given out.
 Reading a few rows reads and checks their block (65,536 rows), not the whole
 array. A block that does not match raises `SourceChangedError`. A reader keeps
-the last few blocks it verified in memory and gives later reads of them from
+the blocks it verified most recently in memory (up to 32 MB, at least one) and
+gives later reads of them from
 there, never from a fresh read of the file: a file's times move in coarse
 ticks, so a same-size rewrite can leave them unchanged (found in review,
 2026-12-18). Scattered reads (timeseries.basis `resample_to`) cost one hash
@@ -531,7 +540,8 @@ Two digests over RFC 8785 canonical JSON:
   - a `url` without them: the file's `sha256`;
   - unchecked: its resolved path, size, modification time, change time and
     inode, so it has an identity only on this computer and only until the file
-    is touched.
+    is touched. An open reader's identity is of the file as it was opened, and
+    raises if the file has since changed.
 
   Never paths of checked files, URLs, byte offsets, `id`, `title`, column
   labels, units, descriptions, provenance, status labels, markers, colours or

@@ -129,7 +129,7 @@ class BlockCheck:
 _TYPE_NAMES = {"f2", "f4", "f8", "i1", "i2", "i4", "i8", "u1", "u2", "u4", "u8", "b1", "str"}
 
 # A raw array's type: a plain number, with its byte order ("|" for one byte).
-_RAW_DTYPE = re.compile(r"^(?:[<>][fiu](?:2|4|8)|[<>]f2|\|[iub]1)$")
+_RAW_DTYPE = re.compile(r"^(?:[<>][fiu][248]|\|[iub]1)$")
 
 
 # --- JSON helpers -----------------------------------------------------------
@@ -189,8 +189,9 @@ def _stat(path: str) -> _Stat:
 # --- specs ------------------------------------------------------------------
 
 
-class _ArraySpec:
-    """What every level-1 kind shares."""
+class ArraySpec:
+    """A level-1 spec: one array from a file. `Hdf5`, `Npy` and `Raw` are its
+    kinds; this base holds what they share."""
 
     kind: str
     file: File
@@ -219,8 +220,8 @@ class _ArraySpec:
             wanted = (end - 1) // BLOCK_ROWS - start // BLOCK_ROWS + 1 if end > start else 0
             if len(self.check.blocks) != wanted:
                 raise SpecError(f"the check lists {len(self.check.blocks)} blocks; the extent {self.rows} overlaps {wanted}")
-            if end > start and self.check.end_row < end:
-                raise SpecError(f"the check covers rows to {self.check.end_row}, short of the extent's end {end}")
+            if end > start and self.check.end_row != end:
+                raise SpecError(f"the check covers rows to {self.check.end_row}, not to the extent's end {end}")
 
     # Kind-specific: the fields that say what is selected, and the reader.
     def _selection_json(self) -> dict[str, Any]:
@@ -231,6 +232,10 @@ class _ArraySpec:
 
     def _make_core(self, path: str) -> "_Core":
         raise NotImplementedError
+
+    def _stored_type(self) -> str | None:
+        """The check's dtype, when the spec alone says it."""
+        return None
 
     def _local_path(self) -> str:
         if isinstance(self.file, SelfFile):
@@ -244,12 +249,15 @@ class _ArraySpec:
         core = self._make_core(self._local_path())
         return StringReader(core) if core.strings else ArrayReader(core)
 
-    def checked(self) -> "_ArraySpec":
+    def _core(self) -> "_Core":
+        return self._make_core(self._local_path())
+
+    def checked(self) -> "ArraySpec":
         """The same spec with its extent and block checks, from reading the
         file once. A spec already checked is verified against its check, block
         by block, and returned as it is: a changed file raises, rather than
         being checked anew."""
-        core = self._make_core(self._local_path())
+        core = self._core()
         try:
             if self.check is not None:
                 for _block in core.iter_read(0, core.length, BLOCK_ROWS):
@@ -262,7 +270,9 @@ class _ArraySpec:
             if end > start:
                 for number in range(first, (end - 1) // BLOCK_ROWS + 1):
                     block_start = number * BLOCK_ROWS
-                    block_end = min(block_start + BLOCK_ROWS, core.file_rows)
+                    # The last block ends with the extent, so the same rows
+                    # always give the same check, whatever follows them.
+                    block_end = min(block_start + BLOCK_ROWS, end)
                     values = core.read_exact(block_start, block_end)
                     blocks.append(Block(len(values), hash_values(values)))
             core.watch()  # a file changed while it was hashed raises
@@ -285,23 +295,33 @@ class _ArraySpec:
 
     def identity(self) -> str:
         """What the array holds, as a SHA-256 hex digest: never its path when
-        it is checked, so a copied or moved file keeps it (section 7.5)."""
+        it is checked, so a copied or moved file keeps it (section 7.5).
+        Defaults are filled in, so specs that read the same values from the
+        same file get the same identity. An unchecked local file is opened to
+        learn its extent and the file state the identity names."""
+        if self.check is not None or isinstance(self.file, Url) and self.rows is not None:
+            return self._identity(self.rows, None)
+        core = self._core()
+        try:
+            return core.identity()
+        finally:
+            core.close()
+
+    def _identity(self, rows: tuple[int, int] | None, state: dict[str, str] | None) -> str:
         if self.check is not None:
             content: dict[str, Any] = {"check": {"dtype": self.check.dtype, "firstBlock": self.check.first_block,
                                                  "blocks": [[b.rows, b.sha256] for b in self.check.blocks]}}
         elif isinstance(self.file, Url):
             content = {"sha256": self.file.sha256}
         else:
-            path = os.path.realpath(self._local_path())
-            st = _stat(path)
-            content = {"path": path, "sizeBytes": str(st.size), "mtimeNs": str(st.mtime_ns),
-                       "ctimeNs": str(st.ctime_ns), "inode": str(st.inode)}
+            assert state is not None
+            content = state
         return digest({"kind": self.kind, "selection": self._identity_selection(),
-                       "rows": list(self.rows) if self.rows is not None else None, "content": content})
+                       "rows": list(rows) if rows is not None else None, "content": content})
 
 
 @dataclass(frozen=True)
-class Hdf5(_ArraySpec):
+class Hdf5(ArraySpec):
     """One dataset of an HDF5 file: 1-D, one `column` of a 2-D dataset, or one
     `field` of a compound one. Its data must be stored in the file itself."""
 
@@ -315,8 +335,10 @@ class Hdf5(_ArraySpec):
 
     def __post_init__(self) -> None:
         self._validate_common()
-        if not isinstance(self.dataset, str) or not self.dataset:
+        if not isinstance(self.dataset, str) or not self.dataset.strip("/"):
             raise SpecError("dataset is the dataset's name")
+        # "x", "/x", "//x" and "x/" name one dataset: kept as "/x".
+        object.__setattr__(self, "dataset", "/" + "/".join(part for part in self.dataset.split("/") if part))
         if self.column is not None and self.field is not None:
             raise SpecError("an hdf5 array selects a column or a field, not both")
         if self.column is not None and (not _plain_int(self.column) or self.column < 0):
@@ -337,7 +359,7 @@ class Hdf5(_ArraySpec):
 
 
 @dataclass(frozen=True)
-class Npy(_ArraySpec):
+class Npy(ArraySpec):
     """A 1-D `.npy` file of plain numbers."""
 
     file: File
@@ -356,7 +378,7 @@ class Npy(_ArraySpec):
 
 
 @dataclass(frozen=True)
-class Raw(_ArraySpec):
+class Raw(ArraySpec):
     """Values of one plain number type, with its byte order (`"<f4"`, `">i2"`,
     `"|u1"`, `"|b1"`), in a binary file: from `offset` bytes, `stride` bytes
     apart (default: packed)."""
@@ -382,6 +404,8 @@ class Raw(_ArraySpec):
                 raise SpecError("stride is a whole number of bytes")
             if self.stride < itemsize:
                 raise SpecError(f"stride {self.stride} is less than the {itemsize}-byte item size")
+        if self.check is not None and self.check.dtype != type_name(np.dtype(self.dtype)):
+            raise SpecError(f"a raw array of {self.dtype} cannot have a check made from {self.check.dtype} values")
 
     def _selection_json(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"dtype": self.dtype}
@@ -396,7 +420,9 @@ class Raw(_ArraySpec):
         # are how it is stored, not what it is.
         if self.check is not None:
             return {"dtype": type_name(np.dtype(self.dtype))}
-        return self._selection_json()
+        itemsize = np.dtype(self.dtype).itemsize
+        return {"dtype": self.dtype, "offset": int(self.offset or 0),
+                "stride": int(self.stride) if self.stride is not None else itemsize}
 
     def _make_core(self, path: str) -> "_Core":
         return _RawCore(self, path, np.dtype(self.dtype), int(self.offset or 0),
@@ -404,38 +430,62 @@ class Raw(_ArraySpec):
 
 
 def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
-                    self_path: str | os.PathLike[str] | None = None) -> _ArraySpec:
+                    self_path: str | os.PathLike[str] | None = None) -> ArraySpec:
     """Reads a level-1 spec's JSON form. Relative paths are taken from `base`."""
     if not isinstance(obj, dict):
         raise SpecError("an array is a JSON object")
     kind = obj.get("kind")
-    common = {"kind", "file", "rows", "check"}
-    if kind == "hdf5":
-        _expect_object(obj, "hdf5 array", common | {"dataset", "column", "field"})
-    elif kind == "npy":
-        _expect_object(obj, "npy array", common)
-    elif kind == "raw":
-        _expect_object(obj, "raw array", common | {"dtype", "offset", "stride"})
-    else:
-        raise SpecError(f"an array's kind is hdf5, npy or raw, not {kind!r}")
+    if kind not in _KINDS:
+        raise SpecError(f"an array's kind is one of {', '.join(_KINDS)}, not {kind!r}")
+    fields, make = _KINDS[kind]
+    what = f"{kind} array"
+    _expect_object(obj, what, {"kind", "file", "rows", "check"} | fields)
     file = file_from_json(obj.get("file"), base=base, self_path=self_path)
-    rows = _rows_from_json(obj, f"{kind} array")
+    rows = _rows_from_json(obj, what)
     check = BlockCheck.from_json(obj["check"]) if obj.get("check") is not None else None
-    if kind == "hdf5":
-        return Hdf5(file, _required(obj, "dataset", str, "hdf5 array"), column=_optional(obj, "column", int, "hdf5 array"),
-                    field=_optional(obj, "field", str, "hdf5 array"), rows=rows, check=check)
-    if kind == "npy":
-        return Npy(file, rows=rows, check=check)
-    return Raw(file, _required(obj, "dtype", str, "raw array"), offset=_optional(obj, "offset", int, "raw array"),
-               stride=_optional(obj, "stride", int, "raw array"), rows=rows, check=check)
+    return make(obj, file, rows, check)
+
+
+# Each kind's own JSON fields, and how its spec is made from them.
+_KINDS: dict[str, tuple[set[str], Any]] = {
+    "hdf5": ({"dataset", "column", "field"},
+             lambda obj, file, rows, check: Hdf5(
+                 file, _required(obj, "dataset", str, "hdf5 array"), column=_optional(obj, "column", int, "hdf5 array"),
+                 field=_optional(obj, "field", str, "hdf5 array"), rows=rows, check=check)),
+    "npy": (set(), lambda obj, file, rows, check: Npy(file, rows=rows, check=check)),
+    "raw": ({"dtype", "offset", "stride"},
+            lambda obj, file, rows, check: Raw(
+                file, _required(obj, "dtype", str, "raw array"), offset=_optional(obj, "offset", int, "raw array"),
+                stride=_optional(obj, "stride", int, "raw array"), rows=rows, check=check)),
+}
 
 
 # --- readers ----------------------------------------------------------------
 
-# Verified blocks kept in memory per reader: values given out always come
-# from a block read and verified in this open, never from a later re-read the
-# file's times might not show changed (section 6.2).
-_KEPT_BLOCKS = 8
+# Verified blocks a reader keeps, by size: values given out always come from a
+# block read and verified in this open, never from a later re-read the file's
+# times might not show changed (section 6.2). At least one block is kept.
+_KEPT_BYTES = 32 << 20
+
+# Unchecked reads of spread-out values are read this many bytes at a time.
+_CHUNK_BYTES = 16 << 20
+
+
+def _os_error(path: str, error: BaseException, doing: str) -> Error:
+    """An OS or decoding failure as a seriessource error."""
+    if isinstance(error, Error):
+        return error
+    if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+        return SourceMissingError(f"{path} is not there")
+    if isinstance(error, (PermissionError, IsADirectoryError)):
+        return SourceMissingError(f"{path} cannot be read: {error}")
+    return SourceChangedError(f"{path} could not be {doing}: {error}")
+
+
+def _nbytes(values: np.ndarray) -> int:
+    if values.dtype == object:
+        return sum(len(text) for text in values.tolist()) + 50 * len(values)
+    return int(values.nbytes)
 
 
 class _Core:
@@ -446,29 +496,37 @@ class _Core:
     file_rows: int
     may_grow = True  # an array with an extent may see its file grow (HDF5: never)
 
-    def __init__(self, spec: _ArraySpec, path: str) -> None:
+    def __init__(self, spec: ArraySpec, path: str) -> None:
         self.spec = spec
         self.path = path
+        self._closed = False
+        self._lock = threading.RLock()
+        self._kept: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._kept_bytes = 0
         try:
             before = _stat(path)
-        except FileNotFoundError as error:
-            raise SourceMissingError(f"{path} is not there") from error
-        self._lock = threading.Lock()
-        self._kept: OrderedDict[int, np.ndarray] = OrderedDict()
+        except OSError as error:
+            raise _os_error(path, error, "opened") from error
         try:
-            self._open()
+            try:
+                self._open()
+            except (OSError, UnicodeDecodeError) as error:
+                raise _os_error(path, error, "opened") from error
             after = _stat(path)
             if after != before:
                 raise SourceChangedError(f"{path} changed while it was being opened")
-            self._stat = after
+            self._stat = self._opened = after
+            self._realpath = os.path.realpath(path)
             self.extent = spec.rows if spec.rows is not None else (0, self.file_rows)
             if self.extent[1] > self.file_rows:
                 raise SourceChangedError(f"{self._where()} holds {self.file_rows} rows, not the {self.extent[1]} the spec reads")
             if spec.check is not None and type_name(self.stored_dtype) != spec.check.dtype:
                 raise SourceChangedError(f"{self._where()} holds {type_name(self.stored_dtype)} values, not the "
                                          f"{spec.check.dtype} its check was made from")
-        except BaseException:
+        except BaseException as error:
             self.close()
+            if isinstance(error, OSError) and not isinstance(error, Error):
+                raise _os_error(path, error, "opened") from error
             raise
 
     @property
@@ -488,45 +546,70 @@ class _Core:
         raise NotImplementedError
 
     def _read_file(self, start: int, end: int) -> np.ndarray:
-        """Rows from the file as stored; may be short if the file is."""
+        """Rows from the file, as given out (native order; booleans as their
+        bytes); may be short if the file is."""
         raise NotImplementedError
 
     def _holds(self, end: int) -> bool:
         raise NotImplementedError
 
-    def close(self) -> None:
+    def _close(self) -> None:
         raise NotImplementedError
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._kept.clear()
+            self._kept_bytes = 0
+            self._close()
 
     @property
     def length(self) -> int:
         return self.extent[1] - self.extent[0]
 
+    def identity(self) -> str:
+        """The identity of what this reader reads: for an unchecked local
+        file, of the file as it was opened (section 7.5)."""
+        with self._lock:
+            self._check_open()
+            self.watch()
+            st = self._opened
+            state = {"path": self._realpath, "sizeBytes": str(st.size), "mtimeNs": str(st.mtime_ns),
+                     "ctimeNs": str(st.ctime_ns), "inode": str(st.inode)}
+            return self.spec._identity(self.extent, state)
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise Error(f"the reader of {self._where()} is closed")
+
     def read_exact(self, start: int, end: int) -> np.ndarray:
         """File rows `start` to `end`, as given out, or SourceChangedError."""
-        values = self._read_file(start, end)
+        try:
+            values = self._read_file(start, end)
+        except (OSError, UnicodeDecodeError) as error:
+            raise _os_error(self.path, error, "read") from error
         if len(values) != end - start:
             raise SourceChangedError(f"{self._where()} gave {len(values)} of rows {start} to {end}: it has changed")
-        if self.strings:
-            return values
-        if self.stored_dtype.kind == "b":
-            values = np.ascontiguousarray(values).view(np.uint8)
-            if values.size and values.max() > 1:
-                raise SourceChangedError(f"{self._where()} holds a boolean that is neither 0 nor 1")
-            return values
-        return values.astype(self.dtype, copy=False)
+        if self.stored_dtype.kind == "b" and values.size and values.max() > 1:
+            raise SourceChangedError(f"{self._where()} holds a boolean that is neither 0 nor 1")
+        return values
 
     def watch(self) -> None:
         try:
             now = _stat(self.path)
-        except FileNotFoundError as error:
-            raise SourceChangedError(f"{self.path} is gone") from error
+        except OSError as error:
+            raise SourceChangedError(f"{self.path} cannot be looked at any more: {error}") from error
         if now == self._stat:
             return
         if self.spec.rows is None or not self.may_grow:
             raise SourceChangedError(f"{self.path} changed after it was opened")
         if now.inode != self._stat.inode:
             raise SourceChangedError(f"{self.path} was replaced after it was opened")
-        if not self._holds(self.extent[1]):
+        try:
+            holds = self._holds(self.extent[1])
+        except (OSError, UnicodeDecodeError) as error:
+            raise _os_error(self.path, error, "read") from error
+        if not holds:
             raise SourceChangedError(f"{self._where()} no longer holds the {self.extent[1]} rows the spec reads")
         self._stat = now
 
@@ -540,30 +623,35 @@ class _Core:
         assert check is not None
         block = check.blocks[number - check.first_block]
         block_start = number * BLOCK_ROWS
+        where = f"block {number} of {self._where()} (rows {block_start} to {block_start + block.rows})"
         try:
             values = self.read_exact(block_start, block_start + block.rows)
-        except SourceChangedError:
-            raise SourceChangedError(f"block {number} of {self._where()} (rows {block_start} to "
-                                     f"{block_start + block.rows}) is no longer all there") from None
+        except SourceChangedError as error:
+            raise SourceChangedError(f"{where} is no longer all there: {error}") from None
         if hash_values(values) != block.sha256:
-            raise SourceChangedError(f"block {number} of {self._where()} (rows {block_start} to "
-                                     f"{block_start + block.rows}) is not what its check says")
+            raise SourceChangedError(f"{where} is not what its check says")
+        values.flags.writeable = False
         self._kept[number] = values
-        if len(self._kept) > _KEPT_BLOCKS:
-            self._kept.popitem(last=False)
+        self._kept_bytes += _nbytes(values)
+        while self._kept_bytes > _KEPT_BYTES and len(self._kept) > 1:
+            _, dropped = self._kept.popitem(last=False)
+            self._kept_bytes -= _nbytes(dropped)
         return values
 
     def read(self, start: int, end: int) -> np.ndarray:
         if not (_plain_int(start) and _plain_int(end) and 0 <= start <= end <= self.length):
             raise IndexError(f"rows {start} to {end} are not within the array's {self.length}")
         with self._lock:
+            self._check_open()
             self.watch()
             first = self.extent[0] + int(start)
             last = self.extent[0] + int(end)
             if self.spec.check is None:
-                return self.read_exact(first, last)
+                values = self.read_exact(first, last)
+                self.watch()  # a file changed while it was read raises
+                return values
             if last == first:
-                return self.read_exact(first, first)
+                return np.empty(0, dtype=self.dtype)
             pieces = []
             for number in range(first // BLOCK_ROWS, (last - 1) // BLOCK_ROWS + 1):
                 block_start = number * BLOCK_ROWS
@@ -578,17 +666,26 @@ class _Core:
             yield self.read(offset, min(offset + size, end))
 
 
-def _pread(handle: Any, size: int, offset: int) -> bytes:
-    if hasattr(os, "pread"):
-        return os.pread(handle.fileno(), size, offset)
-    handle.seek(offset)
-    return handle.read(size)
+def _pread_into(handle: Any, buffer: bytearray | memoryview, offset: int) -> int:
+    """Fills `buffer` from `offset`; the number of bytes read (short at the
+    end of the file)."""
+    view = memoryview(buffer)
+    done = 0
+    while done < len(view):
+        if hasattr(os, "preadv"):
+            got = os.preadv(handle.fileno(), [view[done:]], offset + done)
+        else:
+            handle.seek(offset + done)
+            got = handle.readinto(view[done:])
+        if not got:
+            break
+        done += got
+    return done
 
 
 class _RawCore(_Core):
-    def __init__(self, spec: _ArraySpec, path: str, dtype: np.dtype | None, offset: int, stride: int | None) -> None:
-        if dtype is not None:
-            self.stored_dtype = dtype
+    def __init__(self, spec: ArraySpec, path: str, dtype: np.dtype, offset: int, stride: int | None) -> None:
+        self.stored_dtype = dtype
         self._offset = offset
         self._stride_given = stride
         super().__init__(spec, path)
@@ -609,27 +706,48 @@ class _RawCore(_Core):
         return self._count(os.fstat(self._handle.fileno()).st_size) >= end
 
     def _read_file(self, start: int, end: int) -> np.ndarray:
-        count = end - start
-        if count <= 0:
-            return np.empty(0, dtype=self.stored_dtype)
-        itemsize = self.stored_dtype.itemsize
-        data = _pread(self._handle, (count - 1) * self._stride + itemsize, self._offset + start * self._stride)
-        available = 0 if len(data) < itemsize else min(count, (len(data) - itemsize) // self._stride + 1)
+        """Packed values are read straight into the result; spread-out ones
+        a chunk at a time, so memory stays near the result's size."""
+        count = max(end - start, 0)
+        stored = self.stored_dtype
+        itemsize = stored.itemsize
         if self._stride == itemsize:
-            values = np.frombuffer(data, dtype=self.stored_dtype, count=available)
+            buffer = bytearray(count * itemsize)
+            got = _pread_into(self._handle, buffer, self._offset + start * itemsize)
+            values = np.frombuffer(buffer, dtype=stored, count=got // itemsize)
         else:
-            values = np.ndarray((available,), dtype=self.stored_dtype, buffer=data, strides=(self._stride,))
-        return values.copy()
+            values = np.empty(count, dtype=stored)
+            per_chunk = max(1, _CHUNK_BYTES // self._stride)
+            filled = 0
+            while filled < count:
+                rows = min(per_chunk, count - filled)
+                buffer = bytearray((rows - 1) * self._stride + itemsize)
+                got = _pread_into(self._handle, buffer, self._offset + (start + filled) * self._stride)
+                available = 0 if got < itemsize else min(rows, (got - itemsize) // self._stride + 1)
+                values[filled:filled + available] = np.ndarray(
+                    (available,), dtype=stored, buffer=buffer, strides=(self._stride,))
+                filled += available
+                if available < rows:
+                    break
+            values = values[:filled]
+        if stored.kind == "b":
+            return values.view(np.uint8)
+        if not stored.isnative:
+            values = values.byteswap(inplace=True).view(stored.newbyteorder("="))
+        return values
 
-    def close(self) -> None:
+    def _close(self) -> None:
         handle = getattr(self, "_handle", None)
         if handle is not None:
             handle.close()
 
 
 class _NpyCore(_RawCore):
-    def __init__(self, spec: _ArraySpec, path: str) -> None:
-        super().__init__(spec, path, None, 0, None)
+    """A `.npy` file: a raw packed array whose type, offset and length its
+    header gives."""
+
+    def __init__(self, spec: ArraySpec, path: str) -> None:
+        super().__init__(spec, path, np.dtype("u1"), 0, None)  # until the header is read
 
     def _header(self) -> tuple[int, np.dtype, int]:
         """(rows, dtype, data offset), read from the open handle."""
@@ -686,16 +804,23 @@ class _Hdf5Core(_Core):
     def _open(self) -> None:
         h5py = _h5py()
         spec = self.spec
+        with open(self.path, "rb"):  # a plain error for a folder or a file that cannot be read
+            pass
         try:
             self._file = h5py.File(self.path, "r")
         except OSError as error:
             raise SourceChangedError(f"{self.path} is not an HDF5 file: {error}") from error
-        link = self._file.get(spec.dataset, getlink=True)
-        if link is None or not isinstance(self._file.get(spec.dataset), h5py.Dataset):
+        try:
+            dataset = self._file.get(spec.dataset)
+        except (KeyError, OSError) as error:  # a link that leads nowhere
+            raise SourceChangedError(f"{self.path}:{spec.dataset} cannot be reached: {error}") from error
+        if not isinstance(dataset, h5py.Dataset):
             raise SourceChangedError(f"{self.path} has no dataset {spec.dataset}")
-        if isinstance(link, h5py.ExternalLink):
-            raise SourceChangedError(f"{self.path}:{spec.dataset} links to another file, which is not watched")
-        dataset = self._file[spec.dataset]
+        # Reached through an external link anywhere on its path, the dataset
+        # is in another file, which is not watched.
+        if dataset.file.id != self._file.id:
+            raise SourceChangedError(f"{self.path}:{spec.dataset} is in another file, {dataset.file.filename}, "
+                                     "which is not watched")
         if dataset.external or dataset.is_virtual:
             raise SourceChangedError(f"{self.path}:{spec.dataset} keeps its data in other files, which are not watched")
         dtype = dataset.dtype
@@ -726,7 +851,7 @@ class _Hdf5Core(_Core):
     def _read_file(self, start: int, end: int) -> np.ndarray:
         end = min(end, int(self._dataset.shape[0]))
         if end <= start:
-            return np.empty(0, dtype=object if self.strings else self.stored_dtype)
+            return np.empty(0, dtype=self.dtype)
         spec = self.spec
         if spec.field is not None:
             values = np.asarray(self._dataset.fields(spec.field)[start:end])
@@ -735,7 +860,9 @@ class _Hdf5Core(_Core):
         else:
             values = np.asarray(self._dataset[start:end])
         if not self.strings:
-            return values
+            if values.dtype.kind == "b":
+                return np.ascontiguousarray(values).view(np.uint8)
+            return values.astype(self.dtype, copy=False)
         texts = []
         for value in values.tolist():
             if isinstance(value, bytes):
@@ -745,7 +872,7 @@ class _Hdf5Core(_Core):
             texts.append(value)
         return np.asarray(texts, dtype=object)
 
-    def close(self) -> None:
+    def _close(self) -> None:
         handle = getattr(self, "_file", None)
         if handle is not None:
             handle.close()
@@ -770,7 +897,8 @@ class _Reader:
         return self._core.iter_read(0, self.length, block_size)
 
     def identity(self) -> str:
-        return self._core.spec.identity()
+        """What this reader reads: an unchecked file as it was when opened."""
+        return self._core.identity()
 
     def close(self) -> None:
         self._core.close()

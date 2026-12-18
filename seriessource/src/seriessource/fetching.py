@@ -20,13 +20,46 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from .errors import SourceChangedError, SourceMissingError, SpecError
 from .files import Url
 
 _CHUNK = 1 << 20
 _UNSET: Any = object()
+
+# How long to wait for another process downloading the same file.
+_LOCK_SECONDS = 3600
+
+# Downloads whose digest this process has confirmed, by their file state:
+# a copy in the folder is trusted only once its bytes are seen to match.
+_confirmed: set[tuple[str, int, int, int, int]] = set()
+
+
+def _state(path: pathlib.Path) -> tuple[str, int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+
+
+def _confirm(path: pathlib.Path, url: Url) -> bool:
+    """Whether the downloaded copy is exactly the declared bytes; hashed once
+    per process while the file is unchanged."""
+    state = _state(path)
+    if state is None or state[1] != url.size_bytes:
+        return False
+    if state in _confirmed:
+        return True
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_CHUNK), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != url.sha256 or _state(path) != state:
+        return False
+    _confirmed.add(state)
+    return True
 
 
 def _default_folder() -> pathlib.Path:
@@ -87,7 +120,9 @@ def downloads(
     block: Iterable[str] = _UNSET,
     folder: str | os.PathLike[str] | None = _UNSET,
 ) -> None:
-    """Sets how `url` files are fetched. Each argument left out is unchanged.
+    """Sets how `url` files are fetched, for the whole process (not safe to
+    call while another thread is downloading). Each argument left out is
+    unchanged.
 
     `mode`: "auto" (download when opened, the default) or "never" (raise
     SourceMissingError). `allow`: the only hosts downloaded from, or None for
@@ -114,16 +149,27 @@ def local_copy(url: Url) -> pathlib.Path:
     """The downloaded file, downloading it first if needed and allowed."""
     folder = download_folder()
     final = folder / url.sha256
-    if final.is_file() and final.stat().st_size == url.size_bytes:
-        return final
+    try:
+        if _confirm(final, url):
+            return final
+    except OSError as error:
+        raise SourceMissingError(f"{final}, the download of {url.url}, cannot be read: {error}") from error
     if _settings.mode == "never":
         raise SourceMissingError(f"{url.url} is not downloaded, and downloads are off")
     refusal = _host_refusal(url.url)
     if refusal is not None:
         raise SourceMissingError(f"{url.url}: {refusal}")
-    folder.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(folder / f"{url.sha256}.lock")):
-        if final.is_file() and final.stat().st_size == url.size_bytes:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(str(folder / f"{url.sha256}.lock"), timeout=_LOCK_SECONDS)
+        lock.acquire()
+    except Timeout as error:
+        raise SourceMissingError(f"{url.url}: another process has been downloading it for over "
+                                 f"{_LOCK_SECONDS} s") from error
+    except OSError as error:
+        raise SourceMissingError(f"{url.url} cannot be downloaded into {folder}: {error}") from error
+    try:
+        if _confirm(final, url):
             return final
         part = folder / f"{url.sha256}.part"
         digest = hashlib.sha256()
@@ -144,6 +190,9 @@ def local_copy(url: Url) -> pathlib.Path:
             if digest.hexdigest() != url.sha256:
                 raise SourceChangedError(f"{url.url} does not have the declared sha256")
             os.replace(part, final)
+            state = _state(final)
+            if state is not None:
+                _confirmed.add(state)
         except (OSError, http.client.HTTPException) as error:
             part.unlink(missing_ok=True)
             if isinstance(error, SourceMissingError):
@@ -152,4 +201,6 @@ def local_copy(url: Url) -> pathlib.Path:
         except BaseException:
             part.unlink(missing_ok=True)
             raise
+    finally:
+        lock.release()  # the .lock file is left: removing it would race with a waiting process
     return final

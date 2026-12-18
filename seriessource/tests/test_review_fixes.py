@@ -83,7 +83,7 @@ def test_hdf5_external_storage_is_refused(tmp_path):
         f["link"] = h5py.ExternalLink(str(other), "/y")
     with pytest.raises(ss.SourceChangedError, match="other files"):
         ss.Hdf5(path, "/x").open()
-    with pytest.raises(ss.SourceChangedError, match="links to another file"):
+    with pytest.raises(ss.SourceChangedError, match="in another file"):
         ss.Hdf5(path, "/link").open()
 
 

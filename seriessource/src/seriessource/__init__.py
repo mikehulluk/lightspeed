@@ -7,6 +7,7 @@ made at every open, and downloads of `https` files.
 
 from .arrays import (
     ArrayReader,
+    ArraySpec,
     ArraySource,
     Block,
     BlockCheck,
@@ -33,7 +34,7 @@ from .files import SELF, Path, SelfFile, Url
 from .hashing import BLOCK_ROWS
 
 __all__ = [
-    "ArrayReader", "ArraySource", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5", "IdentifiedArray",
+    "ArrayReader", "ArraySource", "ArraySpec", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5", "IdentifiedArray",
     "Npy", "Path", "Raw", "RowsLostError", "SELF", "SelfFile", "SourceChangedError", "SourceMissingError",
     "SourceRewrittenError", "SpecError", "StringReader", "StringSource", "Url", "array_from_json", "canonical",
     "digest", "download_folder", "downloads",

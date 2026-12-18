@@ -22,7 +22,12 @@ class Path:
     path: str
 
     def __init__(self, path: str | os.PathLike[str]) -> None:
-        object.__setattr__(self, "path", os.path.abspath(os.fspath(path)))
+        if not isinstance(path, (str, os.PathLike)):
+            raise SpecError(f"a path is a string or path, not {type(path).__name__}")
+        text = os.fspath(path)
+        if not isinstance(text, str) or not text:
+            raise SpecError("a path names a file")
+        object.__setattr__(self, "path", os.path.abspath(text))
 
     def __str__(self) -> str:
         return self.path
@@ -38,6 +43,8 @@ class Url:
     size_bytes: int
 
     def __post_init__(self) -> None:
+        if not isinstance(self.url, str) or not isinstance(self.sha256, str):
+            raise SpecError("a URL file's url and sha256 are strings")
         parts = urlsplit(self.url)
         if parts.scheme != "https":
             raise SpecError(f"{self.url}: a URL must be https")

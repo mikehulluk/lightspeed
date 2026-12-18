@@ -54,7 +54,8 @@ def test_blocks_of_a_range_are_the_files_blocks(ramp):
     whole = ss.Npy(ramp).checked()
     part = ss.Npy(ramp, rows=(B + 10, 2 * B + 10)).checked()
     assert part.check.first_block == 1
-    assert part.check.blocks == whole.check.blocks[1:3]
+    assert part.check.blocks[0] == whole.check.blocks[1]  # whole blocks are the file's
+    assert part.check.blocks[1].rows == 10  # the last ends with the extent
 
 
 def test_checked_values_read(ramp):
@@ -219,5 +220,7 @@ def test_check_must_list_exactly_the_blocks_of_the_extent(ramp):
 
 def test_check_must_cover_the_extent(ramp):
     check = ss.BlockCheck("f8", 0, (ss.Block(10, "0" * 64),))
-    with pytest.raises(ss.SpecError, match="short of"):
+    with pytest.raises(ss.SpecError, match="not to the extent's end"):
         ss.Npy(ramp, rows=(0, 11), check=check)
+    with pytest.raises(ss.SpecError, match="not to the extent's end"):
+        ss.Npy(ramp, rows=(0, 9), check=check)
