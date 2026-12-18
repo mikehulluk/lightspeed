@@ -253,12 +253,15 @@ or scanned.
 
 ### 6.2 When checks are verified
 
-Every block, the first time it is read in an open, before any of its values
-are given out. Reading a few rows reads and checks their block (65,536 rows),
-not the whole array. A block that does not match raises `SourceChangedError`.
-A block already verified is not hashed again while the file's stat (6.3) is
-unchanged, so scattered reads (timeseries.basis `resample_to`) cost one hash
-per block, not one per row.
+Every block, when it is read, before any of its values are given out.
+Reading a few rows reads and checks their block (65,536 rows), not the whole
+array. A block that does not match raises `SourceChangedError`. A reader keeps
+the last few blocks it verified in memory and gives later reads of them from
+there, never from a fresh read of the file: a file's times move in coarse
+ticks, so a same-size rewrite can leave them unchanged (found in review,
+2026-12-18). Scattered reads (timeseries.basis `resample_to`) cost one hash
+per block while it is kept. Every read also checks it got all the rows it
+asked for.
 
 So a checked spec gives its values or raises: there is no moment at which a
 changed byte is handed out.
@@ -277,6 +280,10 @@ inode may be 0, so the comparison is weaker there.)
   least `end`, an HDF5 dataset at least `end` rows, a CSV file
   `size ≥ end`. Otherwise it raises.
 - **An array without an extent**: any change raises.
+- **HDF5**: any change raises, extent or not: h5py keeps a file's metadata as
+  it was when opened, so it would not see the file grow (section 17). A
+  dataset whose data is in other files (external storage, a virtual dataset,
+  an external link) is refused, since those files are not watched.
 
 Without a check, that is all: two opens can give different values, so it is
 meant for files that are finished. A binary file rewritten in place to the

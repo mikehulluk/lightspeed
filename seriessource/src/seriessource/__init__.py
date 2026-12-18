@@ -11,6 +11,7 @@ from .arrays import (
     Block,
     BlockCheck,
     Hdf5,
+    IdentifiedArray,
     Npy,
     Raw,
     StringReader,
@@ -18,7 +19,7 @@ from .arrays import (
     array_from_json,
 )
 from .canonical import canonical, digest
-from .downloads import download_folder, downloads
+from .fetching import download_folder, downloads
 from .errors import (
     Error,
     FollowerConflictError,
@@ -32,7 +33,7 @@ from .files import SELF, Path, SelfFile, Url
 from .hashing import BLOCK_ROWS
 
 __all__ = [
-    "ArrayReader", "ArraySource", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5",
+    "ArrayReader", "ArraySource", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5", "IdentifiedArray",
     "Npy", "Path", "Raw", "RowsLostError", "SELF", "SelfFile", "SourceChangedError", "SourceMissingError",
     "SourceRewrittenError", "SpecError", "StringReader", "StringSource", "Url", "array_from_json", "canonical",
     "digest", "download_folder", "downloads",

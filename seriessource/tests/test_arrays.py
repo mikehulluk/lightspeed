@@ -208,7 +208,16 @@ def test_check_first_block_must_match(ramp):
         ss.Npy(ramp, rows=(B + 1, B + 2), check=check)
 
 
+def test_check_must_list_exactly_the_blocks_of_the_extent(ramp):
+    short = ss.Npy(ramp, rows=(0, 10)).checked().check
+    with pytest.raises(ss.SpecError, match="overlaps 2"):
+        ss.Npy(ramp, rows=(0, B + 1), check=short)
+    whole = ss.Npy(ramp).checked().check
+    with pytest.raises(ss.SpecError, match="overlaps 1"):
+        ss.Npy(ramp, rows=(0, 10), check=whole)
+
+
 def test_check_must_cover_the_extent(ramp):
-    check = ss.Npy(ramp, rows=(0, 10)).checked().check
+    check = ss.BlockCheck("f8", 0, (ss.Block(10, "0" * 64),))
     with pytest.raises(ss.SpecError, match="short of"):
-        ss.Npy(ramp, rows=(0, B + 1), check=check)
+        ss.Npy(ramp, rows=(0, 11), check=check)

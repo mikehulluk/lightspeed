@@ -24,22 +24,20 @@ def type_name(dtype: np.dtype) -> str:
 
 def hash_values(values: np.ndarray) -> str:
     """SHA-256 of values: numbers as little-endian bytes of their type,
-    booleans one byte each, strings UTF-8 each after its length as 4
+    booleans as their bytes, strings UTF-8 each after its length as 4
     little-endian bytes (a fixed-length string's trailing NULs removed)."""
     digest = hashlib.sha256()
     values = np.asarray(values)
     if values.dtype.kind == "b":
-        digest.update(np.ascontiguousarray(values, dtype=np.uint8).tobytes())
+        digest.update(np.ascontiguousarray(values).view(np.uint8).tobytes())
     elif values.dtype.kind in "fiu":
         little = values.dtype.newbyteorder("<")
         digest.update(np.ascontiguousarray(values, dtype=little).tobytes())
     else:
         for value in values.tolist():
-            if isinstance(value, bytes):
+            if isinstance(value, bytes):  # a fixed-length string
                 value = value.rstrip(b"\x00").decode("utf-8")
-            elif isinstance(value, str):
-                value = value.rstrip("\x00")
-            else:
+            elif not isinstance(value, str):
                 raise TypeError(f"cannot hash a {type(value).__name__} as a string")
             data = value.encode("utf-8")
             digest.update(struct.pack("<I", len(data)))

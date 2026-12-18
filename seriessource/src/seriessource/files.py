@@ -108,6 +108,10 @@ def _field(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
     return value
 
 
+_FIELDS = {"path": {"kind", "path"}, "url": {"kind", "url", "sha256", "sizeBytes"}, "self": {"kind"}}
+_DRIVE = re.compile(r"^[A-Za-z]:[/\\]")
+
+
 def file_from_json(
     obj: Any, *, base: str | os.PathLike[str] | None = None, self_path: str | os.PathLike[str] | None = None
 ) -> File:
@@ -116,8 +120,14 @@ def file_from_json(
     if not isinstance(obj, dict):
         raise SpecError("a file is a JSON object")
     kind = obj.get("kind")
+    if kind in _FIELDS:
+        unknown = sorted(set(obj) - _FIELDS[kind])
+        if unknown:
+            raise SpecError(f"a {kind} file has no field {', '.join(repr(name) for name in unknown)}")
     if kind == "path":
         path = _field(obj, "path", str, "file")
+        if _DRIVE.match(path) and os.name != "nt":
+            raise SpecError(f"{path} is a path on another computer's drive")
         if base is not None and not os.path.isabs(path):
             path = os.path.join(os.fspath(base), path)
         return Path(path)

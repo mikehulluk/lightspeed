@@ -3,7 +3,7 @@ import importlib
 import numpy as np
 import pytest
 
-downloads_module = importlib.import_module("seriessource.downloads")
+downloads_module = importlib.import_module("seriessource.fetching")
 
 
 @pytest.fixture
