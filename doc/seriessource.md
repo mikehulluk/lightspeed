@@ -119,7 +119,7 @@ Every level-1 spec names a file:
 | `npy` | `ss.Npy(file)` | `file`; *`rows`*, *`check`* |
 | `raw` | `ss.Raw(file, dtype="<f4")` | `file`, `dtype`; *`offset`* (bytes), *`stride`* (bytes from one value to the next, for interleaved columns), *`rows`*, *`check`* |
 | `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, `column` (a name, or a number when there is no header); *`dtype`*, *`store`* (`float32` to parse numbers to float32 rather than float64), *`format`*, *`bytes`*, *`check`* |
-| `memory` | `ss.Memory(values)` | no JSON form: `to_json()` raises, saying to save it first |
+| `memory` | `ss.Memory(values)` | no JSON form: `to_json()` raises, saying to bundle it first (section 12.8) |
 
 - **`rows: [start, end]`** takes those rows; left out, all of them.
 - **`bytes: [start, end]`** (CSV) takes the records in that byte range. `start`
@@ -368,8 +368,13 @@ Two digests, as limelight's dataset packages have, over RFC 8785 canonical
 JSON:
 
 - **`dataSha256`**: what values depend on: each table's index, column names
-  and dtypes, and each array spec with its check (or, unchecked, its resolved
-  path, size and modification time). Not `id`, `title`, labels, units,
+  and dtypes, and for each array its kind, what it selects (dataset, column,
+  field, CSV column name and format) and its blocks' row counts and hashes.
+  Never file paths, URLs, byte offsets or ranges, so a file copied, moved or
+  bundled keeps its identity. An array checked only as a whole file has its
+  blocks computed when its identity is first asked for (once, then kept in the
+  digest cache). An unchecked array contributes its resolved path, size and
+  modification time, so it has an identity only on this computer. Not `id`, `title`, labels, units,
   descriptions, provenance, status labels, markers or colours, or signatures:
   correcting a unit does not make a cache or a figure stale.
 - **`contentSha256`**: the whole spec.
@@ -651,6 +656,42 @@ Nothing in sections 5 to 11 writes data. An optional cache of parsed CSV
 columns (`.npy`, keyed by block hashes) would only save parsing time; it is
 left until a measurement shows the need (review, 2026-12-18).
 
+### 12.8 Bundling
+
+A spec may point anywhere: at files on disk, at URLs, at arrays in memory.
+**Bundling** gathers what it points at into one folder, so the folder can be
+moved, shared or packaged. It is the one place memory arrays are written to
+disk (decided 2026-12-18).
+
+```python
+bundled = ss.bundle(spec, "figure.limelight/data/", files="copy")
+```
+
+`bundle` returns a new spec whose arrays all name files inside the folder, by
+relative paths, all checked:
+
+| Array | `bundle` |
+|---|---|
+| `memory` | written through `RecordingWriter`: one HDF5 file per table (12.3); each `Memory` becomes an `Hdf5` array |
+| a file, `files="copy"` (default) | copied as it is: a CSV stays a CSV, nothing is converted |
+| a file, `files="reference"` | left where it is, with its `sha256` and `sizeBytes` (limelight's `.local` packages) |
+| a file, `files="convert"` | rewritten into the folder's HDF5, for faster reads |
+| part of a file (`bytes` or `rows`) | only what the spec uses is copied: for a CSV, its header and the range read, so a log still growing is frozen at what was read |
+| a `url`, `remote="keep"` (default) | left as a URL |
+| a `url`, `remote="download"` | downloaded and copied in |
+
+- Files named by several arrays are copied once. Two different files with the
+  same name are given different names in the folder.
+- Every copied byte is checked against the spec's checks on the way; a file
+  that changed raises `SourceChangedError`, and nothing is left half-bundled
+  (the folder is built under a temporary name and renamed).
+- **Identity:** copying keeps `dataSha256` (section 7.5), so caches and
+  signatures still apply to the bundle. Converting changes it, since a CSV's
+  checks hash its text and HDF5's its values: a converted file is a new
+  source (decided 2026-12-18).
+- limelight's `LL bundle`, saving a figure, and writing a dataset package all
+  call `bundle` (section 15.2).
+
 ## 13. How the libraries use it
 
 ### 13.1 timeseries.basis
@@ -890,8 +931,10 @@ language still open: the reader turns a v1 `Source` into a `RecordingSpec`.
   outside it, allowed only in a package opened under a `.local` name, never a
   network path, only a regular file, and always with `sha256` and `sizeBytes`
   (limelight's local-path rules, applied by limelight when it reads a spec);
-  **remote** files are `url`s. `LL bundle` rewrites `path`s and `url`s into
-  bundled `path`s on the parsed spec, not by editing text.
+  **remote** files are `url`s. `LL bundle`, saving a figure and writing a
+  dataset package call `ss.bundle` (section 12.8): arrays captured in memory
+  are written to HDF5 there, and nowhere else; files are copied as they are,
+  or referenced for `.local` packages.
 - Writing a package rebases relative paths as today.
 - Dataset packages (`.llds`, `.lldsf`, `.lldsf.local`) hold one `RecordingSpec`
   and its files; their `contentSha256` and `dataSha256` are the spec's
