@@ -656,7 +656,9 @@ of a part that share a file, format, `bytes` and check share one reader,
 which reads, verifies and splits each block once and keeps its cells. Each
 column converts only its own cells, when it is read, so a bad cell in a
 column not read never raises. Status columns from the same file join it.
-Its kept blocks count once against the 32 MB (section 6.2), so columns
+Its split blocks are kept within one 32 MB (section 6.2), and each column
+keeps its own converted values within its own 32 MB, as any reader does
+(found in review: the share is one pass, not one budget). Columns
 read in step (a range of rows of each, then the next range) split each
 block once; reading one column whole, then the next, splits again any block
 the 32 MB could not keep.

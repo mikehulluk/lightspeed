@@ -45,4 +45,4 @@ with tempfile.TemporaryDirectory() as folder:
         try:
             part.arrays["v"].read_range(0, 2)
         except ss.SourceChangedError as error:
-            print("raised:", error)                    # ... bad.csv, line 3, column 'v': 'oops' is not a double
+            print("raised:", error)                    # ... bad.csv, line 3, column 'v': 'oops' is not a number

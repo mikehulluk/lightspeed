@@ -163,6 +163,11 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
             else:
                 inferred = _numpy_type(dtype, where)
             found.append((name, Hdf5(path, dataset), inferred))
+        for column, dataset in (status or {}).items():
+            if dataset not in handle or not isinstance(handle[dataset], h5py.Dataset):
+                raise SpecError(f"{path} has no dataset {dataset} (the status of {column!r})")
+            if handle[dataset].dtype.kind not in "iu":
+                raise SpecError(f"{path}{dataset} holds {handle[dataset].dtype} values; status codes are integers")
     status_found = {column: Hdf5(path, dataset) for column, dataset in (status or {}).items()}
     return _build(path, found, status_found, id=id, step=step, start=start, time=time, unit=unit,
                   time_zone=time_zone, types=types, units=units, categories=categories, codes=codes)

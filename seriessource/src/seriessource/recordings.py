@@ -280,10 +280,10 @@ class Table:
             column = self.columns[index.column]
         except KeyError:
             raise SpecError(f"{where}: its index's column {index.column!r} is not one of its columns") from None
-        if isinstance(index, IrregularArray):
-            return
         if column.is_nullable:
             raise SpecError(f"{where}: the index column {column.name!r} may not be nullable")
+        if isinstance(index, IrregularArray):
+            return  # any type, any order
         if isinstance(index, IrregularTime):
             allowed = ("double", "integer", "natural") if index.unit is not None else ("datetime",)
             how = f"numbers in {index.unit}" if index.unit is not None else "date-times (give unit if it holds numbers)"
@@ -446,6 +446,8 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str) -> P
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names {target_kind}[{named[0][1]!r}], which must be "
                             "an array of the same part carrying a blocks check (no chains)")
         spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base)
+        if not isinstance(spec, CsvColumn) or not isinstance(target, CsvColumn):
+            raise SpecError(f"{where}, {kind}[{name!r}]: sameAs shares a check between CSV columns only")
         if _group_key(spec) != _group_key(target):
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names an array of another file, format or range")
         parsed[(kind, name)] = replace(spec, check=target.check)

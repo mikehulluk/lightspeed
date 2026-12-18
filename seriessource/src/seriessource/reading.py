@@ -15,7 +15,8 @@ from typing import Any, Callable, Iterator, Mapping
 import numpy as np
 
 from .csvarrays import CsvColumn, CsvShare
-from .errors import SourceChangedError
+from .errors import Error, SourceChangedError
+from .hashing import BLOCK_ROWS
 from .recordings import RecordingSpec, Table, _after, _group_key, _open_type
 from .timeindex import SECONDS, IrregularCalendar, IrregularTime, PartIndex, parse_period
 
@@ -195,6 +196,8 @@ class TableReader:
         index = self.table.index
         if name == index.column and isinstance(index, (IrregularTime, IrregularCalendar)):
             checks.append(self._order_check(number, where))
+        elif name == index.column and index.column is not None:
+            checks.append(_finite(where))
         return checks
 
     # -- the order of times (section 7.2)
@@ -247,28 +250,49 @@ class TableReader:
         return key.item() if hasattr(key, "item") else key
 
     def _order_check(self, number: int, where: str) -> _SourceCheck:
+        """Checks every block a read touches, whole, the first time it is
+        touched, and each block's first row against the row before it: so a
+        decrease is found whichever rows are read (section 7.2)."""
+        checked: set[int] = set()
+        name = self.table.index.column
+
         def check(values: np.ndarray, start: int) -> None:
             if len(values) == 0:
                 return
-            keys = self._keys(number, values, where, start)
-            if isinstance(keys, np.ndarray):
-                falls = np.flatnonzero(np.diff(keys) < 0)
-                if falls.size:
-                    raise SourceChangedError(f"{where}: the time at row {start + int(falls[0]) + 1} is before the "
-                                             "row before it; times may not decrease")
-            else:
-                for at in range(1, len(keys)):
-                    if keys[at] < keys[at - 1]:
-                        raise SourceChangedError(f"{where}: the period at row {start + at} is before the row before "
-                                                 "it; times may not decrease")
-            before = self._before(number, start, where)
-            if before is not None:
-                first = self._exact(number, keys[0])
-                if _kind_differs(before, first) or first < before:
-                    place = f"row {start}" if start else "its first row"
-                    raise SourceChangedError(f"{where}: the time at {place} is before the row before it (in this "
-                                             "part or the part before); times may not decrease")
+            end = start + len(values)
+            for block in range(start // BLOCK_ROWS, (end - 1) // BLOCK_ROWS + 1):
+                if block in checked:
+                    continue
+                low = block * BLOCK_ROWS
+                high = min(low + BLOCK_ROWS, self.count(number))
+                if low >= start and high <= end:
+                    rows = values[low - start:high - start]
+                else:
+                    rows = self._source(number, "arrays", name)._raw(low, high)
+                self._ordered(number, rows, low, where)
+                checked.add(block)
         return check
+
+    def _ordered(self, number: int, values: np.ndarray, start: int, where: str) -> None:
+        """Rows from `start` do not decrease, nor from the row before them."""
+        keys = self._keys(number, values, where, start)
+        if isinstance(keys, np.ndarray):
+            falls = np.flatnonzero(np.diff(keys) < 0)
+            if falls.size:
+                raise SourceChangedError(f"{where}: the time at row {start + int(falls[0]) + 1} is before the "
+                                         "row before it; times may not decrease")
+        else:
+            for at in range(1, len(keys)):
+                if keys[at] < keys[at - 1]:
+                    raise SourceChangedError(f"{where}: the period at row {start + at} is before the row before "
+                                             "it; times may not decrease")
+        before = self._before(number, start, where)
+        if before is not None:
+            first = self._exact(number, keys[0])
+            if _kind_differs(before, first) or first < before:
+                place = f"row {start}" if start else "its first row"
+                raise SourceChangedError(f"{where}: the time at {place} is before the row before it (in this "
+                                         "part or the part before); times may not decrease")
 
     def _before(self, number: int, start: int, where: str) -> Any:
         """The exact time of the row before row `start` of part `number`:
@@ -283,6 +307,21 @@ class TableReader:
                 source = self._source(previous, "arrays", name)
                 return self._exact(previous, self._keys(previous, source._raw(count - 1, count), where, count - 1)[0])
         return None
+
+
+def _finite(where: str) -> _SourceCheck:
+    """An irregularArray's column: any order, but every row a value."""
+    def check(values: np.ndarray, start: int) -> None:
+        if values.dtype.kind == "f":
+            bad = ~np.isfinite(values)
+        elif values.dtype.kind == "M":
+            bad = np.isnat(values)
+        else:
+            return
+        if bad.any():
+            at = int(np.argmax(bad))
+            raise SourceChangedError(f"{where}, row {start + at}: {values[at]} is not a place on its index")
+    return check
 
 
 def _kind_differs(a: Any, b: Any) -> bool:
@@ -343,7 +382,7 @@ class Recording:
 
     def _check_open(self) -> None:
         if self._closed:
-            raise ValueError("this recording is closed")
+            raise Error("this recording is closed")
 
     def close(self) -> None:
         self._closed = True

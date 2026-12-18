@@ -1,6 +1,8 @@
 """Level 2: RecordingSpec (doc/seriessource.md, section 7)."""
 
+import dataclasses
 import json
+import os
 import shutil
 from fractions import Fraction
 
@@ -187,11 +189,11 @@ def test_irregular_times_may_not_decrease(tmp_path):
     spec = _irregular(tmp_path, [0, 1, 1, 0.5])
     with spec.open() as recording:
         (part,) = recording.table_of("t").parts()
-        assert part.arrays["t"].read_range(0, 3).tolist() == [0, 1, 1]  # equal is fine
+        # The whole block is checked, whichever rows are read (found in review:
+        # point reads could otherwise miss a decrease between them).
         with pytest.raises(ss.SourceChangedError, match="row 3"):
-            part.arrays["t"].read_range(0, 4)
-        with pytest.raises(ss.SourceChangedError, match="row 3"):
-            part.arrays["t"].read_range(3, 4)  # against the row before, read for it
+            part.arrays["t"].read_range(0, 1)
+    assert _read(_irregular(tmp_path, [0, 1, 1, 2]), "t")[0].tolist() == [0, 1, 1, 2]  # equal is fine
 
 
 def test_irregular_times_across_parts(tmp_path):
@@ -217,9 +219,8 @@ def test_calendar_columns(tmp_path):
     spec = ss.from_csv(path, time="month", types={"month": "calendarPeriod"})
     with spec.open() as recording:
         source = next(recording.table_of("v").parts()).arrays["month"]
-        assert list(source.read_strings(0, 2)) == ["2024-01", "2024-03"]
         with pytest.raises(ss.SourceChangedError, match="row 2"):
-            source.read_strings(0, 3)
+            source.read_strings(0, 1)
     path.write_text("day,v\n2024-01-01,1\n2024-02-03,2\n")
     spec = ss.from_csv(path, time="day", unit="month", types={"day": "date"})
     with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="first day of a month"):
@@ -468,3 +469,80 @@ def test_a_part_reads_each_csv_once(tmp_path, monkeypatch):
             part.status["b"].read_range(0, 100_000)
         assert sorted(calls) == [0, 1]
         monkeypatch.undo()
+
+
+# --- found in the step-3 review ----------------------------------------------------
+
+
+def test_a_csv_rewritten_between_columns_raises(tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("t,x,y\n0,1,10\n1,2,20\n")
+    spec = ss.from_csv(path, time="t", unit="s")
+    with spec.open() as recording:
+        part = next(recording.table_of("x").parts())
+        part.arrays["x"].read_range(0, 2)
+        path.write_text("t,x,y\n0,1,77\n1,2,88\n")
+        os.utime(path, ns=(1, 1))
+        with pytest.raises(ss.SourceChangedError):
+            part.arrays["y"].read_range(0, 2)
+
+
+def test_a_decrease_between_point_reads_raises(tmp_path):
+    spec = _irregular(tmp_path, [0, 1, 2, -5, 4, 5])
+    with spec.open() as recording:
+        source = next(recording.table_of("t").parts()).arrays["t"]
+        with pytest.raises(ss.SourceChangedError, match="row 3"):
+            source.read_range(4, 6)
+
+
+@pytest.mark.parametrize("rows", [66_000, 65_536, 10])
+def test_after_with_nothing_new(tmp_path, rows):
+    path = tmp_path / "x.bin"
+    np.arange(rows, dtype="<f8").tofile(path)
+    spec = ss.from_raw(path, "<f8", step="1 ms").checked()
+    new = spec.after(spec)
+    assert new.tables[0].parts == () and new.tables[0].first_position == rows
+
+
+def test_after_compares_first_positions(tmp_path):
+    path = tmp_path / "x.npy"
+    spec = ss.from_npy(_npy(path, np.arange(10.0)).file.path, step="1 ms").checked()
+    moved = dataclasses.replace(spec, tables=[dataclasses.replace(spec.tables[0], first_position=1000)])
+    with pytest.raises(ss.SourceRewrittenError, match="position"):
+        moved.after(spec)
+
+
+def test_headerless_columns_share_a_file(tmp_path):
+    path = tmp_path / "h.csv"
+    path.write_text("0,1.5\n1,2.5\n")
+    fmt = ss.CsvFormat(header=False)
+    columns = [ss.Column("t", "double"), ss.Column("v", "double")]
+    for check in (False, True):
+        arrays = {"t": ss.CsvColumn(path, column_number=0, format=fmt),
+                  "v": ss.CsvColumn(path, column_number=1, format=fmt)}
+        spec = _spec(_table(index=ss.IrregularTime(column="t", unit="s"), columns=columns,
+                            parts=[ss.Part(arrays)]))
+        spec = spec.checked() if check else spec
+        assert [_read(spec, n)[0].tolist() for n in ("v", "t")] == [[1.5, 2.5], [0, 1]]
+
+
+def test_irregular_array_index_column_rules(tmp_path):
+    with pytest.raises(ss.SpecError, match="nullable"):
+        _table(index=ss.IrregularArray(column="x"), columns=[ss.Column("x", "double", nullable=True)])
+    x = _npy(tmp_path / "x.npy", [3.0, 1.0, np.inf])
+    spec = _spec(_table(index=ss.IrregularArray(column="x"), parts=[ss.Part({"x": x})]))
+    with spec.open() as recording:
+        source = next(recording.table_of("x").parts()).arrays["x"]
+        assert source.read_range(0, 2).tolist() == [3.0, 1.0]  # any order
+        with pytest.raises(ss.SourceChangedError, match="row 2"):
+            source.read_range(0, 3)
+
+
+def test_same_as_is_for_csv_only(tmp_path):
+    _npy(tmp_path / "x.npy", [1.0]); _npy(tmp_path / "y.npy", [1.0])
+    spec = _spec(_table(columns=[ss.Column("x", "double"), ss.Column("y", "double")], parts=[ss.Part(
+        {"x": ss.Npy(tmp_path / "x.npy"), "y": ss.Npy(tmp_path / "y.npy")})])).checked()
+    obj = spec.to_json(base=tmp_path)
+    obj["tables"][0]["parts"][0]["arrays"]["y"]["check"] = {"kind": "sameAs", "column": "x"}
+    with pytest.raises(ss.SpecError, match="CSV columns only"):
+        ss.RecordingSpec.from_json(obj, base=tmp_path)

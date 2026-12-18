@@ -674,8 +674,19 @@ class CsvShare:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._scan: dict[str, Any] | None = None
+        self._state: Any = None  # an unchecked file's stat, as the first reader opened it
         self._splits: OrderedDict[int, dict[str, Any]] = OrderedDict()
         self._bytes = 0
+
+    def claim(self, state: Any, where: str) -> None:
+        """Every reader of an unchecked file must find it as the first did:
+        what is shared came from the file as it was then."""
+        with self._lock:
+            if self._state is None:
+                self._state = state
+            elif state != self._state:
+                raise SourceChangedError(f"{where} has changed since another of its columns was opened: what they "
+                                         "share no longer describes it")
 
     def scan(self, compute: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         with self._lock:
@@ -716,6 +727,12 @@ class _CsvCore(_Core):
         # verified (arrays._Core._kept).
         self._parsed: dict[int, np.ndarray] = {}
         super().__init__(spec, path)
+        if share is not None and spec.check is None:
+            try:
+                share.claim(self._opened, self.path)
+            except BaseException:
+                self.close()
+                raise
 
     @property
     def dtype(self) -> np.dtype:
@@ -931,21 +948,21 @@ class _CsvCore(_Core):
         when it has ("records"). Raises _RecordError for a record of another
         length."""
         if rows == 0:
-            return {"flat": [], "records": None, "raw": False, "bytes": 0}
+            return {"flat": [], "records": None, "raw": False, "bytes": 0, "fields": self._fields}
         if self._fields is None:  # no header: the first record says how many cells
             self._fields = len(self._first_record())
         fields = self._fields
         flat = self._parser.cells(data, fields)
         if flat is not None:
             count = len(flat) // fields
-            found = {"flat": flat, "records": None, "raw": True, "bytes": len(data) * 2}
+            found = {"flat": flat, "records": None, "raw": True, "bytes": len(data) * 2, "fields": fields}
         else:
             records, raw = self._parser.records(data)
             bad = next((row for row, cells in enumerate(records) if len(cells) != fields), None)
             if bad is not None:
                 raise _RecordError(bad, f"has {len(records[bad])} cells, not the {fields} expected")
             count = len(records)
-            found = {"flat": None, "records": records, "raw": raw, "bytes": len(data) * 2}
+            found = {"flat": None, "records": records, "raw": raw, "bytes": len(data) * 2, "fields": fields}
         if count != rows:
             raise SourceChangedError(f"block {number} of {self.path} holds {count} records, not {rows}: the file "
                                      "has changed")
@@ -955,6 +972,8 @@ class _CsvCore(_Core):
         """The column's values in a split block: its own cells, converted."""
         if rows == 0:
             return _convert([], self._as, self._nullable, self._format["decimal"])
+        if self._fields is None:  # split by another reader of the file
+            self._fields = split["fields"]
         fields, index = self._fields, self._index
         if index >= fields:
             raise SourceChangedError(f"{self.path} has {fields} columns; no column {index}")

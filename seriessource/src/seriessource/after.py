@@ -99,10 +99,9 @@ def _rest(array: ArraySpec, rows_before: int, byte_after: int | None) -> ArraySp
     start = array.rows[0] + rows_before
     check = array.check
     drop = start // BLOCK_ROWS - check.first_block
-    if start == array.rows[1]:
-        drop = len(check.blocks)
+    blocks = () if start == array.rows[1] else check.blocks[drop:]
     return replace(array, rows=(start, array.rows[1]),
-                   check=BlockCheck(check.dtype, check.first_block + drop, check.blocks[drop:]))
+                   check=BlockCheck(check.dtype, start // BLOCK_ROWS, blocks))
 
 
 def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
@@ -122,6 +121,9 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
                 raise SpecError(f"previous has no table {table.name!r}") from None
             if old.columns != table.columns or old.index.identity_json() != table.index.identity_json():
                 raise SpecError(f"table {table.name!r} has other columns or another index than in previous")
+            if (old.first_position or 0) != (table.first_position or 0):
+                raise SourceRewrittenError(f"table {table.name!r} begins at position {table.first_position or 0}, "
+                                           f"not {old.first_position or 0} as before")
             if len(old.parts) > len(table.parts):
                 raise SourceRewrittenError(f"table {table.name!r} has fewer parts than before")
             reader = old_reading.table(table.name)
