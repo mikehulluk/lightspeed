@@ -544,3 +544,23 @@ def test_same_as_is_for_csv_only(tmp_path):
     obj["tables"][0]["parts"][0]["arrays"]["y"]["check"] = {"kind": "sameAs", "column": "x"}
     with pytest.raises(ss.SpecError, match="CSV columns only"):
         ss.RecordingSpec.from_json(obj, base=tmp_path)
+
+
+def test_checked_refuses_a_stored_type_its_column_cannot_take(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "a.h5"
+    with h5py.File(path, "w") as f:
+        f["v"] = np.zeros(10)
+        f["s"] = np.full(10, 0.5)
+        f["i"] = np.arange(10)
+    codes = [ss.StatusCode(0, "valid", "ok")]
+    float_status = ss.RecordingSpec("a", [ss.Table("a", ss.NoIndex(), [ss.Column("v", "double")],
+                                                   [ss.Part(arrays={"v": ss.Hdf5(path, "v")},
+                                                            status={"v": ss.Hdf5(path, "s")})])],
+                                    status_codes=codes)
+    with pytest.raises(ss.SourceChangedError, match="integer column"):
+        float_status.checked()
+    integers_as_text = ss.RecordingSpec("a", [ss.Table("a", ss.NoIndex(), [ss.Column("v", "text")],
+                                                       [ss.Part(arrays={"v": ss.Hdf5(path, "i")})])])
+    with pytest.raises(ss.SourceChangedError, match="text column"):
+        integers_as_text.checked()

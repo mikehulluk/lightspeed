@@ -1749,8 +1749,9 @@ Decided 2026-12-18, after the cross-project review.
 - **No whole-file hashes.** Block checks cover the files, so
   `Container.verified_file` and `checked_local_file` go; a figure package's
   manifest gives each dataset's full `dataSha256` (no `dataSha256Prefix8`).
-  Both package `FORMAT_VERSION`s go to 2; version 1 is refused with
-  "rebuild".
+  Figure packages' `FORMAT_VERSION` goes to 2 (dataset packages, retired, have
+  none); version 1, and a manifest with `sources` or without `datasets`, are
+  refused with "rebuild".
 - **Growing data.** Bundling copies a file a spec names only up to its
   extent's end, so the copy holds exactly the blocks the spec checks. A
   package holds scanned `RecordingSpec`s, never a template or a follower's
@@ -1808,14 +1809,14 @@ full digests checked on read, and `header` honoured.
 | Example | Data today | Change |
 |---|---|---|
 | example00_simple_physicalmeasurements | hand-written Dhall: CSV, `header`, fingerprints, `noIndex` and `regularCalendar` (day), `date`, provenance | its build script writes `.ssrec` files (checked) and its `project.dhall` names them in `datasets` |
-| example01_lotka_volterra | CSV dataset packages, `irregular_index_array("time")`, a `category` summary table, provenance | none in the scripts if the writer API keeps its names; packages rebuilt |
+| example01_lotka_volterra | CSV dataset packages, `irregular_index_array("time")`, a `category` summary table, provenance | the scripts write and read `.ssrec` datasets (`write_dataset`, `read_dataset`, `dataset_path()`) instead of dataset packages; packages rebuilt |
 | example02_signal_filters | CSV, `regular_time(2500 us)` relative, `noIndex` | as 01 |
 | example03_story_images | no datasets | none |
 | example10_ukhprhp_timeseries | CSV, `irregular_index_array` over integer columns, nullable, descriptions | as 01 |
 | example11_ai_stock_prices | CSV, date / natural / text / double, `irregular_index_array("calendar-day")` | as 01 |
 | example20_wiki | CSV `noIndex` with `category`; map scatter; `Figure(datasets=[path])` | as 01 |
 | example30_largedataset | HDF5 `local_path`, `.lldsf.local`, `regular_time(1 ms)`, 50M points, `ax.series(pkg.source, "y")` | `ax.series` takes the dataset and column; the file outside the package is a checked `path`, loaded with `confine="checked"`; runs only where `bigseries.h5` exists |
-| example31_style_gallery | CSV `irregular_index_array`, `noIndex` with category, `regular_calendar` month | as 01 |
+| example31_style_gallery | CSV `irregular_index_array`, `noIndex` with category, `regular_calendar` month | as 01; the month index is `regular_calendar("2024-01")` |
 | example40_incremental | HDF5 `local_path`, two 1-D datasets, `regular_time(60 s)`, `ax.series` on two panels | as 30 (its uncommitted one-line change is the owner's, left alone) |
 | example90_performance_test | many CSV `noIndex` datasets | as 01 |
 
@@ -1830,6 +1831,13 @@ that pin v1 shapes are rewritten (`test_hdf_column_binding`,
 `test_status_samples`, `test_dataset_package*`,
 `test_time_index_axis_coordinates`, `test_csv_values`,
 `test_mpl_capture_large`).
+
+**Done** (2026-12-18, branch `seriessource` of limelight, 10 commits on
+`main`): all 11 examples' PDFs match the baseline in text and at 40 dpi,
+every bundle passes `LL verify`, and every example opens in the app.
+Calendar points are now lightspeed's middle of a period (`(start +
+next_start) // 2`), which can move a point by up to a day; no example
+changed. Doubles may be `inf` and `-inf` (7.1), which v1 refused.
 
 ## 16. Where it lives, and steps
 
@@ -2156,7 +2164,13 @@ reads. `progress` is called only when building; a part with no rows has no
 piece. `pyramid_keys(spec, column)` is public. A checked file's blocks kept
 in memory (up to 32 MB) are not checked again, so an edit after they were
 kept shows the values checked, never wrong ones. On Agg, `plt.close(fig)`
-fires no `close_event`: such a plot stays open until `close()`.
+fires no `close_event`: such a plot stays open until `close()`. A
+`SeriesPlot` keeps its files open while it lives: a script that rewrites a
+plotted HDF5 file closes the plot first.
+
+**`checked()`** opens each binary array at its column's type, so a stored
+type the column cannot take (floats as status codes, integers as text)
+raises when checked, not when first read; a CSV's cells are checked as read.
 
 ## 17. Open questions
 

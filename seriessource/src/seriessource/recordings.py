@@ -780,6 +780,14 @@ class RecordingSpec:
                 for kind, name, spec in part.all_arrays():
                     if (kind, name) not in done:
                         done[(kind, name)] = spec.checked()
+                # A binary array's stored type must suit its column (7.1): opening it
+                # at that type checks, without reading values. A CSV's cells are
+                # text, checked as they are read.
+                for (kind, name), spec in done.items():
+                    if not isinstance(spec, CsvColumn):
+                        dtype, nullable = _open_type(table, name, kind)
+                        with spec.open(dtype, nullable=nullable):
+                            pass
                 count = _count_of(done, f"table {table.name!r}, part {number}")
                 if part.row_count is not None and part.row_count != count:
                     raise SourceChangedError(f"table {table.name!r}, part {number} has {count} rows, not the "
