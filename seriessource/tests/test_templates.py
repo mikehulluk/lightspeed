@@ -414,3 +414,46 @@ def test_fixed_file_has_the_parts_rows(tmp_path):
 def test_pattern_fills_in_one_pass():
     filled = ss.FilePattern("{dir}/{stem}.status").fill("/data/{stem}x/run-1.csv")
     assert filled.path == "/data/{stem}x/run-1.status"
+
+
+# --- decided after the step-4 code review --------------------------------------------
+
+
+def test_one_file_matched_twice(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "run-1.csv").write_text("v\n1\n")
+    (tmp_path / "link").symlink_to(tmp_path / "a")
+    with pytest.raises(ss.SpecError, match="twice"):
+        ss.Glob(str(tmp_path / "*" / "run-*.csv")).match()
+
+
+def test_replace_keeps_following_after_a_label_change(tmp_path):
+    (tmp_path / "run-1.csv").write_text("v\n1\n")
+    state = tmp_path / "out.ssfollow"
+    with _csv_template(tmp_path, updates="replace", unit="N").follow(state):
+        pass
+    with _csv_template(tmp_path, updates="replace", unit="kN").follow(state) as new:
+        assert new.reason is None
+    with open(tmp_path / "run-1.csv", "a") as out:
+        out.write("2\n")
+    with _csv_template(tmp_path, updates="replace").follow(state) as new:
+        assert new.reason == "replaced"
+
+
+def test_since_checked_under_replace(tmp_path):
+    (tmp_path / "run-1.csv").write_text("v\n1\n")
+    spec = ss.from_csv(tmp_path / "run-1.csv", columns=["v"]).checked()
+    with pytest.raises(ss.SpecError, match="not scanned from this template"):
+        _csv_template(tmp_path, updates="replace").scan(since=spec)
+
+
+def test_after_every_part_dropped(tmp_path):
+    (tmp_path / "run-0.csv").write_text("v\n1\n2\n")
+    (tmp_path / "run-1.csv").write_text("v\n5\n")
+    first = _times_template(tmp_path).scan()
+    last = ss.RecordingSpec("rig", [ss.Table("t", first.tables[0].index, first.tables[0].columns,
+                                             first.tables[0].parts[1:], 2)])
+    previous = ss.RecordingSpec("rig", [ss.Table("t", first.tables[0].index, first.tables[0].columns,
+                                                 first.tables[0].parts[:1])])
+    with pytest.raises(ss.RowsLostError):
+        last.after(previous)

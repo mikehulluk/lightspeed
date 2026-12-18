@@ -94,6 +94,14 @@ class Glob:
         found = sorted(set(_walk(root, rest)), key=lambda p: (_order(os.path.relpath(p, root)), p))
         if not found:
             raise SourceMissingError(f"no file matches {self.pattern}")
+        seen: dict[tuple[int, int], str] = {}
+        for path in found:
+            stat = os.stat(path)
+            key = (stat.st_dev, stat.st_ino)
+            if key in seen:
+                raise SpecError(f"{self.pattern} matches one file twice, as {seen[key]} and {path} (through a link): "
+                                "its rows would be read twice")
+            seen[key] = path
         return found
 
     def to_json(self, base: Any = None) -> dict[str, str]:
@@ -320,9 +328,10 @@ class RecordingSpecTemplate:
         if since is not None and not isinstance(since, RecordingSpec):
             raise SpecError("since is a RecordingSpec this template scanned before")
         files = self.files.match()
+        if since is not None:
+            previous = self._previous(since)
         if since is None or self.mode == "replace":
             return self._scan_new(files, [[] for _ in self.tables], [None] * len(self.tables))
-        previous = self._previous(since)
         if self.mode == "none":
             return self._unchanged(files, since, previous)
         return self._grow(files, since, previous)
@@ -487,6 +496,20 @@ class RecordingSpecTemplate:
         return Follow(self, state, from_scratch)
 
 
+def _located(spec: RecordingSpec) -> dict[str, Any]:
+    """A scanned spec's JSON without what may be corrected without starting
+    again: id, title, provenance, signatures, labels, units, descriptions,
+    status labels, markers and colours."""
+    obj = spec.to_json()
+    for name in ("id", "title", "provenance", "signatures"):
+        obj.pop(name, None)
+    if "statusCodes" in obj:
+        obj["statusCodes"] = [{"code": c.code, "meaning": c.meaning} for c in spec.status_codes]
+    for entry, table in zip(obj["tables"], spec.tables):
+        entry["columns"] = [c.identity_json() for c in table.columns]
+    return obj
+
+
 def _selection(spec: ArraySpec) -> str:
     return json.dumps([spec.kind, str(spec.file), spec._selection_json()], sort_keys=True)
 
@@ -569,7 +592,7 @@ class Follow:
         else:
             self.reason = None
         scanned = template.scan() if saved is None else template.scan(since=saved)
-        if saved is not None and template.mode == "replace" and scanned.to_json() != saved.to_json():
+        if saved is not None and template.mode == "replace" and _located(scanned) != _located(saved):
             self.reason = "replaced"
         self.from_scratch = self.reason is not None
         self.scanned = scanned

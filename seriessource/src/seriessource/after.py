@@ -14,7 +14,7 @@ import json
 from dataclasses import replace
 from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck
 from .csvarrays import CsvCheck, CsvColumn
-from .errors import Error, SourceRewrittenError, SpecError
+from .errors import Error, RowsLostError, SourceRewrittenError, SpecError
 from .recordings import Part, RecordingSpec, Table
 
 
@@ -145,6 +145,12 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
             if reached != begins:
                 raise SourceRewrittenError(f"table {table.name!r} begins at position {begins}, which is not where a "
                                            "part read before begins")
+            if dropped and dropped == len(old.parts):
+                # previous's last file is gone: rows written to it after it was
+                # read may have gone too, and the order of times cannot be
+                # checked across it.
+                raise RowsLostError(f"table {table.name!r}: every part read before was dropped, the last one too: "
+                                    "rows written after it was read may have been lost")
             olds, counts = old.parts[dropped:], counts[dropped:]
             if len(olds) > len(table.parts):
                 raise SourceRewrittenError(f"table {table.name!r} has fewer parts than before")

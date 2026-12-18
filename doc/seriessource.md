@@ -867,7 +867,9 @@ examples in `examples/l3`).
   escapes. `*` and `?` never match `/`; `**` is a whole path segment matching
   zero or more folders, without following links to folders. A wildcard never
   matches a name starting with `.` (temporary files, section 12.1); a
-  literal segment may. Only files match (or links to files), by case. In
+  literal segment may. Only files match (or links to files), by case. One
+  file matched twice (through a link, or a hard link) is a `SpecError`, since
+  its rows would be read twice (decided 2026-12-18). In
   Python a relative glob is made absolute from the current folder; in JSON
   it is relative to the document's folder. **Order:** each path, relative
   to the glob's fixed leading folders, compared segment by segment, each
@@ -954,11 +956,16 @@ bytes than a BOM, since it may yet begin with one.
   file's end, last record included, if a newer file now exists). New files
   give new parts. So a scan reads one block and the new bytes, and a log
   followed every second is one part, not 86,400 a day. A change further
-  back is caught when that block is next read (section 6.2).
+  back is caught when that block is next read (section 6.2). **A follower
+  never reads it again**, so a rewrite of rows it has read (in an HDF5 or
+  `.npy` file, or a full block) goes unnoticed by it: checking would mean
+  reading every file at every scan. Readers of the whole spec catch it
+  (decided 2026-12-18).
 - `"none"`: the same files, each CSV and raw file ending where its extent
   ends; `previous` is returned as it is. A file that appeared or grew raises
   `SourceChangedError`, one that went `SourceMissingError`.
-- `"replace"`: the same as `scan()`.
+- `"replace"`: the same as `scan()`, once `previous` is checked to be this
+  template's.
 
 Blocks are fixed (section 6.1) and extents and times explicit (section 7.3),
 so scanning incrementally, in any number of steps, gives the same spec as
@@ -977,7 +984,10 @@ new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous
 - **By position**, table by table (decided 2026-12-18, after review).
   `previous`'s parts whose rows all lie before `spec`'s `firstPosition` were
   dropped (`drop: "oldest"`); a part `spec`'s `firstPosition` falls inside
-  raises `SourceRewrittenError`. The rest of `previous` must be a prefix of
+  raises `SourceRewrittenError`. Every part of `previous` dropped, its last
+  too, raises `RowsLostError`: rows written to it after it was read may have
+  gone, and the order of times cannot be checked across it (decided
+  2026-12-18). The rest of `previous` must be a prefix of
   `spec`: its parts equal `spec`'s first parts, its last perhaps a prefix of
   `spec`'s (the same files, format and selection, an extent that ends no
   later), and every full block both hold must have the same hash, which is
@@ -1028,8 +1038,10 @@ gives `new` (decided 2026-12-18, after review):
 - `new.scanned`: the whole scanned spec, which is saved;
 - `new.from_scratch` and `new.reason`: `"asked"` (`from_scratch=True`),
   else `"first"` (no state file), else `"replaced"` (`updates: "replace"`
-  and the scanned spec differs from the saved one in any way, growth
-  included), else `None`.
+  and the scanned spec differs from the saved one in its files, extents,
+  checks, times or anything else `templateSha256` would hold, growth
+  included; a corrected label, unit or title does not count, decided
+  2026-12-18), else `None`.
 
 When the block ends without raising, the state is saved, to a temporary
 name and renamed. If it raises, nothing is saved, and the same rows come
