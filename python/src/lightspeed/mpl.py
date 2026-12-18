@@ -23,7 +23,6 @@ from .query import QueryResult
 from .recording import RecordingView, axis_kind, choose_column, message_for
 from .timing import TimingProbeLike
 from .view import (
-    DEFAULT_MISSING_MARKER,
     MISSING_MARK_COLOR,
     Frame,
     MissingStyle,
@@ -90,7 +89,7 @@ class MissingMarks:
             return
         for kind in kinds_present:
             style = all_styles.get(kind, MissingStyle())
-            shape = MARK_SHAPES.get(style.marker, "x")
+            shape = MARK_SHAPES[style.marker]
             if shape is None:
                 continue
             filled = shape != "x"
@@ -150,7 +149,7 @@ def plot_envelope(
     fill_alpha: float | None = None,
     line_kwargs: dict | None = None,
     fill_kwargs: dict | None = None,
-    missing_marker: str = DEFAULT_MISSING_MARKER,
+    show_missing: bool = True,
     missing_styles: dict[int, MissingStyle] | None = None,
     label: str | None = None,
 ) -> tuple[Line2D, Line2D, PolyCollection, MissingMarks]:
@@ -185,7 +184,7 @@ def plot_envelope(
     (line_max,) = ax.plot(frame.x, frame.y_max, label="_nolegend_", **line_kwargs)
     fill = ax.fill_between(frame.x, frame.y_min, frame.y_max, label="_nolegend_", **fill_kwargs)
     marks = MissingMarks(
-        ax, kinds_present=kinds_present(frame.result), styles=missing_styles, enabled=missing_marker != "none"
+        ax, kinds_present=kinds_present(frame.result), styles=missing_styles, enabled=show_missing
     )
     _apply_envelope_mode(line_max, fill, marks, frame)
 
@@ -314,7 +313,7 @@ class SeriesPlot:
         color: str | None = None,
         fill_color: str | None = None,
         fill_alpha: float | None = None,
-        missing_marker: str = DEFAULT_MISSING_MARKER,
+        show_missing: bool = True,
         missing_styles: dict[int, MissingStyle] | None = None,
         indicator: bool = True,
         indicator_font: Any | None = None,
@@ -346,7 +345,7 @@ class SeriesPlot:
             ax.set_xlim(x_start, x_end)
         frame = view.frame(*ax.get_xlim(), self._width_px(), force=True)
         self._line_min, self._line_max, self._fill, self._marks = plot_envelope(
-            ax, frame, color=color, fill_color=fill_color, fill_alpha=fill_alpha, missing_marker=missing_marker,
+            ax, frame, color=color, fill_color=fill_color, fill_alpha=fill_alpha, show_missing=show_missing,
             missing_styles=missing_styles, label=label)
         if indicator:
             self.badge = add_indicator(ax, self._line_min.get_color(), indicator_font)
@@ -454,7 +453,7 @@ def plot_series(
     fill_color: str | None = None,
     fill_alpha: float | None = None,
     target_buckets: int | None = None,
-    missing_marker: str = DEFAULT_MISSING_MARKER,
+    show_missing: bool = True,
     missing_styles: dict[int, MissingStyle] | None = None,
     indicator: bool = True,
     indicator_font: Any | None = None,
@@ -482,7 +481,7 @@ def plot_series(
     """
     options = dict(
         label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha, target_buckets=target_buckets,
-        missing_marker=missing_marker, missing_styles=missing_styles, indicator=indicator,
+        show_missing=show_missing, missing_styles=missing_styles, indicator=indicator,
         indicator_font=indicator_font, cache_dir=cache_dir, chunk_size=chunk_size, timing=timing,
         progress=progress, on_query=on_query,
     )
@@ -499,7 +498,7 @@ def plot_series(
     try:
         return SeriesPlot(
             ax, view, kind=kind, label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha,
-            missing_marker=missing_marker, missing_styles=view.missing_styles(missing_styles), indicator=indicator,
+            show_missing=show_missing, missing_styles=view.missing_styles(missing_styles), indicator=indicator,
             indicator_font=indicator_font, on_query=on_query, timing=timing)
     except BaseException:
         view.close()

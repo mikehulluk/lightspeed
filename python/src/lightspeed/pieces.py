@@ -302,6 +302,8 @@ class PiecewiseView:
     _summaries: dict[int, QueryResult] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if self.target_buckets is not None and not (isinstance(self.target_buckets, int) and self.target_buckets >= 1):
+            raise ValueError(f"target_buckets is a whole number from 1, not {self.target_buckets!r}")
         ranges = np.array([piece.x_range() for piece in self.pieces], dtype=np.float64).reshape(-1, 2)
         self._starts, self._ends = ranges[:, 0], ranges[:, 1]
 
@@ -316,10 +318,12 @@ class PiecewiseView:
         column, `DEFAULT_TARGET_BUCKETS` when the width is not known, and no
         more than `target_buckets`."""
         buckets = max(1, int(width_px)) if width_px and width_px > 1 else DEFAULT_TARGET_BUCKETS
-        return buckets if self.target_buckets is None else min(buckets, max(1, self.target_buckets))
+        return buckets if self.target_buckets is None else min(buckets, self.target_buckets)
 
     def frame(self, x_start: float, x_end: float, width_px: float | None = None, *, force: bool = False) -> Frame | None:
-        """What to draw from `x_start` to `x_end`, or None if that was drawn last (unless `force`)."""
+        """What to draw from `x_start` to `x_end`, or None if that was drawn last (unless `force`).
+        The two may come in either order (an inverted axis)."""
+        x_start, x_end = sorted((x_start, x_end))
         buckets = self.buckets_for(width_px)
         drawn = (x_start, x_end, buckets)
         if not force and self._drawn == drawn:

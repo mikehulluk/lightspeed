@@ -39,9 +39,6 @@ DEFAULT_TARGET_BUCKETS = 2000
 # in the line. Zoomed out, a bucket with missing samples draws its good ones,
 # and a tick along the foot of the view says it holds missing ones.
 MARKER_SHAPES = ("cross", "circle", "square", "triangle", "diamond", "none")
-# Whether missing samples are marked at all.
-MISSING_MARKERS = ("cross", "none")
-DEFAULT_MISSING_MARKER = "cross"
 MISSING_MARK_COLOR = "#d62728"
 
 
@@ -53,6 +50,10 @@ class MissingStyle:
     label: str | None = None
     marker: str = "cross"
     color: str = MISSING_MARK_COLOR
+
+    def __post_init__(self) -> None:
+        if self.marker not in MARKER_SHAPES:
+            raise ValueError(f"a MissingStyle's marker is one of {', '.join(MARKER_SHAPES)}, not {self.marker!r}")
 
 
 # The kind every series can have: a plain NaN is a red cross, unnamed. A

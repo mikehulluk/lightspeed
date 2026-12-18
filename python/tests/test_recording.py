@@ -423,3 +423,47 @@ def test_zoomed_out_a_whole_part_is_drawn_from_its_pyramid(tmp_path: Path, view_
         object.__setattr__(piece, "source", None)  # any read of a value would fail
     frame = view.frame(*view.full_x_range(), width_px=40)
     assert frame.envelope and np.nanmax(frame.y_max) == 5000 and np.nanmin(frame.y_min) == 1
+
+
+# --- values that might be wrong raise ---------------------------------------------
+
+
+def test_an_inverted_x_axis_draws(tmp_path: Path) -> None:
+    np.save(tmp_path / "y.npy", np.sin(np.arange(200_000) / 100.0))
+    fig, ax = plt.subplots()
+    plot = lightspeed.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s"))
+    ax.invert_xaxis()
+    fig.canvas.draw()
+    ax.set_xlim(100, 0)
+    np.testing.assert_array_equal(plot.lines[0].get_xdata(), np.arange(101.0))
+    np.testing.assert_array_equal(plot.lines[0].get_ydata(), np.sin(np.arange(101) / 100.0))
+
+
+def test_bad_options_raise(tmp_path: Path, view_of) -> None:
+    spec = npy_spec(tmp_path, np.arange(10.0))
+    with pytest.raises(ValueError, match="marker is one of"):
+        lightspeed.MissingStyle(marker="star")
+    for buckets in (0, -3, 2.5):
+        with pytest.raises(ValueError, match="target_buckets"):
+            view_of(spec, target_buckets=buckets)
+    with pytest.raises(TypeError):
+        lightspeed.plot_series(plt.subplots()[1], spec, missing_marker="circel")
+
+
+def test_a_closed_view_raises_a_lightspeed_error(tmp_path: Path, view_of) -> None:
+    view = view_of(npy_spec(tmp_path, np.arange(10.0)))
+    view.close()
+    with pytest.raises(lightspeed.LightspeedError, match="closed"):
+        view.frame(0, 9, 100)
+
+
+def test_a_file_gone_says_it_is_missing(tmp_path: Path) -> None:
+    # 70 parts: the first part's reader is closed to keep 64 open, and opened again when it is read.
+    spec = _parts_spec(tmp_path, [(f"p{k}.npy", 10, {"start": f"{k} s"}) for k in range(70)],
+                       ss.RegularTime(step="1 ms"))
+    fig, ax = plt.subplots()
+    plot = lightspeed.plot_series(ax, spec)
+    (tmp_path / "p0.npy").unlink()
+    with pytest.raises(ss.SourceMissingError):
+        ax.set_xlim(0, 0.009)
+    assert plot.message == "p0.npy is missing: restore the file, or plot another spec"

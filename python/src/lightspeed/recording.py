@@ -28,6 +28,7 @@ from seriessource.timeindex import SECONDS, Period, parse_duration, parse_period
 
 from .cache import CacheHandle, get_or_build, open_cache
 from .cachedir import resolve_cache_dir
+from .exceptions import LightspeedError
 from .constants import DEFAULT_CHUNK_SIZE, SCHEMA_VERSION, STREAM_BLOCK
 from .pieces import PiecewiseView, SeriesPiece
 from .status import StatusMap, kind_bits, masked_values, sample_kinds
@@ -410,7 +411,7 @@ class RecordingView:
         """What to draw from `x_start` to `x_end` across `width_px` pixels, or
         None if that is what was drawn last (unless `force`)."""
         if self.closed:
-            raise ss.Error("this RecordingView is closed")
+            raise LightspeedError("this RecordingView is closed")
         return self._view.frame(x_start, x_end, width_px, force=force)
 
     def missing_styles(self, overrides: dict[int, MissingStyle] | None = None) -> dict[int, MissingStyle]:
@@ -481,6 +482,8 @@ def message_for(error: BaseException) -> str:
     if isinstance(error, ss.SourceMissingError) and isinstance(file, ss.Url):
         return f"not downloaded ({_size(file.size_bytes)} from {urlsplit(file.url).hostname})"
     name = _file_text(array)
+    if isinstance(error, ss.SourceMissingError):
+        return f"{name} is missing: restore the file, or plot another spec"
     if array.check is not None:
         block = getattr(error, "block", None)
         where = f" (block {block})" if block is not None else ""

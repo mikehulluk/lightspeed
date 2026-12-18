@@ -256,7 +256,7 @@ def test_missing_samples_are_ticked_zoomed_out_and_marked_zoomed_in(tmp_path: Pa
         np.testing.assert_allclose(points.get_ydata()[0], y[1])
         np.testing.assert_allclose(points.get_ydata()[1], y[29])
 
-        _, _, _, marks2 = plot_envelope(ax, raw, missing_marker="none")
+        _, _, _, marks2 = plot_envelope(ax, raw, show_missing=False)
         assert marks2.points == {} and not marks2.get_visible()
     finally:
         plt.close(fig)
