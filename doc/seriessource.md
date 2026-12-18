@@ -141,6 +141,7 @@ system can link each kind to a tool:
 | `.ssrec` | a `RecordingSpec` (level 2) | `"recording"` |
 | `.sstemplate` | a `RecordingSpecTemplate` (level 3) | `"template"` |
 | `.ssfollow` | a follower's state (section 11.1) | `"followerState"` |
+| `.h5`, `.hdf5` | an HDF5 file holding its own spec (`/seriessource.json`, section 12.1) | `"recording"` |
 
 One extension, not `.ssrec.json`: systems choose a file's program by its last
 extension. Inside a limelight package each recording is an `.ssrec` beside
@@ -971,10 +972,12 @@ examples in `examples/l3`).
   index takes its times from a column (`irregularTime`, `irregularCalendar`,
   `irregularArray`): with a regular index, or none, a file's `startRow`
   counts the rows of the files before it, so a scan after a deletion would
-  move every row. Otherwise a `SpecError`.
-- **Files that hold their own spec** (`partsFromFiles`, for a writer's
-  rolled files, section 12.5) come with the writer, in step 7 (decided
-  2026-12-18).
+  move every row. Otherwise a `SpecError`. A `partsFromFiles` template may
+  drop with any index, since each file keeps its own times.
+- **Files that hold their own spec** (`"partsFromFiles": true`,
+  `parts_from_files=True`, for a writer's rolled files): the template's tables
+  have no `part`; each matched file's spec gives its parts (section 12.5).
+  `templateSha256` holds `"partsFromFiles": true` when set.
 - **`templateSha256`** (`template.identity()`), exactly (decided 2026-12-18,
   after review): the canonical JSON of `{"files": <the glob, absolute>,
   "updates", "drop", "statusCodes": [{"code", "meaning"}] sorted by code,
@@ -1190,7 +1193,7 @@ with ss.RecordingWriter("results/run.h5") as out:          # one HDF5 file
     out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
               columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
     out.write("t", {"x": xs, "force": forces})              # call as often as data arrives
-    # out.write("t", {...}, status={"force": codes})        # codes per row (section 7.6)
+    # out.table("t", ..., status=["force"]); out.write("t", {...}, status={"force": codes})
 spec = out.spec                                             # checked; also stored inside run.h5
 ```
 
@@ -1211,6 +1214,25 @@ spec = out.spec                                             # checked; also stor
   limited to 64 KB and a checked spec can be larger), naming its own file as
   `{"kind": "self"}`, so the file can be renamed; `ss.load("run.h5")` reads it.
   For CSV it is written beside the data as `run.ssrec`.
+- **Tables** (decided 2026-12-18, while building step 7): a CSV file holds one table, and so does every file of a
+  rolled writer; a second `table()` raises. HDF5 without rollover may hold
+  any number, declared at any time. Status columns are declared with the
+  table (`status=[...]`), since a CSV header cannot gain a column later.
+- **Paths** (decided 2026-12-18, while building step 7): without rollover the path is the file (`.h5`, `.hdf5` or
+  `.csv`), replaced if it exists. With rollover, a path not ending in one of
+  those is a folder, whose name is the stem; rolled files never replace one.
+- **Input** (decided 2026-12-18, while building step 7): numpy `datetime64` is taken as UTC; pandas date-times
+  without a time zone are refused, with one converted; Python datetimes need
+  a `tzinfo`, strings a `Z` or offset. A date column takes `datetime64[D]`,
+  `date` or ISO text, never a date-time. Whole-number floats are accepted in
+  integer columns; NaN and `None` mean no value. A double column's stored
+  type is fixed by its first write (float32 only if given float32), and a
+  later write it cannot hold exactly raises. An index column holds no NaN or
+  infinity, and an irregular index's times never decrease, within a write or
+  across writes.
+- **A failed write** that reached the file abandons the writer, removing the
+  file (`out.spec` then raises); one failing on its first block changes
+  nothing.
 
 ### 12.2 Options
 
@@ -1219,10 +1241,10 @@ spec = out.spec                                             # checked; also stor
 | `format` | `"hdf5"`, `"csv"` | from the file name; `"hdf5"` for a folder |
 | `rollover` | none, `ss.EveryRows(n)`, `ss.Every("1 h")` (of data time) | none: one file |
 | `name` | a pattern for rolled files, numbered: `"run-{n:06d}"` | `"{stem}-{n:06d}"` |
-| `status` | `codes=` for status columns (section 7.6) | `ss.VALID_INVALID` |
+| `status_codes` | the codes of status columns (section 7.6); the spec gets `statusCodes` only if a table has status columns | `ss.VALID_INVALID` |
 | `hdf5` | `ss.Hdf5Options(compression="gzip", level=4)` | no compression (decided 2026-12-18) |
 | `csv` | `ss.CsvOptions(...)`, 12.4 | comma-separated, UTF-8, `.` decimals, a header, numbers exact (decided 2026-12-18) |
-| `sign` | signers, as limelight's | none |
+| `sign` | callables, each given `signing_digest()` and returning a signature, applied to every spec written | none |
 
 ### 12.3 HDF5
 
@@ -1257,7 +1279,7 @@ under the header (`unitsRow=True`, read back as `skipAfterHeader: 1`).
 |---|---|---|
 | `double` stored as `float64` | the shortest text that reads back to the same float64 (`repr`), as limelight writes now | exactly |
 | `double` stored as `float32` | the shortest text that reads back, as float64, to the float32 value widened | exactly (as float64) |
-| NaN, or no value in a nullable column | the `missing` text (empty), unquoted | NaN, NaT or `None` |
+| NaN, or no value in a nullable column | the `missing` text, unquoted: empty, or `NA` in a one-column file, where an empty line raises (16.2) | NaN, NaT or `None` |
 | ±infinity | `inf` / `-inf` | ±infinity |
 | `integer`, `natural` | digits | exactly |
 | `boolean` | `true` / `false` | exactly |
@@ -1266,7 +1288,8 @@ under the header (`unitsRow=True`, read back as `skipAfterHeader: 1`).
 | `text`, `category` | as they are, quoted when they hold the delimiter, a quote or a line end, or are empty (`""`) | exactly |
 
 A category column with `categories` is written as its codes, which is what
-section 7.1 reads; without, as its numbers or text. There is no option to
+section 7.1 reads; without, as text only (decided 2026-12-18, while building step 7), since a CSV reads back
+strings. Status columns are headed `<column>.status`. There is no option to
 round: output is always exact. A `datetime` without a time zone is refused
 ("give a time zone, or use `date`"), never taken as UTC (decided 2026-12-18, after the cross-project review); whether a
 column is `nullable` is said by its `ss.Column`, never inferred from the
@@ -1280,7 +1303,8 @@ file keeps its run's `start` and gives its first row as `startRow`, so its
 times are exact whatever the step; for an irregular table, each row's time is
 in its column. A writer stopped and started again begins a new run with a new
 `start`, so the files leave a gap, not a join. `out.template` is the
-`RecordingSpecTemplate` that reads them all (a glob of the names, with
+`RecordingSpecTemplate` that reads them all (a glob of the HDF5 files, or of
+the `.ssrec` files for CSV, each written after its data, with
 `partsFromFiles` and `updates: "append"`). Another process follows the output as it follows a logger's
 (section 11):
 
@@ -1293,11 +1317,26 @@ out.template.save("results/rig.sstemplate")
 ```
 
 - Rolling by data time (`Every`) cuts files at row times, so the same data
-  always rolls the same way.
+  always rolls the same way: at whole multiples of the duration from
+  1970-01-01T00:00:00Z for moments, or from 0 for elapsed times, for
+  `regularTime` and `irregularTime` only (others use `EveryRows`); a period
+  with no rows makes no file (decided 2026-12-18, while building step 7).
 - Names are numbered, so they sort in time order, as a template reads them. A
   writer started in a folder that already has files
   continues `n` after the highest, and raises rather than overwrite a name.
-- `RollingWriter` (kept 2026-12-17) is this writer with `rollover` set.
+- There is no `RollingWriter`: it is this writer with `rollover` set
+  (decided 2026-12-18).
+- **Names** hold `{n}` once (a decimal format such as `{n:06d}`), and may hold
+  `{stem}`; numbering starts at 0. A name with `*`, `?` or a leading `.` is
+  refused.
+- **`partsFromFiles` templates** (section 8, built in step 7): each file's
+  spec gives one checked part per table, with its `rowCount`; its tables,
+  columns, index and status codes (code and meaning) must match the
+  template's, or `SpecError`; labels and units come from the template. A scan
+  loads each file's spec and reads no data. Each part gives its `start`, so
+  the template's index `start` only says moment or elapsed. `drop="oldest"`
+  is allowed with any index, since each file keeps its own times. When
+  loaded confined, every file lies within the template's folder.
 
 ### 12.6 Optional caches (deferred)
 
@@ -2075,6 +2114,49 @@ Built 2026-12-18 (`70d227f`, `6510441`, `4bfe6e1`; 386 tests).
 - **`signing_digest()`** hashes the 32 bytes of `contentSha256`, not its hex.
 - **`after()`** compares the selection as written, defaults filled: a raw
   array at another offset or stride is refused even if its values match.
+
+### 16.9 Settled while building steps D, 7 and 5
+
+Built 2026-12-18 in parallel and merged into `seriessource-design`
+(seriessource 539 tests, lightspeed 128).
+
+**Downloads (D).** `ss.downloads(mode=None)` sets and gives the mode;
+`ss.downloads.decide(host or url, ...)` and `ss.downloads.decisions()`;
+`ss.fetch(...)` gives the files' paths; `ss.delete_downloads()` gives how
+many it removed, skipping downloads in progress. `hosts.json` is
+`{"allowed": [...], "blocked": [...]}`, limelight's shape, exact hosts
+(punycode), blocked winning. `ss.fetch` ignores the mode and refuses only
+blocked hosts, so a consent dialog can download from an undecided one; a
+redirect to an undecided host is followed in every mode (presigned URLs).
+Reading in `"auto"` takes the same path as `fetch` (tokens, renewal,
+`Retry-After`); `"never"` raises `NotDownloaded` even for a blocked host. A
+kept copy of the wrong size is downloaded again. `NeedsSignIn` comes with
+its plan discovered; without the extra its plan is None and it says what to
+install. `poll` keeps a token in memory; `store().put(token, remember=True)`
+also saves it in the keychain. A malformed `hosts.json`, or sign-in
+variables set wrongly, raise; a 401 that cannot be signed in to is
+`NoAccess(401)`; no `Retry-After` is `RetryLater(seconds=None)` at once. The
+client id, keyring service and User-Agent are `seriessource`.
+
+**The writer (7)**: section 12, as now written.
+
+**lightspeed (5).** A uv workspace (`python/`, `seriessource/`, one lock);
+`lightspeed-series` 0.1.0, its version written in `pyproject.toml`. At most
+64 readers per `Recording` (`seriessource.reading.MAX_OPEN_READERS`); a
+reader opened again must have its first identity; `SourceChangedError.block`
+names a checked file's block. Mask bit 1 is unused; an undeclared code
+raises "status code N is not declared in statusCodes". `missing_styles` is
+keyed by status code in `plot_series` and by mask bit in `plot_pieces`. A
+badge is shown on an error even with `indicator=False`, naming the file by
+its base name; `.message` is None unless something failed. A calendar
+point is a whole day, its zone's offset taken at local midnight. The key's
+`xFrom` holds the index's identity (so `gapOver`) and the part's first. A
+break is a NaN point at the gap's middle. One lock serialises a recording's
+reads. `progress` is called only when building; a part with no rows has no
+piece. `pyramid_keys(spec, column)` is public. A checked file's blocks kept
+in memory (up to 32 MB) are not checked again, so an edit after they were
+kept shows the values checked, never wrong ones. On Agg, `plt.close(fig)`
+fires no `close_event`: such a plot stays open until `close()`.
 
 ## 17. Open questions
 
