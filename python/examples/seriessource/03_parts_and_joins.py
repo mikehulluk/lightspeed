@@ -68,6 +68,6 @@ with tempfile.TemporaryDirectory() as folder:
     fig, ax = plt.subplots()
     plot = lightspeed.plot_series(ax, spec, "force", cache_dir=cache)
     x, y = plot.lines[0].get_xdata(), plot.lines[0].get_ydata()
-    print(x[np.isnan(y)])               # [ 2.5  9.5 12.5]: the gaps, and the trials' break
+    print(x[np.isnan(y)])               # [ 2.5   7.25 12.5 ]: the gaps, and the trials' break
 
     plt.close("all")

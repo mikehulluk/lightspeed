@@ -15,7 +15,6 @@ import tempfile
 import time
 from pathlib import Path
 
-import h5py
 import matplotlib
 
 matplotlib.use("Agg")
@@ -28,22 +27,23 @@ import seriessource as ss
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     cache = folder / "cache"
-    with h5py.File(folder / "run.h5", "w") as f:
-        f["force"] = np.zeros(200_000)
+    np.save(folder / "run.npy", np.zeros(5_000_000, dtype=np.float32))
     np.save(folder / "y.npy", np.zeros(200_000))
 
     # Checked, then edited in block 1 (rows 65,536 to 131,071).
-    checked = ss.from_hdf5(folder / "run.h5", "/force", step="1 ms").checked()
+    checked = ss.from_npy(folder / "run.npy", step="1 ms").checked()
+    lightspeed.plot_series(plt.subplots()[1], checked, cache_dir=cache).close()   # builds its pyramid
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, checked, cache_dir=cache)
-    with h5py.File(folder / "run.h5", "a") as f:
-        f["force"][70_000] = 5.0
+    plot = lightspeed.plot_series(ax, checked, cache_dir=cache)    # drawn from the pyramid: no values read
+    edited = np.zeros(5_000_000, dtype=np.float32)
+    edited[70_000] = 5.0
+    np.save(folder / "run.npy", edited)
     try:
         ax.set_xlim(69.99, 70.01)            # zoomed in: block 1 is read, and does not match
     except ss.SourceChangedError:
         pass
     print(plot.message)
-    # run.h5 is not the data this spec was checked against (block 1): restore the file, or make the spec again
+    # run.npy is not the data this spec was checked against (block 1): restore the file, or make the spec again
     print(len(plot.lines[0].get_xdata()))   # 0: blanked, and it draws nothing more
 
     # Unchecked, then edited.

@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as folder:
     fig, ax = plt.subplots()
     plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
     print(ax.get_xlim())                         # (0.0, 999.999)
-    print(plot.badge.get_text())                 # min/max · ~1,250 samples/bucket
+    print(plot.badge.get_text())                 # min/max · ~2,016 samples/bucket
 
     # Zoomed in, the raw samples are read: only the rows in view.
     ax.set_xlim(10.0, 10.2)

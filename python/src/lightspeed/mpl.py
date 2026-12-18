@@ -1,62 +1,44 @@
-"""Drawing a series with matplotlib: `ZoomSync`, `plot_envelope` and friends.
+"""Drawing with matplotlib: `plot_series`, `SeriesPlot`, `plot_envelope` and friends.
 
 Needs matplotlib (`pip install "lightspeed-series[mpl]"`). Everything here
-draws a `lightspeed.view.Frame`; what to draw is decided there, so another
-plotting library can draw the same picture without this module.
+draws a `lightspeed.view.Frame`; what to draw is decided by `RecordingView`
+and `PiecewiseView`, so another plotting library can draw the same picture
+without this module.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 import numpy as np
+import seriessource as ss
 from matplotlib.axes import Axes
 from matplotlib.collections import PolyCollection
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 
-from .cache import CacheHandle, SourceSpec, build_or_get_cache
 from .constants import DEFAULT_CHUNK_SIZE, PLOT_SERIES_HOOK
 from .pieces import PiecewiseView, SeriesPiece
 from .query import QueryResult
+from .recording import RecordingView, axis_kind, choose_column, message_for
 from .timing import TimingProbeLike
 from .view import (
     DEFAULT_MISSING_MARKER,
-    DEFAULT_MISSING_STYLES,
-    DEFAULT_TARGET_BUCKETS,
     MISSING_MARK_COLOR,
-    MISSING_MARKERS,
     Frame,
     MissingStyle,
-    SeriesView,
-    indicator_label,
     kinds_present,
-    missing_kind_marks,
-    missing_sample_marks,
     missing_styles,
 )
 
-# The names from lightspeed.view are re-exported: they were defined here
-# before that module held them.
 __all__ = [
-    "DEFAULT_MISSING_MARKER",
-    "DEFAULT_MISSING_STYLES",
-    "DEFAULT_TARGET_BUCKETS",
     "INDICATOR_GID",
     "MARK_SHAPES",
     "MISSING_GID",
-    "MISSING_MARKERS",
-    "MISSING_MARK_COLOR",
     "MissingMarks",
-    "MissingStyle",
-    "ZoomSync",
+    "SeriesPlot",
     "add_indicator",
-    "add_missing_marks",
-    "indicator_label",
-    "kinds_present",
-    "missing_kind_marks",
-    "missing_sample_marks",
+    "check_axis_kind",
     "plot_envelope",
     "plot_pieces",
     "plot_series",
@@ -210,24 +192,6 @@ def plot_envelope(
     return line_min, line_max, fill, marks
 
 
-def add_missing_marks(ax: Axes, *, visible: bool = True) -> Line2D:
-    """An (initially empty) marker-only line for missing-sample marks."""
-    (marks,) = ax.plot(
-        [], [],
-        linestyle="none",
-        marker="x",
-        markersize=MISSING_MARK_SIZE_PT,
-        markeredgewidth=1.0,
-        color=MISSING_MARK_COLOR,
-        label="_nolegend_",
-        zorder=4,
-    )
-    marks.set_visible(visible)
-    # Remembered here so the mode switch below can hide/show without losing it.
-    marks._lightspeed_marks_enabled = visible  # type: ignore[attr-defined]
-    return marks
-
-
 def update_envelope_artists(
     line_min: Line2D,
     line_max: Line2D,
@@ -280,7 +244,11 @@ def add_indicator(ax: Axes, color: str, font: Any | None = None) -> Text:
     )
 
 
+
+
 _SERIES_X_RANGE = "_lightspeed_series_x_range"
+_AXIS_KIND = "_lightspeed_axis_kind"
+_PLOTS = "_lightspeed_plots"
 
 
 def series_x_union(ax: Axes, x_start: float, x_end: float) -> tuple[float, float]:
@@ -297,119 +265,113 @@ def series_x_union(ax: Axes, x_start: float, x_end: float) -> tuple[float, float
     return x_start, x_end
 
 
-@dataclass
-class ZoomSync:
-    """Keeps a min/max envelope on an Axes in sync with the current xlim.
+def check_axis_kind(ax: Axes, kind: str) -> None:
+    """ValueError if `ax`, or Axes sharing its x, shows another kind of x
+    (`lightspeed.axis_kind`) than `kind`."""
+    for sibling in ax.get_shared_x_axes().get_siblings(ax):
+        shown = getattr(sibling, _AXIS_KIND, None)
+        if shown is not None and shown != kind:
+            raise ValueError(f"these Axes show {shown} x; this series' x is {kind}, which cannot share them")
 
-    Draws the series of `handle` and `spec`, or whatever a `view` made
-    beforehand shows, in which case those two are None (see `plot_pieces`).
+
+def _claim_axis_kind(ax: Axes, kind: str) -> None:
+    """Records `kind` as what `ax` shows; a date axis gets date ticks."""
+    check_axis_kind(ax, kind)
+    if getattr(ax, _AXIS_KIND, None) is None:
+        setattr(ax, _AXIS_KIND, kind)
+        if kind in ("utc", "dates"):
+            import matplotlib.dates as mdates
+
+            locator = mdates.AutoDateLocator(tz="UTC")
+            ax.xaxis.set_major_locator(locator)
+            ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, tz="UTC"))
+
+
+class SeriesPlot:
+    """A series drawn on an Axes, kept in step with its zoom.
+
+    `view` is what it draws from (a `RecordingView`, or a `PiecewiseView`),
+    `lines` the envelope's (min, max) edge lines (zoomed in to raw samples
+    the min line is the data line and the max line is hidden), `fill` the
+    band between them, `badge` the corner badge (a matplotlib `Text`, or
+    None) and `message` what went wrong, or None.
+
+    The Axes keeps the plot alive, so a plot not kept still follows the
+    zoom. It is closed by `close()`, a `with`, or its figure closing, never
+    by garbage collection; after that its artists stay as last drawn, and
+    its view is closed. A `SourceChangedError` or `SourceMissingError` while
+    redrawing blanks the series, puts what will fix it in its badge, closes
+    it, and is raised into matplotlib's callback handler.
     """
 
-    ax: Axes
-    handle: CacheHandle | None
-    spec: SourceSpec | None
-    # A cap on the buckets across the axes, for a series that need not be
-    # drawn at pixel resolution; None draws one bucket per pixel column.
-    target_buckets: int | None = None
-    on_query: Callable[[QueryResult], None] | None = None
-    timing: TimingProbeLike | None = None
-    # Edge colour (None: next in the axes' cycle), band colour (None: same as
-    # the edges) and band opacity (None: opaque).
-    color: str | None = None
-    fill_color: str | None = None
-    fill_alpha: float | None = None
-    # Show a corner badge saying whether the axes currently shows raw samples
-    # or a min/max envelope, so a viewer can tell how far they have zoomed in.
-    indicator: bool = True
-    # The badge's type, a matplotlib FontProperties; None is rcParams' "x-small".
-    indicator_font: Any | None = None
-    # "cross" marks each missing sample in the raw view; "none" leaves the gap.
-    missing_marker: str = DEFAULT_MISSING_MARKER
-    # How each kind of missing sample is marked, by kind (status.py); kinds
-    # not named here take DEFAULT_MISSING_STYLES, else a red cross.
-    missing_styles: dict[int, MissingStyle] | None = None
-    # The series' name in a legend; None leaves it out.
-    label: str | None = None
-    view: SeriesView | PiecewiseView | None = None
+    def __init__(
+        self,
+        ax: Axes,
+        view: RecordingView | PiecewiseView,
+        *,
+        kind: str | None = None,
+        label: str | None = None,
+        color: str | None = None,
+        fill_color: str | None = None,
+        fill_alpha: float | None = None,
+        missing_marker: str = DEFAULT_MISSING_MARKER,
+        missing_styles: dict[int, MissingStyle] | None = None,
+        indicator: bool = True,
+        indicator_font: Any | None = None,
+        on_query: Callable[[QueryResult], None] | None = None,
+        timing: TimingProbeLike | None = None,
+    ) -> None:
+        if getattr(ax, PLOT_SERIES_HOOK, None) is not None:
+            raise TypeError(f"{type(ax).__name__} draws large series itself: plot this one with "
+                            "lightspeed.plot_series(ax, spec, ...), which hands it over")
+        if kind is not None:
+            _claim_axis_kind(ax, kind)
+        self.ax = ax
+        self.view = view
+        self.on_query = on_query
+        self.timing = timing
+        self.badge: Text | None = None
+        self.message: str | None = None
+        self.closed = False
+        self._indicator_font = indicator_font
 
-    _view: SeriesView | PiecewiseView = field(init=False, repr=False)
-    _line_min: Line2D | None = field(default=None, init=False, repr=False)
-    _line_max: Line2D | None = field(default=None, init=False, repr=False)
-    _fill: PolyCollection | None = field(default=None, init=False, repr=False)
-    _marks: MissingMarks | None = field(default=None, init=False, repr=False)
-    _indicator: Text | None = field(default=None, init=False, repr=False)
-    _cid: int | None = field(default=None, init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        if getattr(self.ax, PLOT_SERIES_HOOK, None) is not None:
-            raise TypeError(
-                f"{type(self.ax).__name__} draws large series itself: plot this one with "
-                "lightspeed.mpl.plot_series(ax, spec, ...), which hands it over, rather than ZoomSync"
-            )
-        if self.view is not None:
-            self._view = self.view
-        elif self.handle is not None and self.spec is not None:
-            self._view = SeriesView(self.handle, self.spec, target_buckets=self.target_buckets, timing=self.timing)
-        else:
-            raise TypeError("ZoomSync needs a handle and a spec, or a view")
-        self._install_initial_artists()
-        self._connect()
-
-    def _install_initial_artists(self) -> None:
         # The axes open on every series they show - this one, and any already
-        # on them or on axes sharing their x - not on this series alone:
-        # several recordings, one source each, sit side by side on one axis.
-        x_start, x_end = series_x_union(self.ax, *self._view.full_x_range())
-        # Setting the limits notifies every series already on these axes, and
-        # every panel sharing them, which redraw for the wider range. A series
-        # told the range it is already drawn at does nothing (SeriesView.frame).
-        self.ax.set_xlim(x_start, x_end)
-        frame = self._view.frame(x_start, x_end, self._width_px(), force=True)
-        assert frame is not None
+        # on them or on axes sharing their x - not on this series alone. A
+        # column with no rows leaves the range alone.
+        extent = view.full_x_range()
+        if extent is not None:
+            x_start, x_end = series_x_union(ax, *extent)
+            # Setting the limits notifies every series already on these axes,
+            # and every panel sharing them, which redraw for the wider range.
+            ax.set_xlim(x_start, x_end)
+        frame = view.frame(*ax.get_xlim(), self._width_px(), force=True)
         self._line_min, self._line_max, self._fill, self._marks = plot_envelope(
-            self.ax, frame, color=self.color, fill_color=self.fill_color, fill_alpha=self.fill_alpha,
-            missing_marker=self.missing_marker, missing_styles=self.missing_styles, label=self.label,
-        )
-        if self.indicator:
-            self._indicator = add_indicator(self.ax, self._line_min.get_color(), self.indicator_font)
-            self._indicator.set_text(frame.label)
-        self.ax.relim()
-        self.ax.autoscale_view(scalex=False, scaley=True)
-        if self.on_query is not None:
-            self.on_query(frame.result)
-
-    def _connect(self) -> None:
-        self._cid = self.ax.callbacks.connect("xlim_changed", self._on_xlim_changed)
-
-    def _on_xlim_changed(self, ax: Axes) -> None:
-        x_start, x_end = ax.get_xlim()
-        redraw_start = self.timing.start() if self.timing is not None else None
-        frame = self._view.frame(x_start, x_end, self._width_px())
-        if frame is None:
-            # Already showing exactly this. Another series installing itself
-            # on these axes, or a panel sharing them, sets the limits we are
-            # at; requerying would draw the same picture again.
-            return
-
-        update_envelope_artists(self._line_min, self._line_max, self._fill, frame, self._marks)
-        if self._indicator is not None:
-            self._indicator.set_text(frame.label)
+            ax, frame, color=color, fill_color=fill_color, fill_alpha=fill_alpha, missing_marker=missing_marker,
+            missing_styles=missing_styles, label=label)
+        if indicator:
+            self.badge = add_indicator(ax, self._line_min.get_color(), indicator_font)
+            self.badge.set_text(frame.label)
         ax.relim()
         ax.autoscale_view(scalex=False, scaley=True)
-        if self.on_query is not None:
-            self.on_query(frame.result)
-        ax.figure.canvas.draw_idle()
-        if self.timing is not None and redraw_start is not None:
-            self.timing.log(
-                "lightspeed.zoomsync.redraw",
-                redraw_start,
-                (
-                    ("x_start", x_start),
-                    ("x_end", x_end),
-                    ("level", frame.result.level),
-                    ("points", int(frame.x.shape[0])),
-                ),
-            )
+        if on_query is not None:
+            on_query(frame.result)
+
+        plots = getattr(ax, _PLOTS, None)
+        if plots is None:
+            plots = []
+            setattr(ax, _PLOTS, plots)
+        plots.append(self)  # the Axes keeps the plot alive
+        self._xlim_cid = ax.callbacks.connect("xlim_changed", self._on_xlim_changed)
+        self._canvas = ax.figure.canvas
+        self._close_cid = self._canvas.mpl_connect("close_event", self._on_figure_closed)
+
+    @property
+    def lines(self) -> tuple[Line2D, Line2D]:
+        return self._line_min, self._line_max
+
+    @property
+    def fill(self) -> PolyCollection:
+        return self._fill
 
     def _width_px(self) -> float | None:
         try:
@@ -417,31 +379,75 @@ class ZoomSync:
         except Exception:
             return None
 
-    def _estimate_target_buckets(self) -> int:
-        return self._view.buckets_for(self._width_px())
+    def _on_xlim_changed(self, ax: Axes) -> None:
+        if self.closed:
+            return
+        x_start, x_end = ax.get_xlim()
+        redraw_start = self.timing.start() if self.timing is not None else None
+        try:
+            frame = self.view.frame(x_start, x_end, self._width_px())
+        except (ss.SourceChangedError, ss.SourceMissingError) as error:
+            self._failed(error)
+            raise
+        if frame is None:
+            # Already showing exactly this. Another series installing itself
+            # on these axes, or a panel sharing them, sets the limits we are at.
+            return
+        update_envelope_artists(self._line_min, self._line_max, self._fill, frame, self._marks)
+        if self.badge is not None:
+            self.badge.set_text(frame.label)
+        ax.relim()
+        ax.autoscale_view(scalex=False, scaley=True)
+        if self.on_query is not None:
+            self.on_query(frame.result)
+        ax.figure.canvas.draw_idle()
+        if self.timing is not None and redraw_start is not None:
+            self.timing.log("lightspeed.redraw", redraw_start,
+                            (("x_start", x_start), ("x_end", x_end), ("level", frame.result.level),
+                             ("points", int(frame.x.shape[0]))))
 
-    @property
-    def lines(self) -> tuple[Line2D, Line2D]:
-        """The envelope's (min, max) edge lines. Zoomed in to raw samples,
-        the min line is the data line and the max line is hidden."""
-        assert self._line_min is not None and self._line_max is not None
-        return self._line_min, self._line_max
+    def _failed(self, error: BaseException) -> None:
+        """Blanks the series and says in its badge what will fix it."""
+        empty = Frame.of(QueryResult(x=np.array([]), y_min=np.array([]), y_max=np.array([]), level=-1,
+                                     from_cache=False, missing=np.array([], dtype=np.uint32)))
+        update_envelope_artists(self._line_min, self._line_max, self._fill, empty, self._marks)
+        self.message = message_for(error)
+        if self.badge is None:
+            self.badge = add_indicator(self.ax, MISSING_MARK_COLOR, self._indicator_font)
+        self.badge.set_text(self.message)
+        self.badge.set_color(MISSING_MARK_COLOR)
+        self.badge.get_bbox_patch().set_edgecolor(MISSING_MARK_COLOR)
+        self.close()
+        self.ax.figure.canvas.draw_idle()
 
-    @property
-    def fill(self) -> PolyCollection:
-        """The band between the edge lines (hidden when zoomed to raw samples)."""
-        assert self._fill is not None
-        return self._fill
+    def _on_figure_closed(self, event: Any) -> None:
+        self.close()
 
-    def disconnect(self) -> None:
-        if self._cid is not None:
-            self.ax.callbacks.disconnect(self._cid)
-            self._cid = None
+    def close(self) -> None:
+        """Stops following the zoom and closes the view; the artists stay."""
+        if self.closed:
+            return
+        self.closed = True
+        self.ax.callbacks.disconnect(self._xlim_cid)
+        self._canvas.mpl_disconnect(self._close_cid)
+        plots = getattr(self.ax, _PLOTS, [])
+        if self in plots:
+            plots.remove(self)
+        close = getattr(self.view, "close", None)
+        if close is not None:
+            close()
+
+    def __enter__(self) -> "SeriesPlot":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
 
 def plot_series(
     ax: Any,
-    spec: SourceSpec,
+    spec: ss.RecordingSpec,
+    column: str | None = None,
     *,
     label: str | None = None,
     color: str | None = None,
@@ -458,21 +464,22 @@ def plot_series(
     progress: Callable[[int, int], None] | None = None,
     on_query: Callable[[QueryResult], None] | None = None,
 ) -> Any:
-    """Plots the series `spec` reads on `ax`, kept in step with its zoom: the
-    one call from a source to a zoomable envelope.
+    """Plots `column` of the recording `spec` on `ax`, kept in step with its
+    zoom, and returns the `SeriesPlot`.
 
-    Builds the series' cache if there is none yet (`cache_dir`, `chunk_size`,
-    `progress` as `build_or_get_cache` takes them) and returns the
-    `ZoomSync` drawing it; the other arguments are `ZoomSync`'s.
+    Builds the pyramid of each part that has none (`cache_dir`, `chunk_size`;
+    `progress(done, total)` counts their rows) and raises what a build
+    raises. `column` may be left out when the spec has one column that is
+    not an index column. Status codes are drawn as the spec says;
+    `missing_styles` maps a status code to a `MissingStyle` to draw it
+    otherwise. `target_buckets` caps the buckets across the axes. `label`
+    names the series in a legend.
 
-    An `ax` that defines `__lightspeed_plot_series__` (the name is
-    `lightspeed.constants.PLOT_SERIES_HOOK`) draws the series itself: it is
-    called with `spec` and every keyword argument above, and what it
-    returns is returned. That lets an Axes-like object - one recording what
-    is drawn on it, say - take in a script that only ever calls
-    `plot_series`, without lightspeed knowing about it.
+    An `ax` that defines `__lightspeed_plot_series__`
+    (`lightspeed.PLOT_SERIES_HOOK`) draws the series itself: it is called as
+    `hook(spec, column=column, **options)`, with every option above, and
+    what it returns is returned.
     """
-
     options = dict(
         label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha, target_buckets=target_buckets,
         missing_marker=missing_marker, missing_styles=missing_styles, indicator=indicator,
@@ -481,13 +488,22 @@ def plot_series(
     )
     hook = getattr(ax, PLOT_SERIES_HOOK, None)
     if hook is not None:
-        return hook(spec, **options)
-    handle = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=chunk_size, timing=timing, progress=progress)
-    return ZoomSync(
-        ax, handle, spec, target_buckets=target_buckets, on_query=on_query, timing=timing, color=color,
-        fill_color=fill_color, fill_alpha=fill_alpha, indicator=indicator, indicator_font=indicator_font,
-        missing_marker=missing_marker, missing_styles=missing_styles, label=label,
-    )
+        return hook(spec, column=column, **options)
+    if not isinstance(spec, ss.RecordingSpec):
+        raise TypeError(f"lightspeed plots a seriessource RecordingSpec, not {type(spec).__name__}")
+    column = choose_column(spec, column)
+    kind = axis_kind(spec.table_of(column).index)
+    check_axis_kind(ax, kind)  # before anything is built
+    view = RecordingView(spec, column, cache_dir=cache_dir, chunk_size=chunk_size, target_buckets=target_buckets,
+                         progress=progress, timing=timing)
+    try:
+        return SeriesPlot(
+            ax, view, kind=kind, label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha,
+            missing_marker=missing_marker, missing_styles=view.missing_styles(missing_styles), indicator=indicator,
+            indicator_font=indicator_font, on_query=on_query, timing=timing)
+    except BaseException:
+        view.close()
+        raise
 
 
 def plot_pieces(
@@ -495,13 +511,13 @@ def plot_pieces(
     pieces: Sequence[SeriesPiece],
     *,
     target_buckets: int | None = None,
+    gap_over: float | None = None,
     timing: TimingProbeLike | None = None,
     **options: Any,
-) -> ZoomSync:
-    """Plots several pieces as one series, with one set of artists and one zoom handler.
-
-    The other options are `ZoomSync`'s. An `ax` that draws large series
-    itself (see `plot_series`) takes a whole series only, so it raises TypeError.
-    """
-    view = PiecewiseView(pieces, target_buckets=target_buckets, timing=timing)
-    return ZoomSync(ax, None, None, target_buckets=target_buckets, timing=timing, view=view, **options)
+) -> SeriesPlot:
+    """Plots several pieces as one series, with one set of artists and one
+    zoom handler. `missing_styles` here is by kind (mask bit); the other
+    options are `SeriesPlot`'s. An `ax` that draws large series itself (see
+    `plot_series`) takes a recording only, so it raises TypeError."""
+    view = PiecewiseView(pieces, target_buckets=target_buckets, timing=timing, gap_over=gap_over)
+    return SeriesPlot(ax, view, timing=timing, **options)

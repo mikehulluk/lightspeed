@@ -59,10 +59,13 @@ with tempfile.TemporaryDirectory() as folder:
     print(lightspeed.pyramid_keys(reordered) != lightspeed.pyramid_keys(spec))   # True
 
     # A code not declared raises when it is read: here, when the pyramid is built.
-    with h5py.File(folder / "run.h5", "a") as f:
-        f["force_status"][500] = 3
+    status[500] = 3
+    with h5py.File(folder / "other.h5", "w") as f:
+        f["force"] = np.sin(np.arange(10_000) / 300)
+        f["force_status"] = status
+    other = ss.from_hdf5(folder / "other.h5", "/force", step="1 ms", status={"force": "/force_status"}, codes=codes)
     try:
-        lightspeed.plot_series(plt.subplots()[1], spec, cache_dir=cache)
+        lightspeed.plot_series(plt.subplots()[1], other, cache_dir=cache)
     except ss.SourceChangedError as error:
         print("raised:", error)            # ... row 500: status code 3 is not declared in statusCodes
 

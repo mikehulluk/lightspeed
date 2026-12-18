@@ -1,233 +1,139 @@
+"""Pyramid files in the cache folder: schema 4, named by key, capped."""
+
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 
 import h5py
 import numpy as np
 import pytest
+from conftest import irregular_spec, npy_spec
 
-from lightspeed import cache as cache_module
-from lightspeed.cache import (
-    CacheHandle,
-    SourceSpec,
-    build_or_get_cache,
-    close_cache,
-    open_existing_cache,
-)
-from lightspeed.exceptions import CacheCorruptError
+import lightspeed
+from lightspeed import NonMonotonicXError
+from lightspeed.cache import get_or_build, open_cache
+from lightspeed.constants import SCHEMA_VERSION
 
 
-def _write_source(path: Path, values: np.ndarray, *, x_values: np.ndarray | None = None) -> None:
-    with h5py.File(path, "w") as handle:
-        handle.create_dataset("/y", data=values)
-        if x_values is not None:
-            handle.create_dataset("/x", data=x_values)
-
-
-def test_build_uniform_grid_cache_matches_expected_buckets(tmp_path: Path) -> None:
-    source_path = tmp_path / "source.h5"
+def test_level_zero_holds_each_chunks_extremes(tmp_path: Path, view_of) -> None:
     values = np.arange(37, dtype=np.float64)
-    _write_source(source_path, values)
-
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-    handle = build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=4)
-
-    try:
-        assert handle.source_length == 37
-        assert handle.chunk_size == 4
-        assert handle.irregular_x is False
-        expected_buckets = math.ceil(37 / 4)
-
-        y_min = np.asarray(handle.level_group(0)["y_min"])
-        y_max = np.asarray(handle.level_group(0)["y_max"])
-        assert y_min.shape[0] == expected_buckets
-
-        for bucket_index in range(expected_buckets):
-            start = bucket_index * 4
-            end = min(start + 4, 37)
-            assert y_min[bucket_index] == values[start:end].min()
-            assert y_max[bucket_index] == values[start:end].max()
-    finally:
-        close_cache(handle)
+    handle = view_of(npy_spec(tmp_path, values), chunk_size=4).pieces[0].handle
+    assert handle.source_length == 37 and handle.chunk_size == 4 and handle.irregular_x is False
+    y_min = np.asarray(handle.level_group(0)["y_min"])
+    y_max = np.asarray(handle.level_group(0)["y_max"])
+    assert y_min.shape[0] == math.ceil(37 / 4)
+    for bucket in range(len(y_min)):
+        chunk = values[bucket * 4:(bucket + 1) * 4]
+        assert (y_min[bucket], y_max[bucket]) == (chunk.min(), chunk.max())
 
 
-def test_build_irregular_x_cache_stores_x_min_max(tmp_path: Path) -> None:
-    source_path = tmp_path / "source.h5"
+def test_an_irregular_pyramid_keeps_x_extremes(tmp_path: Path, view_of) -> None:
     rng = np.random.default_rng(0)
-    values = rng.normal(size=25)
-    x_values = np.cumsum(rng.uniform(0.5, 2.0, size=25))
-    _write_source(source_path, values, x_values=x_values)
-
-    spec = SourceSpec.irregular(source_path, "/y", "/x")
-    handle = build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=4)
-
-    try:
-        assert handle.irregular_x is True
-        for level in range(handle.n_levels):
-            group = handle.level_group(level)
-            assert "x_min" in group
-            assert "x_max" in group
-    finally:
-        close_cache(handle)
+    x = np.cumsum(rng.uniform(0.5, 2.0, size=25))
+    handle = view_of(irregular_spec(tmp_path, x, rng.normal(size=25)), "y", chunk_size=4).pieces[0].handle
+    assert handle.irregular_x is True
+    np.testing.assert_array_equal(handle.level_group(0)["x_min"][:2], [x[0], x[4]])
+    for level in range(handle.n_levels):
+        assert {"x_min", "x_max"} <= set(handle.level_group(level))
 
 
-def test_second_call_reuses_memo_without_rebuilding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source_path = tmp_path / "source.h5"
-    _write_source(source_path, np.arange(200, dtype=np.float64))
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-    cache_dir = tmp_path / "cache"
-
-    handle1 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    close_cache(handle1)
-
-    build_calls = {"count": 0}
-    original_feed = cache_module.LevelZeroBuilder.feed
-
-    def _counting_feed(self, *args, **kwargs):
-        build_calls["count"] += 1
-        return original_feed(self, *args, **kwargs)
-
-    monkeypatch.setattr(cache_module.LevelZeroBuilder, "feed", _counting_feed)
-
-    handle2 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    close_cache(handle2)
-
-    assert build_calls["count"] == 0
+def test_the_file_is_named_by_its_key_and_has_no_memo(tmp_path: Path, view_of) -> None:
+    spec = npy_spec(tmp_path, np.arange(100.0))
+    [key] = lightspeed.pyramid_keys(spec, chunk_size=8)
+    handle = view_of(spec, chunk_size=8).pieces[0].handle
+    assert handle.path == tmp_path / "cache" / f"{key}.h5" and len(key) == 32
+    assert sorted(p.name for p in (tmp_path / "cache").iterdir() if p.is_file()) == [f"{key}.h5"]
+    attrs = handle._h5.attrs
+    assert attrs["schema_version"] == SCHEMA_VERSION == 4 and attrs["key"] == key
+    assert attrs["source_path_hint"].endswith("y.npy")
 
 
-def test_source_change_invalidates_memo_and_rebuilds(tmp_path: Path) -> None:
-    source_path = tmp_path / "source.h5"
-    _write_source(source_path, np.arange(100, dtype=np.float64))
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-    cache_dir = tmp_path / "cache"
-
-    handle1 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    hash1 = handle1.content_hash
-    close_cache(handle1)
-
-    _write_source(source_path, np.arange(100, 200, dtype=np.float64))
-
-    handle2 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    hash2 = handle2.content_hash
-    close_cache(handle2)
-
-    assert hash1 != hash2
-    assert (cache_dir / f"{hash1}.h5").exists()
-    assert (cache_dir / f"{hash2}.h5").exists()
+def test_a_corrupt_or_old_file_is_built_again(tmp_path: Path, view_of) -> None:
+    spec = npy_spec(tmp_path, np.arange(100.0))
+    [key] = lightspeed.pyramid_keys(spec, chunk_size=8)
+    path = tmp_path / "cache" / f"{key}.h5"
+    view_of(spec, chunk_size=8).close()
+    with h5py.File(path, "a") as file:
+        del file["/levels/0/y_max"]
+    assert open_cache(tmp_path / "cache", key) is None
+    view = view_of(spec, chunk_size=8)
+    assert "y_max" in view.pieces[0].handle.level_group(0)
+    view.close()
+    with h5py.File(path, "a") as file:
+        file.attrs["schema_version"] = 3
+    assert open_cache(tmp_path / "cache", key) is None
+    assert view_of(spec, chunk_size=8).pieces[0].handle._h5.attrs["schema_version"] == 4
 
 
-def test_force_always_rebuilds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source_path = tmp_path / "source.h5"
-    _write_source(source_path, np.arange(100, dtype=np.float64))
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-    cache_dir = tmp_path / "cache"
-
-    handle1 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    close_cache(handle1)
-
-    build_calls = {"count": 0}
-    original_feed = cache_module.LevelZeroBuilder.feed
-
-    def _counting_feed(self, *args, **kwargs):
-        build_calls["count"] += 1
-        return original_feed(self, *args, **kwargs)
-
-    monkeypatch.setattr(cache_module.LevelZeroBuilder, "feed", _counting_feed)
-
-    handle2 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8, force=True)
-    close_cache(handle2)
-
-    assert build_calls["count"] > 0
-
-
-def test_corrupt_cache_file_triggers_rebuild(tmp_path: Path) -> None:
-    source_path = tmp_path / "source.h5"
-    _write_source(source_path, np.arange(100, dtype=np.float64))
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-    cache_dir = tmp_path / "cache"
-
-    handle1 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    content_hash = handle1.content_hash
-    close_cache(handle1)
-
-    cache_path = cache_dir / f"{content_hash}.h5"
-    with h5py.File(cache_path, "a") as handle:
-        del handle["/levels/0/y_max"]
-
-    with pytest.raises(CacheCorruptError):
-        open_existing_cache(cache_dir, content_hash)
-
-    handle2 = build_or_get_cache(spec, cache_dir=cache_dir, chunk_size=8)
-    close_cache(handle2)
-    assert handle2.content_hash == content_hash
-
-    handle3 = open_existing_cache(cache_dir, content_hash)
-    assert "y_max" in handle3.level_group(0)
-    close_cache(handle3)
-
-
-def test_build_reports_progress_and_a_hit_reports_nothing(tmp_path: Path) -> None:
-    source_path = tmp_path / "source.h5"
-    n = 5000
-    with h5py.File(source_path, "w") as handle:
-        handle.create_dataset("/y", data=np.arange(n, dtype=np.float64))
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-
+def test_progress_counts_the_rows_built_and_a_hit_reports_nothing(tmp_path: Path, view_of, monkeypatch) -> None:
+    monkeypatch.setattr("lightspeed.recording.STREAM_BLOCK", 1024)
+    spec = npy_spec(tmp_path, np.arange(5000.0))
     reports: list[tuple[int, int]] = []
-    handle = build_or_get_cache(
-        spec, cache_dir=tmp_path / "cache", chunk_size=8, stream_block=1024, progress=lambda d, t: reports.append((d, t))
-    )
-    close_cache(handle)
-
-    assert reports[-1] == (n, n)
-    assert all(t == n for _, t in reports)
-    assert [d for d, _ in reports] == sorted(d for d, _ in reports)
-    assert len(reports) >= 5  # one per streamed block, then the final one
-
+    view_of(spec, chunk_size=8, progress=lambda d, t: reports.append((d, t)))
+    assert reports == [(1024, 5000), (2048, 5000), (3072, 5000), (4096, 5000), (5000, 5000)]
     reports.clear()
-    handle = build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=8, progress=lambda d, t: reports.append((d, t)))
-    close_cache(handle)
+    view_of(spec, chunk_size=8, progress=lambda d, t: reports.append((d, t)))
     assert reports == []
 
 
-def test_unsorted_irregular_x_is_refused_at_build(tmp_path: Path) -> None:
-    from lightspeed import NonMonotonicXError
-
-    source_path = tmp_path / "source.h5"
-    x_values = np.arange(40, dtype=np.float64)
-    x_values[25] = 3.0  # one sample out of order
-    with h5py.File(source_path, "w") as handle:
-        handle.create_dataset("/y", data=np.arange(40, dtype=np.float64))
-        handle.create_dataset("/x", data=x_values)
-    spec = SourceSpec.irregular(source_path, "/y", "/x")
-
-    with pytest.raises(NonMonotonicXError, match="sample 25 is less than the one before it"):
-        build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=4)
+def test_x_that_goes_back_is_refused_at_build(tmp_path: Path, view_of, monkeypatch) -> None:
+    x = np.arange(40, dtype=np.float64)
+    x[25] = 3.0
+    with pytest.raises(NonMonotonicXError, match="row 25's x is less than"):
+        view_of(irregular_spec(tmp_path, x, np.arange(40.0)), "y", chunk_size=4)
     # Nothing half-built is left for a later call to pick up.
     assert not list((tmp_path / "cache").glob("*.h5"))
 
-
-def test_unsorted_x_across_a_block_boundary_is_caught(tmp_path: Path) -> None:
-    from lightspeed import NonMonotonicXError
-
-    source_path = tmp_path / "source.h5"
-    x_values = np.arange(64, dtype=np.float64)
-    x_values[32] = 30.5  # first sample of the second 32-sample block steps back
-    with h5py.File(source_path, "w") as handle:
-        handle.create_dataset("/y", data=np.arange(64, dtype=np.float64))
-        handle.create_dataset("/x", data=x_values)
-    spec = SourceSpec.irregular(source_path, "/y", "/x")
-
-    with pytest.raises(NonMonotonicXError, match="sample 32 "):
-        build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=4, stream_block=32)
+    monkeypatch.setattr("lightspeed.recording.STREAM_BLOCK", 32)
+    x = np.arange(64, dtype=np.float64)
+    x[32] = 30.5  # the first row of the second block steps back
+    with pytest.raises(NonMonotonicXError, match="row 32's"):
+        view_of(irregular_spec(tmp_path, x, np.arange(64.0)), "y", chunk_size=4)
 
 
-def test_source_spec_states_its_grid() -> None:
-    from lightspeed import InvalidSourceSpecError
+def test_chunk_size_is_a_power_of_two(tmp_path: Path, view_of) -> None:
+    with pytest.raises(lightspeed.InvalidSeriesError, match="power of two"):
+        view_of(npy_spec(tmp_path, np.arange(10.0)), chunk_size=12)
 
-    with pytest.raises(TypeError):
-        SourceSpec(hdf5_path=Path("a.h5"), y_dataset="/y")  # every field is required
-    with pytest.raises(InvalidSourceSpecError, match="dx must be positive"):
-        SourceSpec.uniform("a.h5", "/y", x0=0.0, dx=0.0)
-    assert SourceSpec.irregular("a.h5", "/y", "/x").irregular_x
+
+def test_the_cache_limit(tmp_path: Path, view_of) -> None:
+    assert lightspeed.cache_limit() == 10_000_000_000
+    with pytest.raises(ValueError):
+        lightspeed.cache_limit(-1)
+    paths, specs = [], []
+    for k in range(4):
+        folder = tmp_path / f"s{k}"
+        folder.mkdir()
+        specs.append(npy_spec(folder, np.random.default_rng(k).normal(size=20_000)))
+        view = view_of(specs[-1], chunk_size=8)
+        paths.append(view.pieces[0].handle.path)
+        view.close()
+        os.utime(paths[-1], ns=(k * 10**9, k * 10**9))  # opened in this order
+    sizes = [p.stat().st_size for p in paths]
+    # Room for two: building a fifth removes the three opened longest ago.
+    lightspeed.cache_limit(sum(sizes[2:]) + max(sizes) + 100)
+    folder = tmp_path / "s4"
+    folder.mkdir()
+    newest = view_of(npy_spec(folder, np.random.default_rng(9).normal(size=20_000)), chunk_size=8).pieces[0].handle.path
+    assert [p.exists() for p in paths] == [False, False, True, True] and newest.exists()
+    # Opening a pyramid counts as using it.
+    view_of(specs[2], chunk_size=8)
+    assert paths[2].stat().st_mtime > paths[3].stat().st_mtime
+
+
+def test_the_one_just_built_is_kept_even_over_the_limit(tmp_path: Path, view_of) -> None:
+    lightspeed.cache_limit(0)
+    handle = view_of(npy_spec(tmp_path, np.arange(1000.0)), chunk_size=8).pieces[0].handle
+    assert handle.path.exists()
+
+
+def test_get_or_build_checks_the_rows(tmp_path: Path) -> None:
+    def blocks():
+        yield np.arange(5.0), None, np.zeros(5, np.uint32)
+    with pytest.raises(lightspeed.InvalidSeriesError, match="gave 5 rows, not 6"):
+        get_or_build(tmp_path, "k" * 32, blocks, length=6, chunk_size=4, dtype=np.dtype("f8"), x_dtype=None)
+    handle = get_or_build(tmp_path, "k" * 32, blocks, length=5, chunk_size=4, dtype=np.dtype("f8"), x_dtype=None)
+    handle.close()
+    assert (tmp_path / f"{'k' * 32}.h5").exists()

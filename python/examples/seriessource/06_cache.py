@@ -61,12 +61,14 @@ with tempfile.TemporaryDirectory() as folder:
     (folder / "moved" / "run.h5").touch()
     print(builds(unchecked))                         # 300000
 
-    # The cap: with room for one pyramid, building another removes the oldest.
+    # The cap: with room for one pyramid, building another removes the others.
     print(lightspeed.cache_limit())                  # 10000000000
-    lightspeed.cache_limit(1)
     print(len(list(cache.glob("*.h5"))))             # 3
-    builds(ss.from_hdf5(folder / "moved" / "run.h5", "/force", step="2 ms", start="0 ms"))
-    print(len(list(cache.glob("*.h5"))))             # 1: only the one just opened stays
+    lightspeed.cache_limit(1)
+    np.save(folder / "other.npy", np.zeros(1000))
+    print(builds(ss.from_npy(folder / "other.npy")))  # 1000
+    print(len(list(cache.glob("*.h5"))))             # 1: only the one just built stays
+    lightspeed.cache_limit(10_000_000_000)
     lightspeed.cache_limit(10_000_000_000)
 
     plt.close("all")

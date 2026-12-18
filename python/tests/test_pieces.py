@@ -4,17 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import h5py
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from conftest import npy_spec
 
-from lightspeed import PiecewiseView, SeriesPiece, SourceSpec, build_or_get_cache, close_cache, pyramid_in_memory, query_range
-from lightspeed.exceptions import InvalidSourceSpecError
-from lightspeed.mpl import ZoomSync, plot_pieces
+from lightspeed import PiecewiseView, SeriesPiece, pyramid_in_memory, query_range
+from lightspeed.exceptions import InvalidSeriesError
+from lightspeed.mpl import SeriesPlot, plot_pieces
 from lightspeed.pieces import MemoryArraySource
 
 N = 3000
@@ -26,17 +23,12 @@ def values() -> np.ndarray:
 
 
 @pytest.fixture(params=["file", "memory"])
-def series(request, tmp_path: Path, values: np.ndarray):
+def series(request, tmp_path: Path, values: np.ndarray, view_of):
+    """(handle, source) of `values`: a spec's pyramid in a file, or one in memory."""
     if request.param == "memory":
-        yield pyramid_in_memory(values, chunk_size=8)
-        return
-    with h5py.File(tmp_path / "s.h5", "w") as file:
-        file["y"] = values
-    spec = SourceSpec.uniform(tmp_path / "s.h5", "/y", x0=0.0, dx=1.0)
-    handle, source = build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=8), spec.open_y()
-    yield handle, source
-    source.close()
-    close_cache(handle)
+        return pyramid_in_memory(values, chunk_size=8)
+    piece = view_of(npy_spec(tmp_path, values), chunk_size=8).pieces[0]
+    return piece.handle, piece.source
 
 
 def test_rows_never_show_samples_outside_them(series, values) -> None:
@@ -152,12 +144,12 @@ def test_bad_pieces(series, tmp_path) -> None:
     handle, source = series
     for options in ({"rows": (5, 5)}, {"rows": (0, N + 1)}, {"rows": (-1, 5)}, {"rows": (0, 5), "dx": 0.0},
                     {"rows": (0, 5), "x": np.arange(4.0)}):
-        with pytest.raises(InvalidSourceSpecError):
+        with pytest.raises(InvalidSeriesError):
             SeriesPiece(handle, source, **options)
-    with pytest.raises(InvalidSourceSpecError, match="samples but"):
+    with pytest.raises(InvalidSeriesError, match="samples but"):
         SeriesPiece(handle, MemoryArraySource(np.arange(5.0)), rows=(0, 5))
-    with pytest.raises(InvalidSourceSpecError, match="at least one"):
-        PiecewiseView([])
+    assert PiecewiseView([]).full_x_range() is None
+    assert len(PiecewiseView([]).frame(0, 1).x) == 0
 
 
 def test_plot_pieces_follows_the_zoom_with_one_set_of_artists(series, values) -> None:
@@ -166,16 +158,16 @@ def test_plot_pieces_follows_the_zoom_with_one_set_of_artists(series, values) ->
         sync = plot_pieces(ax, [
             SeriesPiece(*series, rows=(0, 1000)), SeriesPiece(*series, rows=(1500, N), x0=1500.0),
         ], target_buckets=50, label="y")
-        assert isinstance(sync, ZoomSync)
+        assert isinstance(sync, SeriesPlot)
         assert len(ax.lines) == 2 and len(ax.collections) == 1
         assert ax.get_xlim() == (0, N - 1)
         ax.set_xlim(1600, 1620)
         line, _ = sync.lines
         np.testing.assert_array_equal(line.get_ydata(), values[1600:1621])
         assert len(ax.lines) == 2
-        sync.disconnect()
-        with pytest.raises(TypeError, match="or a view"):
-            ZoomSync(ax, None, None)
+        sync.close()
+        ax.set_xlim(0, N)
+        np.testing.assert_array_equal(line.get_ydata(), values[1600:1621])
     finally:
         plt.close(fig)
 

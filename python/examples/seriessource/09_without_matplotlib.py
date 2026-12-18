@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
         print(view.axis_kind)                       # elapsed s
         x0, x1 = view.full_x_range()
         frame = view.frame(x0, x1, width_px=800)
-        print(frame.envelope, len(frame.x))         # True 977
+        print(frame.envelope, len(frame.x))         # True 800
         frame = view.frame(10.0, 10.5, width_px=800)
         print(frame.envelope, len(frame.x))         # False 501: raw samples
         print(view.frame(10.0, 10.5, width_px=800))  # None: nothing has changed

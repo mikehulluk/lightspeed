@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     cache = folder / "cache"
     for n in (1, 2):
-        (folder / f"log-{n}.csv").write_text("value\n" + "".join(f"{i % 9}\n" for i in range(1000)))
+        (folder / f"log-{n}.csv").write_text("value\n" + "".join(f"{i % (n + 7)}\n" for i in range(1000)))
 
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(folder / "log-*.csv"), id="logs", updates="append",
@@ -36,14 +36,14 @@ with tempfile.TemporaryDirectory() as folder:
         built = [(0, 0)]
         fig, ax = plt.subplots()
         lightspeed.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append((done, total)))
-        return built[-1], ax.get_xlim()
+        return built[-1], [round(float(x), 3) for x in ax.get_xlim()]
 
     spec = template.scan()
-    print(plot(spec))           # ((2000, 2000), (0.0, 19.99)): both files built
+    print(plot(spec))           # ((2000, 2000), [0.0, 19.99]): both files built
 
     with open(folder / "log-2.csv", "a") as f:
         f.write("".join(f"{i % 9}\n" for i in range(500)))
     spec = template.scan(since=spec)
-    print(plot(spec))           # ((1500, 1500), (0.0, 24.99)): only the grown file built again
+    print(plot(spec))           # ((1500, 1500), [0.0, 24.99]): only the grown file built again
 
     plt.close("all")
