@@ -115,10 +115,10 @@ Every level-1 spec names a file:
 
 | Kind | Python | Fields (optional in *italics*) |
 |---|---|---|
-| `hdf5` | `ss.Hdf5(file, "/x")` | `file`, `dataset`; *`column`* (of a 2-D dataset), *`field`* (of a compound dataset), *`rows`*, *`check`* |
+| `hdf5` | `ss.Hdf5(file, "/x")` | `file`, `dataset`; *`column`* (of a 2-D dataset), *`field`* (of a compound dataset), *`labels`* (a dataset of label strings that integer codes index, for text and category columns), *`rows`*, *`check`* |
 | `npy` | `ss.Npy(file)` | `file`; *`rows`*, *`check`* |
 | `raw` | `ss.Raw(file, dtype="<f4")` | `file`, `dtype`; *`offset`* (bytes), *`stride`* (bytes from one value to the next, for interleaved columns), *`rows`*, *`check`* |
-| `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, `column` (a name, or a number when there is no header); *`dtype`*, *`format`*, *`bytes`*, *`check`* |
+| `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, `column` (a name, or a number when there is no header); *`dtype`*, *`store`* (`float32` to parse numbers to float32 rather than float64), *`format`*, *`bytes`*, *`check`* |
 | `memory` | `ss.Memory(values)` | no JSON form: `to_json()` raises, saying to save it first |
 
 - **`rows: [start, end]`** takes those rows; left out, all of them.
@@ -174,9 +174,11 @@ rests on them.
 
 **Blocks** split an array's bytes into blocks of 65,536 rows (the last
 shorter). Each entry is where the block ends (a byte offset for CSV and raw, a
-row for HDF5 and `.npy`), how many rows it holds, and the SHA-256 of its bytes
-(for CSV, the bytes of its records; the header's bytes are a first entry with
-0 rows). When an array has more than 1024 blocks, neighbours are joined in
+row for HDF5 and `.npy`), how many rows it holds, and a SHA-256: for CSV, of
+the bytes of its records (the header's bytes are a first entry with 0 rows);
+for raw files, of its bytes; for HDF5 and `.npy`, of its values as
+little-endian bytes of their stored type, so compression, chunking and byte
+order in the file do not change a check. When an array has more than 1024 blocks, neighbours are joined in
 pairs, a joined block's hash being the SHA-256 of its halves' two hashes, so
 joining needs no reading.
 
@@ -498,7 +500,7 @@ at `path`, to a temporary name and renamed.
   each piece carries its positions, so output that records its last position
   skips them.
 - **An output can hold its own state:** an output written as a
-  `RecordingSpec` (section 17, question 1) can keep the spec it was built from
+  `RecordingSpec` (section 12) can keep the spec it was built from
   inside it, so output and state cannot drift apart.
 
 **Without a state file:** a caller that holds its own spec reads
@@ -520,7 +522,130 @@ shorter than `previous` covers, or whose last block changed; a new file that
 sorts before one already read; a file in `previous` that is gone, unless the
 template has `drop: "oldest"` and only files before every remaining one went.
 
-## 12. Caches (optional, deferred)
+## 12. Writing
+
+The same specification is the output format (decided 2026-12-18): a writer
+writes arrays to files and gives back the checked `RecordingSpec` that reads
+them. timeseries.basis `save()`, lightspeed's `write_series`, limelight's
+captured datasets and large plots, and recordings made from Python all use it.
+
+### 12.1 Using it
+
+```python
+with ss.RecordingWriter("results/run.h5") as out:          # one HDF5 file
+    out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
+              columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
+    out.write("t", {"x": xs, "force": forces})              # call as often as data arrives
+spec = out.spec                                             # checked; also stored inside run.h5
+```
+
+- **Rows are written as they come**, in blocks, so memory stays at a block
+  whatever the size. The block checks (section 6) are computed on the way, so
+  the spec is checked at no extra cost.
+- **A file appears only when complete.** It is written under a temporary name
+  and renamed on `close()`; a reader never sees half a file. (CSV can be
+  written in place instead: 12.4.)
+- **A crash** leaves no file and no spec: the temporary file is removed when
+  the writer is next run in that folder, or by hand.
+- **The spec travels with the data.** In an HDF5 file it is stored inside, as
+  the dataset `/seriessource.json` (a dataset, because HDF5 attributes are
+  limited to 64 KB and a checked spec can be larger); opening the file with
+  `ss.open("run.h5")` reads it. For `.npy` and CSV, and optionally for HDF5,
+  it is written beside the data as `run.recording.json`.
+
+### 12.2 Options
+
+| Option | Values | Default |
+|---|---|---|
+| `format` | `"hdf5"`, `"npy"`, `"csv"` | from the file name; `"hdf5"` for a folder |
+| `rollover` | none, `ss.EveryRows(n)`, `ss.EveryBytes("1 GB")`, `ss.Every("1 h")` (of data time), `ss.EveryCalendar("day", time_zone=...)` | none: one file |
+| `name` | a pattern for rolled files: `"run-{n:06d}"`, `"run-{start:%Y%m%d-%H%M%S}"` | `"{stem}-{n:06d}"` |
+| `spec` | `"inside"` (HDF5), `"beside"`, or both | `"inside"` for HDF5, `"beside"` otherwise |
+| `block_rows` | rows per check block and per HDF5 chunk | 65,536 |
+| `hdf5` | `ss.Hdf5Options(...)`, 12.3 | |
+| `csv` | `ss.CsvOptions(...)`, 12.4 | |
+| `sign` | signers, as limelight's | none |
+
+### 12.3 HDF5
+
+- **Layout:** one 1-D dataset per column, `/<table>/<column>`, and its status
+  codes at `/<table>/<column>.status`. A column is readable alone, by any
+  HDF5 tool, and datasets grow as rows are written.
+- **Stored type:** as given (`float32` stays `float32`); `column.dtype` says what
+  it means. Text and category columns are stored as integer codes in the
+  column's dataset plus the distinct labels in `/<table>/<column>.labels`; the
+  level-1 spec names both (`"labels"` on an `hdf5` array).
+- **Compression:** `none` (the default), or `gzip` at a level from 1 to 9 with
+  the shuffle filter, which every HDF5 library reads without plugins. LZF and
+  other plugin filters are not offered, since a reader in another language
+  may lack them (cache-format.md, issue 1). Compression is a setting of the
+  file only: the spec and its checks are the same either way, because block
+  checks hash the **values** (little-endian bytes of the stored type), not the
+  file's bytes.
+- **Chunks** are `block_rows` long, so one check block is one chunk to read.
+
+### 12.4 CSV
+
+The writer's CSV options are the reader's `format` (section 5.4), so the spec
+it gives reads exactly what it wrote: `delimiter`, `quote`, `encoding`
+(UTF-8), `decimal`, `header` (always written), and optionally a row of units
+under the header (`unitsRow=True`, read back as `skipAfterHeader: 1`).
+
+**Numbers are written so they read back exactly** (requirement 2):
+
+| Column | Written as | Read back |
+|---|---|---|
+| `double` stored as `float64` | the shortest text that reads back to the same float64 (`repr`), as limelight writes now | exactly |
+| `double` stored as `float32` | the shortest text for the float32 value; the spec's array says `"store": "float32"` | exactly, parsed to float32 |
+| NaN | the `missing` text (empty) | NaN |
+| ±infinity | `inf` / `-inf` | ±infinity |
+| `integer`, `natural` | digits | exactly |
+| `boolean` | `true` / `false` | exactly |
+| `datetime` | ISO 8601 UTC with `Z`, to as many decimal places as the values need (up to 9) | exactly, to the nanosecond |
+| `date`, `calendarPeriod` | ISO (`2024-01-15`, `2024-01`) | exactly |
+| `text`, `category` | as they are, quoted when they hold the delimiter, a quote or a line end | exactly |
+
+- **Fewer digits on purpose:** `CsvOptions(decimals=6)` or
+  `significant=6` writes rounded numbers. That loses precision, so the writer
+  names it in the spec's column `description` unless told not to, and the
+  checks describe what was written: reading gives the rounded values, every
+  time.
+- **Live CSV:** `CsvOptions(live=True)` appends to the real file as rows
+  arrive (whole lines, flushed each `write`), instead of renaming it at the
+  end, so other processes follow it as they follow any logger's CSV
+  (section 9). The spec is written when the writer closes; followers use a
+  template meanwhile.
+
+### 12.5 `.npy`
+
+One file per column per part (`run.x.npy`, `run.force.npy`), with the header
+written when the file is closed. Plain, fast and readable by numpy alone; for
+many columns, HDF5 makes fewer files.
+
+### 12.6 Rollover
+
+With `rollover`, the writer writes a series of files, each finished and
+renamed into place when the next begins, and each carrying its own spec with
+its own `start`, so it places itself in time. `out.template` is the
+`RecordingSpecTemplate` that reads them all (a glob of the names), so another
+process follows the output as it follows a logger's (section 11):
+
+```python
+with ss.RecordingWriter("results/rig/", rollover=ss.Every("1 h"), name="rig-{start:%Y%m%d-%H}") as out:
+    out.table(...)
+    while running:
+        out.write("t", read_sensors())
+out.template.save("results/rig.template.json")
+```
+
+- Rolling by data time (`Every`, `EveryCalendar`) cuts files at row times, so
+  the same data always rolls the same way. `EveryCalendar("day")` needs a time
+  zone to say when a day starts (section 17).
+- Names must sort in time order (`{n:06d}` or a date), because a template reads
+  files in name order.
+- `RollingWriter` (kept 2026-12-17) is this writer with `rollover` set.
+
+### 12.7 Optional caches (deferred)
 
 Nothing in sections 5 to 11 writes data. An optional cache of parsed CSV
 columns (`.npy`, keyed by block hashes) would only save parsing time; it is
@@ -548,6 +673,8 @@ left until a measurement shows the need (review, 2026-12-18).
 - Workspace results are keyed by `dataSha256` of their inputs, which does not
   change when a checked file is moved.
 - `large_plots.py` passes the spec on to lightspeed in place of HDF5 datasets.
+- `save()` writes through `RecordingWriter` (section 12): one HDF5 file with its
+  spec inside. Its present files still open (above).
 
 ### 13.2 lightspeed
 
@@ -562,6 +689,7 @@ left until a measurement shows the need (review, 2026-12-18).
 - Keying caches by identity changes the memo key, which cache-format.md defines
   across implementations: a memo version 2 and a cache-format note.
 - The chunk size is a reader setting, not part of the spec (section 15.4).
+- `write_series` becomes a call to `RecordingWriter`.
 
 ### 13.3 lightspeed, files that grow
 
@@ -774,8 +902,8 @@ language still open: the reader turns a v1 `Source` into a `RecordingSpec`.
 
 - The writer API (`csv_dataset`, `hdf_dataset`, `array`, `hdf_array`, `Index`
   constructors, `EpochOffset`) becomes a thin layer that makes a
-  `RecordingSpec`; captured datasets and large-plot HDF5 files are written as
-  today, then specified. CSV is still written losslessly (`repr` floats).
+  `RecordingSpec`; captured datasets and large-plot HDF5 files are written by
+  `RecordingWriter` (section 12), CSV still losslessly.
 - `verify` checks every file's digest, every status code, every binding, and
   that a CSV's columns are in its header and parse as their dtypes (none of
   which v1 checks for CSV).
@@ -844,25 +972,26 @@ lightspeed/
    version 2, the `SourceSpec` wrappers.
 6. **limelight:** the language, the reader, the writer layer, packages,
    `verify`, then every example, compared figure by figure.
-7. **timeseries.basis:** `Recording.open(spec)`, segments across parts, its
-   files as specs, `large_plots.py`.
+7. **Writing:** `RecordingWriter` for HDF5, `.npy` and CSV, numbers written to
+   read back exactly (property-tested on random float64 and float32 values,
+   NaN and infinities, and datetimes to the nanosecond), gzip, rollover and
+   `out.template`. Before steps 5 to 7 use it.
+8. **timeseries.basis:** `Recording.open(spec)`, segments across parts, its
+   files as specs, `save()` through the writer, `large_plots.py`.
 
 ## 17. Open questions
 
-1. **Output in the same format.** Proposed 2026-12-18, not yet agreed: a
-   `RecordingWriter` that writes arrays to HDF5 (or `.npy`) and returns a
-   checked `RecordingSpec`, stored inside the HDF5 file as an attribute (and
-   optionally beside it as JSON), so one file describes itself. timeseries.basis
-   `save()`, lightspeed's
-   `write_series` and limelight's captured large plots would all use it, and
-   `RollingWriter` is its growing form.
-2. **Calendar indexes.** Kept (2026-12-18): saying "these are daily readings"
+1. **Calendar indexes.** Kept (2026-12-18): saying "these are daily readings"
    or "monthly" needs `regularCalendar` / `irregularCalendar`, and
    `calendarPeriod` is the type of an irregular calendar index's column, so
    language-v2.md's question whether to drop it is answered: no. Downstream
    libraries that cannot use them yet raise a clear error. Proposed, not yet
    agreed: an optional `timeZone` (IANA name) saying which zone a day is in,
-   needed to place a period on a UTC axis; and weeks starting on Monday, as
-   ISO weeks do. (`start` written as a period is in section 7.2.)
-3. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
+   needed to place a period on a UTC axis and for `EveryCalendar` rollover;
+   and weeks starting on Monday, as ISO weeks do. (`start` written as a period
+   is in section 7.2.)
+2. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
    not covered; `"append"` covers CSV and raw files only.
+3. **Writer defaults:** no compression (fastest; readable everywhere), or
+   gzip level 4 (smaller; reading costs CPU)? And should rounding CSV numbers
+   (`decimals=`) be allowed at all, or only exact output?
