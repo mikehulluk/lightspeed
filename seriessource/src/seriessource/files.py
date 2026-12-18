@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
+import tempfile
 from dataclasses import dataclass
 from typing import Any, Union
 from urllib.parse import urlsplit
@@ -90,6 +92,23 @@ def document_kind(path: str) -> str:
 def require_extension(path: str, kind: str, what: str) -> None:
     if os.path.splitext(path)[1] != EXTENSIONS[kind]:
         raise SpecError(f"{what} is saved with a name ending in {EXTENSIONS[kind]}, not {os.path.basename(path)!r}")
+
+
+def write_json_atomic(path: str, obj: Any) -> None:
+    """Writes `obj` as JSON to `path` in one step: to a temporary file in the
+    same folder, flushed to disk, then renamed over `path`."""
+    folder = os.path.dirname(path)
+    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
 
 
 _PATTERN = re.compile(r"^(\{file\}|\{dir\}/)")

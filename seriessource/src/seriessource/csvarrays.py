@@ -29,6 +29,7 @@ import numpy as np
 from .arrays import (
     _KINDS,
     _all_safe,
+    _os_error,
     DATA_TYPES,
     ArrayReader,
     ArraySpec,
@@ -719,6 +720,65 @@ class _IncompleteHeader(SourceChangedError):
     started (section 9)."""
 
 
+def _parse_header(path: str, data: bytes, size: int, fmt: dict[str, Any],
+                  parser: _Parser) -> tuple[int, list[str] | None]:
+    """(the offset of the first record, the header's names or None), from
+    the file's first bytes `data` (up to 16 MB) of its `size`; raises
+    _IncompleteHeader if the header lines are not all there yet."""
+    pos = 3 if parser.encoding == "utf-8" and data.startswith(_BOM) else 0
+
+    def skip_lines(count: int, what: str) -> None:
+        nonlocal pos
+        for _ in range(count):
+            stop = data.find(b"\n", pos)
+            if stop < 0:
+                raise _IncompleteHeader(f"{path} ends before its {what} ({count} lines)")
+            pos = stop + 1
+
+    skip_lines(fmt["skip_lines"], "lines before the header")
+    names = None
+    if fmt["header"]:
+        ends, _ = _record_ends(data[pos:], parser.quote_byte, False)
+        if ends.size == 0:
+            if len(data) < size:
+                raise SourceChangedError(f"{path}'s header line has no line end within 16 MB")
+            raise _IncompleteHeader(f"{path}'s header line has no line end")
+        line = data[pos:pos + int(ends[0])]
+        try:
+            (names,), _ = parser.records(line, literal=True)
+        except (_RecordError, UnicodeDecodeError) as error:
+            raise SourceChangedError(f"{path}'s header cannot be read: {error}") from None
+        names = ["" if name is None else name for name in names]
+        pos += int(ends[0])
+        skip_lines(fmt["skip_after_header"], "lines after the header")
+    return pos, names
+
+
+def read_header(path: str, format: CsvFormat | None) -> tuple[int, list[str] | None]:
+    """(the offset of a CSV's first record, its header's names or None if it
+    has no header). Raises _IncompleteHeader (a SourceChangedError) if its
+    header lines are not all there."""
+    fmt = (format or DEFAULT_FORMAT).resolved()
+    try:
+        with open(path, "rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            data = handle.read(min(size, _HEADER_LIMIT))
+    except OSError as error:
+        raise _os_error(path, error, "read") from error
+    return _parse_header(path, data, size, fmt, _Parser(fmt))
+
+
+def column_index(path: str, names: list[str], column: str) -> int:
+    """Where a header names `column`, exactly once, or SourceChangedError."""
+    matches = [i for i, name in enumerate(names) if name == column]
+    if not matches:
+        raise SourceChangedError(f"{path} has no column {column!r}; its header names "
+                                 f"{', '.join(repr(n) for n in names)}")
+    if len(matches) > 1:
+        raise SourceChangedError(f"{path} names the column {column!r} {len(matches)} times")
+    return matches[0]
+
+
 class _CsvCore(_Core):
     """Reads one column of a CSV: rows are the file's records after its
     header; block k is records 65,536·k onwards."""
@@ -770,13 +830,7 @@ class _CsvCore(_Core):
         self._header_end, names = self._read_header()
         spec = self.spec
         if names is not None:
-            matches = [i for i, name in enumerate(names) if name == spec.column]
-            if not matches:
-                raise SourceChangedError(f"{self.path} has no column {spec.column!r}; its header names "
-                                         f"{', '.join(repr(n) for n in names)}")
-            if len(matches) > 1:
-                raise SourceChangedError(f"{self.path} names the column {spec.column!r} {len(matches)} times")
-            self._index = matches[0]
+            self._index = column_index(self.path, names, spec.column)
             self._fields: int | None = len(names)
         else:
             self._index = spec.column_number
@@ -806,36 +860,8 @@ class _CsvCore(_Core):
 
     def _read_header(self) -> tuple[int, list[str] | None]:
         """(the offset of the first record, the header's names or None)."""
-        fmt = self._format
-        limit = min(self._size, _HEADER_LIMIT)
-        data = self._pread(0, limit)
-        pos = 3 if self._parser.encoding == "utf-8" and data.startswith(_BOM) else 0
-
-        def skip_lines(count: int, what: str) -> None:
-            nonlocal pos
-            for _ in range(count):
-                stop = data.find(b"\n", pos)
-                if stop < 0:
-                    raise _IncompleteHeader(f"{self.path} ends before its {what} ({count} lines)")
-                pos = stop + 1
-
-        skip_lines(fmt["skip_lines"], "lines before the header")
-        names = None
-        if fmt["header"]:
-            ends, _ = _record_ends(data[pos:], self._parser.quote_byte, False)
-            if ends.size == 0:
-                if limit < self._size:
-                    raise SourceChangedError(f"{self.path}'s header line has no line end within 16 MB")
-                raise _IncompleteHeader(f"{self.path}'s header line has no line end")
-            line = data[pos:pos + int(ends[0])]
-            try:
-                (names,), _ = self._parser.records(line, literal=True)
-            except (_RecordError, UnicodeDecodeError) as error:
-                raise SourceChangedError(f"{self.path}'s header cannot be read: {error}") from None
-            names = ["" if name is None else name for name in names]
-            pos += int(ends[0])
-            skip_lines(fmt["skip_after_header"], "lines after the header")
-        return pos, names
+        return _parse_header(self.path, self._pread(0, min(self._size, _HEADER_LIMIT)), self._size, self._format,
+                             self._parser)
 
     def _scan(self) -> None:
         """Finds every record of an unchecked file, from the header to the

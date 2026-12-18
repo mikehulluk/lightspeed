@@ -1,7 +1,6 @@
 """Level 3: a folder of files made into one recording by a template.
 
-PLANNED INTERFACE (step 4, doc/seriessource.md sections 8 and 9): not built
-yet, so this does not run. It shows what using level 3 will look like.
+Built in step 4 (doc/seriessource.md sections 8 and 9).
 
 A RecordingSpecTemplate is a RecordingSpec whose parts are made by a rule:
 a glob of files, and one part written with placeholders (ss.FILE is the

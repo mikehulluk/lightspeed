@@ -1,6 +1,6 @@
 """Level 3: follow a CSV a logger appends to, reading only new rows.
 
-PLANNED INTERFACE (step 4, doc/seriessource.md sections 9 and 11): not built yet.
+Built in step 4 (doc/seriessource.md sections 9 and 11).
 
 `template.follow(state=path)` scans, gives only the rows since the last run
 (`new.spec`), and saves how far it got at `path`, only if the block did not

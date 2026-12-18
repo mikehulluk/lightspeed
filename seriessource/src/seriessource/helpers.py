@@ -13,7 +13,7 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 
 from .arrays import ArraySpec, Hdf5, Npy, Raw, _h5py, _os_error
-from .csvarrays import DEFAULT_FORMAT, CsvColumn, CsvFormat, _CsvCore, _Parser
+from .csvarrays import CsvColumn, CsvFormat, read_header
 from .errors import SpecError
 from .recordings import VALID_INVALID, Column, Part, RecordingSpec, StatusCode, Table
 from .timeindex import (
@@ -202,21 +202,6 @@ def from_raw(path: str | os.PathLike[str], dtype: str, *, offset: int | None = N
                   codes=None)
 
 
-def _header_names(path: str, format: CsvFormat | None) -> list[str] | None:
-    core = object.__new__(_CsvCore)
-    core.path = path
-    core._format = (format or DEFAULT_FORMAT).resolved()
-    core._parser = _Parser(core._format)
-    try:
-        with open(path, "rb") as handle:
-            core._handle = handle
-            core._size = os.fstat(handle.fileno()).st_size
-            _, names = core._read_header()
-    except OSError as error:
-        raise _os_error(path, error, "opened") from error
-    return names
-
-
 def from_csv(path: str | os.PathLike[str], *, time: str | None = None, unit: str | None = None,
              start: Any = None, step: str | None = None, time_zone: str | None = None,
              columns: Iterable[str] | None = None, types: Mapping[str, str] | None = None,
@@ -232,7 +217,7 @@ def from_csv(path: str | os.PathLike[str], *, time: str | None = None, unit: str
     path = os.path.abspath(os.fspath(path))
     if format is not None and not isinstance(format, CsvFormat):
         raise SpecError("format is a CsvFormat")
-    names = _header_names(path, format)
+    _, names = read_header(path, format)
     if names is None:
         raise SpecError(f"{path}: from_csv names columns by the header; for a file without one, build the spec "
                         "with ss.CsvColumn(column_number=...)")

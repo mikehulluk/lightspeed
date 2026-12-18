@@ -175,21 +175,6 @@ def parse_period(text: Any, what: str) -> Period:
                     f"\"2024-Q1\", \"2024\"), not {text!r}")
 
 
-def period_of_date(day: _dt.date, kind: str) -> Period | None:
-    """The period of `kind` that begins on `day`, or None if none does."""
-    if kind == "day":
-        return Period(kind, day.toordinal())
-    if kind == "week":
-        return Period(kind, (day.toordinal() - 1) // 7) if day.weekday() == 0 else None
-    if day.day != 1:
-        return None
-    if kind == "month":
-        return Period(kind, day.year * 12 + day.month - 1)
-    if kind == "quarter":
-        return Period(kind, day.year * 4 + (day.month - 1) // 3) if day.month in (1, 4, 7, 10) else None
-    return Period(kind, day.year) if day.month == 1 else None
-
-
 def parse_calendar_step(text: Any, what: str) -> tuple[int, str]:
     """"3 month": a count from 1 and a period kind (plurals allowed)."""
     match = re.match(r"^(\d+) (day|week|month|quarter|year)s?$", text) if isinstance(text, str) else None

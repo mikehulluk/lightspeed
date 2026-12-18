@@ -15,8 +15,19 @@ from dataclasses import replace
 
 import numpy as np
 
-from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck, Hdf5, Npy, Raw, _os_error
-from .csvarrays import _BOM, _SCAN_BYTES, CsvBlock, CsvCheck, CsvColumn, _CsvCore, _IncompleteHeader, _Parser, _record_ends
+from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck, Hdf5, Npy, Raw, _os_error, raw_rows
+from .csvarrays import (
+    _BOM,
+    _SCAN_BYTES,
+    CsvBlock,
+    CsvCheck,
+    CsvColumn,
+    _IncompleteHeader,
+    _Parser,
+    _record_ends,
+    column_index,
+    read_header,
+)
 from .errors import Error, SourceChangedError, SourceRewrittenError
 from .hashing import type_name
 
@@ -35,14 +46,14 @@ class Growth:
         raise NotImplementedError
 
 
-def _pread(path: str, start: int, end: int) -> bytes:
+def _pread(path: str, start: int, end: int, short: bool = False) -> bytes:
     try:
         with open(path, "rb") as handle:
             handle.seek(start)
             data = handle.read(end - start)
     except OSError as error:
         raise _os_error(path, error, "read") from error
-    if len(data) != end - start:
+    if len(data) != end - start and not short:
         raise SourceChangedError(f"{path} ends at byte {start + len(data)}, before byte {end}")
     return data
 
@@ -50,18 +61,12 @@ def _pread(path: str, start: int, end: int) -> bytes:
 def _header(spec: CsvColumn, path: str, final: bool, read_before: bool) -> int:
     """Where the first record of a CSV starts, its column checked; Waiting if
     its header is not complete and the file may still be being written."""
-    core = object.__new__(_CsvCore)
-    core.path = path
-    core._format = spec.resolved_format()
-    core._parser = _Parser(core._format)
     try:
-        with open(path, "rb") as handle:
-            core._handle = handle
-            core._size = os.fstat(handle.fileno()).st_size
-            if not final and not read_before and core._parser.encoding == "utf-8" and core._size < len(_BOM) and \
-                    _BOM.startswith(handle.read(core._size)):
+        if not final and not read_before and _Parser(spec.resolved_format()).encoding == "utf-8":
+            begins = _pread(path, 0, len(_BOM), short=True)
+            if len(begins) < len(_BOM) and _BOM.startswith(begins):
                 raise _IncompleteHeader(f"{path} has no first line yet")  # it may still begin with a BOM
-            end, names = core._read_header()
+        end, names = read_header(path, spec.format)
     except _IncompleteHeader as error:
         if read_before:
             raise SourceRewrittenError(f"{error}, but it was read before: it has been rewritten") from None
@@ -69,14 +74,8 @@ def _header(spec: CsvColumn, path: str, final: bool, read_before: bool) -> int:
             raise SourceChangedError(f"{error}; it is read as finished, since only the last file of a template "
                                      "with updates=\"append\" may still be being written") from None
         raise Waiting(f"{path}'s header is not complete yet") from None
-    except OSError as error:
-        raise _os_error(path, error, "read") from error
     if names is not None and spec.column is not None:
-        found = sum(name == spec.column for name in names)
-        if found != 1:
-            raise SourceChangedError(f"{path} has no column {spec.column!r}; its header names "
-                                     f"{', '.join(repr(n) for n in names)}" if not found else
-                                     f"{path} names the column {spec.column!r} {found} times")
+        column_index(path, names, spec.column)
     return end
 
 
@@ -164,7 +163,7 @@ class RawGrowth(Growth):
             size = os.stat(path).st_size
         except OSError as error:
             raise _os_error(path, error, "looked at") from error
-        self.available = raw_rows(spec, size)
+        self.available = _raw_rows(spec, size)
         if old is None:
             old = replace(spec, rows=(0, 0), check=BlockCheck(type_name(np.dtype(spec.dtype)), 0, ()))
         if old.rows[0] != 0 or self.available < old.rows[1]:
@@ -233,11 +232,9 @@ def ends_at_extent(spec: ArraySpec) -> bool:
         raise _os_error(path, error, "looked at") from error
     if isinstance(spec, CsvColumn):
         return size == spec.byte_range[1]
-    return raw_rows(spec, size) == spec.rows[1]
+    return _raw_rows(spec, size) == spec.rows[1]
 
 
-def raw_rows(spec: Raw, size: int) -> int:
-    """The whole rows a raw file of `size` bytes holds."""
-    dtype = np.dtype(spec.dtype)
-    offset, stride = spec.offset or 0, spec.stride or dtype.itemsize
-    return 0 if size < offset + dtype.itemsize else (size - offset - dtype.itemsize) // stride + 1
+def _raw_rows(spec: Raw, size: int) -> int:
+    itemsize = np.dtype(spec.dtype).itemsize
+    return raw_rows(size, spec.offset or 0, itemsize, spec.stride or itemsize)

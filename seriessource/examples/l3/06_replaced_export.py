@@ -1,6 +1,6 @@
 """Level 3: a nightly export another tool rewrites in full.
 
-PLANNED INTERFACE (step 4, doc/seriessource.md section 11.2): not built yet.
+Built in step 4 (doc/seriessource.md section 11.2).
 
 updates="replace": the file may change in any way. Each scan re-hashes every
 block; if anything changed, a follower starts from scratch with the whole

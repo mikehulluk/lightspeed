@@ -1,7 +1,7 @@
 """Level 3: what a template promises about its files, and what happens when
 the files break the promise.
 
-PLANNED INTERFACE (step 4, doc/seriessource.md sections 9 and 11.2): not built yet.
+Built in step 4 (doc/seriessource.md sections 9 and 11.2).
 
 updates="none" (the default): files do not change. "append": new files after
 the last, and the last file growing at its end. "replace": anything, and a

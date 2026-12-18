@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Iterator, Mapping
 
@@ -27,7 +26,7 @@ from .arrays import (
 from .canonical import digest
 from .csvarrays import CsvColumn
 from .errors import SourceChangedError, SpecError
-from .files import EXTENSIONS, FilePattern, document_kind, require_extension
+from .files import EXTENSIONS, FilePattern, document_kind, require_extension, write_json_atomic
 from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
 
 VERSION = 1
@@ -613,19 +612,7 @@ class RecordingSpec:
         file in one step."""
         path = os.path.abspath(os.fspath(path))
         require_extension(path, "recording", "a RecordingSpec")
-        folder = os.path.dirname(path)
-        text = json.dumps(self.to_json(base=folder), indent=1, ensure_ascii=False) + "\n"
-        handle, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
-                out.write(text)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(temporary, path)
-        except BaseException:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-            raise
+        write_json_atomic(path, self.to_json(base=os.path.dirname(path)))
 
     # -- identity (section 7.5)
 

@@ -1,6 +1,6 @@
 """Level 3: saving a template, and its identity.
 
-PLANNED INTERFACE (step 4, doc/seriessource.md sections 8 and 11.1): not built yet.
+Built in step 4 (doc/seriessource.md sections 8 and 11.1).
 
 A template saves as JSON like a spec ("kind": "template"), with its glob
 relative to its folder. `template.identity()` (templateSha256) is what a

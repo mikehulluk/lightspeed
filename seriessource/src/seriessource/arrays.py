@@ -945,6 +945,12 @@ def _pread_into(handle: Any, buffer: bytearray | memoryview, offset: int) -> int
     return done
 
 
+def raw_rows(size: int, offset: int, itemsize: int, stride: int) -> int:
+    """The whole rows a raw file of `size` bytes holds."""
+    usable = size - offset - itemsize
+    return 0 if usable < 0 else usable // stride + 1
+
+
 class _RawCore(_Core):
     def __init__(self, spec: ArraySpec, path: str, dtype: np.dtype, offset: int, stride: int | None) -> None:
         self.stored_dtype = dtype
@@ -957,8 +963,7 @@ class _RawCore(_Core):
         return self._stride_given if self._stride_given is not None else self.stored_dtype.itemsize
 
     def _count(self, size: int) -> int:
-        usable = size - self._offset - self.stored_dtype.itemsize
-        return 0 if usable < 0 else usable // self._stride + 1
+        return raw_rows(size, self._offset, self.stored_dtype.itemsize, self._stride)
 
     def _open(self) -> None:
         self._handle = open(self.path, "rb")

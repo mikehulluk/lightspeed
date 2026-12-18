@@ -12,8 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import tempfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
 
 from .arrays import ArraySpec, _all_safe, _expect_object, _optional, _os_error, _required, selection_key
@@ -27,7 +26,7 @@ from .errors import (
     SourceRewrittenError,
     SpecError,
 )
-from .files import FILE, FilePattern, Path, require_extension
+from .files import FILE, FilePattern, Path, require_extension, write_json_atomic
 from .growing import Growth, Waiting, ends_at_extent, growth
 from .recordings import (
     VERSION,
@@ -216,7 +215,6 @@ class RecordingSpecTemplate:
     title: str | None = None
     provenance: Mapping[str, Any] | None = None
     status_codes: Iterable[StatusCode] | None = None
-    _folder: str | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.files, Glob):
@@ -320,14 +318,13 @@ class RecordingSpecTemplate:
         return cls(Glob(pattern), tables, _required(obj, "id", str, "template"),
                    _optional(obj, "updates", str, "template"), _optional(obj, "drop", str, "template"),
                    _optional(obj, "title", str, "template"), _optional(obj, "provenance", dict, "template"),
-                   None if codes is None else [StatusCode.from_json(c) for c in codes],
-                   os.path.abspath(os.fspath(base)) if base is not None else None)
+                   None if codes is None else [StatusCode.from_json(c) for c in codes])
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the JSON form, the glob relative to its folder."""
         path = os.path.abspath(os.fspath(path))
         require_extension(path, "template", "a template")
-        _write_atomic(path, self.to_json(base=os.path.dirname(path)))
+        write_json_atomic(path, self.to_json(base=os.path.dirname(path)))
 
     # -- scanning (section 9)
 
@@ -520,21 +517,6 @@ def _located(spec: RecordingSpec) -> dict[str, Any]:
     return obj
 
 
-def _write_atomic(path: str, obj: Any) -> None:
-    folder = os.path.dirname(path)
-    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-        raise
-
-
 # --- the follower ---------------------------------------------------------------------
 
 
@@ -612,7 +594,7 @@ class Follow:
                 if found != self._version:
                     raise FollowerConflictError(f"{self.state} was saved by another process while this one read "
                                                 f"(version {found}, not {self._version}): nothing was saved")
-                _write_atomic(self.state, {"seriessource": VERSION, "kind": "followerState",
+                write_json_atomic(self.state, {"seriessource": VERSION, "kind": "followerState",
                                            "template": self.template.identity(), "version": self._version + 1,
                                            "spec": self.scanned.to_json()})
         finally:
