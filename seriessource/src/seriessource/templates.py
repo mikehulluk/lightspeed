@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping
 
-from .arrays import ArraySpec, _all_safe, _expect_object, _optional, _required
+from .arrays import ArraySpec, _all_safe, _expect_object, _optional, _os_error, _required, selection_key
 from .canonical import digest
 from .csvarrays import CsvColumn
 from .errors import (
@@ -27,7 +27,7 @@ from .errors import (
     SourceRewrittenError,
     SpecError,
 )
-from .files import FILE, FilePattern, require_extension
+from .files import FILE, FilePattern, Path, require_extension
 from .growing import Growth, Waiting, ends_at_extent, growth
 from .recordings import (
     VERSION,
@@ -96,7 +96,10 @@ class Glob:
             raise SourceMissingError(f"no file matches {self.pattern}")
         seen: dict[tuple[int, int], str] = {}
         for path in found:
-            stat = os.stat(path)
+            try:
+                stat = os.stat(path)
+            except OSError as error:  # gone since the walk found it
+                raise _os_error(path, error, "looked at") from error
             key = (stat.st_dev, stat.st_ino)
             if key in seen:
                 raise SpecError(f"{self.pattern} matches one file twice, as {seen[key]} and {path} (through a link): "
@@ -188,7 +191,11 @@ class TableTemplate:
         """The matched file a scanned part was made for."""
         for kind, key, spec in self.part.all_arrays():
             if spec.file == FILE:
-                return getattr(part, kind)[key].file.path
+                file = getattr(part, kind).get(key) if getattr(part, kind) else None
+                if file is None or not isinstance(file.file, Path):
+                    raise SpecError(f"since was not scanned from this template: table {self.name!r}'s {kind}[{key!r}] "
+                                    f"is the matched file, but since names {file.file if file else 'none'}")
+                return file.file.path
         raise AssertionError
 
     def to_json(self, base: Any = None) -> dict[str, Any]:
@@ -236,6 +243,8 @@ class RecordingSpecTemplate:
             if table.part.status and self.status_codes is None:
                 raise SpecError(f"table {table.name!r} gives status, so the template lists what its codes mean "
                                 "(status_codes, such as ss.VALID_INVALID)")
+        _all_safe({"files": self.files.pattern, "id": self.id, "title": self.title, "provenance": self.provenance},
+                  "template")
 
     @property
     def mode(self) -> str:
@@ -258,7 +267,7 @@ class RecordingSpecTemplate:
                 for key, spec in (getattr(table.part, kind) or {}).items():
                     if isinstance(spec, CsvColumn):
                         part[kind][key]["format"] = spec._identity_selection()["format"]
-            tables.append({"name": table.name, "index": table.index.to_json(),
+            tables.append({"name": table.name, "index": table.index.filled_json(),
                            "columns": [c.identity_json() for c in table.columns], "part": part})
         obj["tables"] = tables
         return obj
@@ -356,8 +365,8 @@ class RecordingSpecTemplate:
             for number, part in enumerate(since.table(table.name).parts):
                 matched = table.file_of(part)
                 expected = table.fill(matched)
-                if [(k, n, _selection(s)) for k, n, s in expected.all_arrays()] != \
-                        [(k, n, _selection(s)) for k, n, s in part.all_arrays()]:
+                if [(k, n, selection_key(s)) for k, n, s in expected.all_arrays()] != \
+                        [(k, n, selection_key(s)) for k, n, s in part.all_arrays()]:
                     raise SpecError(f"since was not scanned from this template: table {table.name!r}, part "
                                     f"{number} is not its part for {matched}")
                 if table is self.tables[0]:
@@ -378,9 +387,12 @@ class RecordingSpecTemplate:
             for part in table.parts:
                 for _, _, spec in part.all_arrays():
                     if not ends_at_extent(spec):
-                        raise SourceChangedError(f"{spec.file} has grown, but the template says updates=\"none\": "
-                                                 "files do not change")
-        return since
+                        raise SourceChangedError(f"{spec.file} has changed size, but the template says "
+                                                 "updates=\"none\": files do not change")
+        # since's parts, described as the template describes them now: a
+        # corrected title or unit is taken up.
+        return self._recording([Table(t.name, t.index, t.columns, since.table(t.name).parts,
+                                      since.table(t.name).first_position) for t in self.tables])
 
     def _grow(self, files: list[str], since: RecordingSpec, previous: list[str]) -> RecordingSpec:
         present = set(files)
@@ -430,10 +442,8 @@ class RecordingSpecTemplate:
             is_open = self.mode == "append" and number == len(files) - 1
             try:
                 made = self._parts_for(matched, [None] * len(self.tables), final=not is_open, new=True)
-            except Waiting:
-                if is_open:
-                    break  # left for the next scan
-                raise SourceChangedError(f"{matched} is not complete, though a newer file exists") from None
+            except Waiting:  # only the open part waits
+                break  # left for the next scan
             for table_parts, part in zip(parts, made):
                 table_parts.append(part)
         tables = []
@@ -508,10 +518,6 @@ def _located(spec: RecordingSpec) -> dict[str, Any]:
     for entry, table in zip(obj["tables"], spec.tables):
         entry["columns"] = [c.identity_json() for c in table.columns]
     return obj
-
-
-def _selection(spec: ArraySpec) -> str:
-    return json.dumps([spec.kind, str(spec.file), spec._selection_json()], sort_keys=True)
 
 
 def _write_atomic(path: str, obj: Any) -> None:

@@ -36,9 +36,12 @@ class Growth:
 
 
 def _pread(path: str, start: int, end: int) -> bytes:
-    with open(path, "rb") as handle:
-        handle.seek(start)
-        data = handle.read(end - start)
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(start)
+            data = handle.read(end - start)
+    except OSError as error:
+        raise _os_error(path, error, "read") from error
     if len(data) != end - start:
         raise SourceChangedError(f"{path} ends at byte {start + len(data)}, before byte {end}")
     return data
@@ -51,20 +54,23 @@ def _header(spec: CsvColumn, path: str, final: bool, read_before: bool) -> int:
     core.path = path
     core._format = spec.resolved_format()
     core._parser = _Parser(core._format)
-    with open(path, "rb") as handle:
-        core._handle = handle
-        core._size = os.fstat(handle.fileno()).st_size
-        try:
+    try:
+        with open(path, "rb") as handle:
+            core._handle = handle
+            core._size = os.fstat(handle.fileno()).st_size
             if not final and not read_before and core._parser.encoding == "utf-8" and core._size < len(_BOM) and \
                     _BOM.startswith(handle.read(core._size)):
                 raise _IncompleteHeader(f"{path} has no first line yet")  # it may still begin with a BOM
             end, names = core._read_header()
-        except _IncompleteHeader as error:
-            if read_before:
-                raise SourceRewrittenError(f"{error}, but it was read before: it has been rewritten") from None
-            if final:
-                raise SourceChangedError(f"{error}, though a newer file exists: it is not being written") from None
-            raise Waiting(f"{path}'s header is not complete yet") from None
+    except _IncompleteHeader as error:
+        if read_before:
+            raise SourceRewrittenError(f"{error}, but it was read before: it has been rewritten") from None
+        if final:
+            raise SourceChangedError(f"{error}; it is read as finished, since only the last file of a template "
+                                     "with updates=\"append\" may still be being written") from None
+        raise Waiting(f"{path}'s header is not complete yet") from None
+    except OSError as error:
+        raise _os_error(path, error, "read") from error
     if names is not None and spec.column is not None:
         found = sum(name == spec.column for name in names)
         if found != 1:
@@ -214,8 +220,12 @@ def growth(spec: ArraySpec, old: ArraySpec | None, final: bool) -> Growth:
 
 
 def ends_at_extent(spec: ArraySpec) -> bool:
-    """Whether a checked CSV or raw file ends where its extent does: a
-    finished file that has not grown."""
+    """Whether a checked array's file ends where its extent does: a finished
+    file that has not grown (a CSV or raw file by its size, a .npy file by
+    its header, an HDF5 dataset by its length)."""
+    if isinstance(spec, (Hdf5, Npy)):
+        with replace(spec, rows=None, check=None).open() as reader:
+            return reader.length == spec.rows[1]
     path = spec._local_path()
     try:
         size = os.stat(path).st_size
@@ -223,9 +233,7 @@ def ends_at_extent(spec: ArraySpec) -> bool:
         raise _os_error(path, error, "looked at") from error
     if isinstance(spec, CsvColumn):
         return size == spec.byte_range[1]
-    if isinstance(spec, Raw):
-        return raw_rows(spec, size) == spec.rows[1]
-    return True
+    return raw_rows(spec, size) == spec.rows[1]
 
 
 def raw_rows(spec: Raw, size: int) -> int:

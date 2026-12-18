@@ -9,12 +9,13 @@ form; `identity()` names what it holds.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from typing import Any, Iterator, Protocol, runtime_checkable
+from typing import Any, Iterator, Mapping, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -179,16 +180,37 @@ def _safe(value: int, where: str) -> int:
     return value
 
 
+def _text_ok(text: str, where: str) -> None:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise SpecError(f"{where}: {text!r} is not valid Unicode (it holds a lone surrogate)") from None
+
+
 def _all_safe(value: Any, where: str) -> None:
-    """Every integer in a JSON form within ±(2^53 − 1) (section 4.1)."""
-    if isinstance(value, int) and not isinstance(value, bool):
+    """A JSON form a spec may hold (section 4.1): every integer within
+    ±(2^53 − 1), no floats, every string valid Unicode, nothing that is not
+    JSON."""
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, int):
         _safe(value, where)
-    elif isinstance(value, dict):
-        for item in value.values():
+    elif isinstance(value, float):
+        raise SpecError(f"{where}: {value!r} is a JSON float; a spec holds none: write it as a whole number or as "
+                        "text, such as \"1.5\"")
+    elif isinstance(value, str):
+        _text_ok(value, where)
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise SpecError(f"{where}: a JSON object's keys are text, not {key!r}")
+            _text_ok(key, where)
             _all_safe(item, where)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for item in value:
             _all_safe(item, where)
+    else:
+        raise SpecError(f"{where}: {type(value).__name__} is not JSON")
 
 
 def _rows_from_json(obj: dict[str, Any], where: str) -> tuple[int, int] | None:
@@ -264,6 +286,12 @@ class ArraySpec:
         raise NotImplementedError
 
     def _identity_selection(self) -> dict[str, Any]:
+        return self._selection_json()
+
+    def _read_selection(self) -> dict[str, Any]:
+        """What it selects from its file, as written, with defaults filled
+        in (a raw offset and stride, a CSV format): two specs read the same
+        values of one file only if these are equal."""
         return self._selection_json()
 
     def _make_core(self, path: str) -> "_Core":
@@ -409,6 +437,7 @@ class Hdf5(ArraySpec):
             raise SpecError("column is a whole number from 0")
         if self.field is not None and not isinstance(self.field, str):
             raise SpecError("field is a field's name")
+        _all_safe(self.to_json(), "hdf5 array")
 
     def _selection_json(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"dataset": self.dataset}
@@ -433,6 +462,7 @@ class Npy(ArraySpec):
 
     def __post_init__(self) -> None:
         self._validate_common()
+        _all_safe(self.to_json(), "npy array")
 
     def _selection_json(self) -> dict[str, Any]:
         return {}
@@ -470,6 +500,7 @@ class Raw(ArraySpec):
                 raise SpecError(f"stride {self.stride} is less than the {itemsize}-byte item size")
         if self.check is not None and self.check.dtype != type_name(np.dtype(self.dtype)):
             raise SpecError(f"a raw array of {self.dtype} cannot have a check made from {self.check.dtype} values")
+        _all_safe(self.to_json(), "raw array")
 
     def _selection_json(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"dtype": self.dtype}
@@ -484,6 +515,9 @@ class Raw(ArraySpec):
         # are how it is stored, not what it is.
         if self.check is not None:
             return {"dtype": type_name(np.dtype(self.dtype))}
+        return self._read_selection()
+
+    def _read_selection(self) -> dict[str, Any]:
         itemsize = np.dtype(self.dtype).itemsize
         return {"dtype": self.dtype, "offset": int(self.offset or 0),
                 "stride": int(self.stride) if self.stride is not None else itemsize}
@@ -491,6 +525,12 @@ class Raw(ArraySpec):
     def _make_core(self, path: str) -> "_Core":
         return _RawCore(self, path, np.dtype(self.dtype), int(self.offset or 0),
                         int(self.stride) if self.stride is not None else None)
+
+
+def selection_key(array: ArraySpec) -> str:
+    """What an array reads, apart from its extent and check: its kind, file
+    and selection as written, defaults filled in."""
+    return json.dumps([array.kind, str(array.file), array._read_selection()], sort_keys=True)
 
 
 def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
@@ -1050,6 +1090,9 @@ class _Hdf5Core(_Core):
             if dtype.fields is None or spec.field not in dtype.fields:
                 raise SourceChangedError(f"{self.path}:{spec.dataset} has no field {spec.field!r}")
             dtype = dtype.fields[spec.field][0]
+        if h5py.check_enum_dtype(dtype) is not None:
+            raise SourceChangedError(f"{self._where()} is an enum, which is not read yet (section 7.1): store it as "
+                                     "plain integers and give the column categories={...}")
         if spec.column is not None:
             if dataset.ndim != 2:
                 raise SourceChangedError(f"{self.path}:{spec.dataset} is {dataset.ndim}-D; a column is of a 2-D dataset")

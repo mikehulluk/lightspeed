@@ -61,6 +61,7 @@ class StatusCode:
         for name in ("marker", "color"):
             if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
                 raise SpecError(f"status code {self.code}'s {name} is text")
+        _all_safe(self.to_json(), f"status code {self.code}")
 
     def to_json(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"code": self.code, "meaning": self.meaning, "label": self.label}
@@ -118,6 +119,7 @@ class Column:
             if len(set(categories.values())) != len(categories):
                 raise SpecError(f"column {self.name!r}: two categories have one label")
             object.__setattr__(self, "categories", categories)
+        _all_safe(self.to_json(), "a column")
 
     @property
     def is_nullable(self) -> bool:
@@ -268,6 +270,7 @@ class Table:
         object.__setattr__(self, "parts", parts)
         if self.first_position is not None and (not _plain_int(self.first_position) or self.first_position < 0):
             raise SpecError(f"{where}: firstPosition is a whole number from 0")
+        _all_safe({"name": self.name, "index": self.index.to_json()}, "a table")
         self._check_index_column(where)
         for number, part in enumerate(parts):
             self._check_part(part, f"{where}, part {number}")
@@ -537,6 +540,11 @@ class RecordingSpec:
             if not all(isinstance(s, Mapping) for s in signatures):
                 raise SpecError("a recording's signatures are JSON objects")
             object.__setattr__(self, "signatures", signatures)
+        # Text valid Unicode, provenance and signatures JSON without floats:
+        # what save() and the digests need (section 4.1). Tables, columns,
+        # status codes and arrays check their own.
+        _all_safe({"id": self.id, "title": self.title, "provenance": self.provenance,
+                   "signatures": self.signatures}, "recording")
 
     # -- finding
 

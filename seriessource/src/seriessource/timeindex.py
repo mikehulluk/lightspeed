@@ -257,6 +257,7 @@ class Index:
     regular: bool = False
     column: str | None = None
     _FIELDS: dict[str, str] = {}
+    _DEFAULTS: dict[str, Any] = {}  # JSON fields left out that mean these values
 
     def __repr__(self) -> str:
         fields = ", ".join(f"{name}={getattr(self, name)!r}" for name in self._FIELDS
@@ -270,6 +271,12 @@ class Index:
             if value is not None:
                 obj[key] = value
         return obj
+
+    def filled_json(self) -> dict[str, Any]:
+        """The JSON form with the fields left out that have a plain default
+        filled in, so leaving one out and writing its default are one
+        index (templateSha256)."""
+        return {**self._DEFAULTS, **self.to_json()}
 
     # -- parts (section 7.3)
 
@@ -537,19 +544,23 @@ class _RegularNumber(_Regular):
 class RegularInt(_RegularNumber):
     """Evenly spaced whole numbers: row n is start + n × step."""
 
-    start: int = 0
-    step: int = 1
+    start: int | None = None  # default 0
+    step: int | None = None  # default 1
     unit: str | None = None
     kind = "regularInt"
     _FIELDS = {"start": "start", "step": "step", "unit": "unit"}
+    _DEFAULTS = {"start": 0, "step": 1}
 
     def __post_init__(self) -> None:
         for name in ("start", "step"):
-            if not _plain_int(getattr(self, name)):
+            if getattr(self, name) is not None and not _plain_int(getattr(self, name)):
                 raise SpecError(f"a regularInt index's {name} is a whole number")
-        if self.step <= 0:
+        if self._step() <= 0:
             raise SpecError("a regularInt index's step must be more than 0")
         _label(self.unit, "a regularInt index")
+
+    def _table_start(self) -> int:
+        return 0 if self.start is None else self.start
 
     def _start_value(self, text: Any, where: str) -> Fraction:
         if not _plain_int(text):
@@ -557,29 +568,33 @@ class RegularInt(_RegularNumber):
         return Fraction(int(text))
 
     def _step(self) -> Fraction:
-        return Fraction(int(self.step))
+        return Fraction(1 if self.step is None else int(self.step))
 
 
 @dataclass(frozen=True, repr=False)
 class RegularFloat(_RegularNumber):
     """Evenly spaced numbers, written exactly as decimal strings."""
 
-    start: str = "0"
+    start: str | None = None  # default "0"
     step: str | None = None
     unit: str | None = None
     kind = "regularFloat"
     _FIELDS = {"start": "start", "step": "step", "unit": "unit"}
+    _DEFAULTS = {"start": "0"}
 
     def __post_init__(self) -> None:
         if self.step is None:
             raise SpecError("a regularFloat index needs a step, such as \"0.25\"")
-        parse_number(self.start, "a regularFloat index's start")
+        parse_number(self._table_start(), "a regularFloat index's start")
         if self._step() <= 0:
             raise SpecError("a regularFloat index's step must be more than 0")
         _label(self.unit, "a regularFloat index")
 
     def _start_value(self, text: Any, where: str) -> Fraction:
         return parse_number(text, where)
+
+    def _table_start(self) -> str:
+        return "0" if self.start is None else self.start
 
     def _step(self) -> Fraction:
         return parse_number(self.step, "a regularFloat index's step")

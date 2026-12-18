@@ -12,7 +12,7 @@ from typing import Any, Iterable, Mapping
 
 import numpy as np
 
-from .arrays import ArraySpec, Hdf5, Npy, Raw, _os_error
+from .arrays import ArraySpec, Hdf5, Npy, Raw, _h5py, _os_error
 from .csvarrays import DEFAULT_FORMAT, CsvColumn, CsvFormat, _CsvCore, _Parser
 from .errors import SpecError
 from .recordings import VALID_INVALID, Column, Part, RecordingSpec, StatusCode, Table
@@ -129,8 +129,7 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
     """A spec of HDF5 datasets, one column each, named by their last name
     (`/force` is `force`), or by the keys of a map {"x": "/a/x"}. `status`
     maps a column to the dataset of its status codes."""
-    import h5py
-
+    h5py = _h5py()
     path = os.path.abspath(os.fspath(path))
     if isinstance(datasets, str):
         datasets = [datasets]

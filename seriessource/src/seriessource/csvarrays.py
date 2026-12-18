@@ -28,6 +28,7 @@ import numpy as np
 
 from .arrays import (
     _KINDS,
+    _all_safe,
     DATA_TYPES,
     ArrayReader,
     ArraySpec,
@@ -277,6 +278,7 @@ class CsvColumn(ArraySpec):
                     raise SpecError("the check's first block must hold the extent's first record")
             elif check.blocks:
                 raise SpecError("an empty extent's check has no blocks")
+        _all_safe(self.to_json(), "csv array")
 
     def resolved_format(self) -> dict[str, Any]:
         return (self.format or DEFAULT_FORMAT).resolved()
@@ -297,6 +299,9 @@ class CsvColumn(ArraySpec):
         obj: dict[str, Any] = {"column": self.column} if self.column is not None else {"columnNumber": self.column_number}
         obj["format"] = (self.format or DEFAULT_FORMAT).identity_json()
         return obj
+
+    def _read_selection(self) -> dict[str, Any]:
+        return self._identity_selection()
 
     def _make_core(self, path: str) -> _Core:
         return _CsvCore(self, path, None, False)
@@ -992,10 +997,11 @@ class _CsvCore(_Core):
         return _convert(column, self._as, self._nullable, self._format["decimal"])
 
     def _first_record(self) -> list[str | None]:
-        """The first record: of the file, or, checked, of its first block,
-        which is then verified when read."""
-        check = self.spec.check
-        start = check.first_start if check is not None else self._header_end
+        """The file's first record, which says how many cells a record of a
+        file without a header has. Whichever block is read first, the count
+        is the same, so a read raises or not the same way in every reader;
+        it never changes the values given."""
+        start = self._header_end
         data = self._pread(start, min(self._size, start + _HEADER_LIMIT))
         ends, _ = _record_ends(data, self._parser.quote_byte, False)
         return self._parser.records(data[:int(ends[0])] if ends.size else data)[0][0]

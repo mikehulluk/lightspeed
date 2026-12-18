@@ -278,7 +278,7 @@ def test_none_and_replace(tmp_path):
     (tmp_path / "run-1.csv").write_text("v\n1\n")
     fixed = _csv_template(tmp_path, updates="none")
     first = fixed.scan()
-    assert fixed.scan(since=first) is first
+    assert fixed.scan(since=first) == first
     (tmp_path / "run-2.csv").write_text("v\n1\n")
     with pytest.raises(ss.SourceChangedError, match="new"):
         fixed.scan(since=first)

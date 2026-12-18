@@ -10,9 +10,9 @@ the same times and positions.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
-from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck
+
+from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck, selection_key
 from .csvarrays import CsvCheck, CsvColumn
 from .errors import Error, RowsLostError, SourceRewrittenError, SpecError
 from .recordings import Part, RecordingSpec, Table
@@ -27,19 +27,13 @@ def _require_checked(spec: RecordingSpec, what: str) -> None:
                                     f"{kind}[{name!r}] has none; use spec.checked()")
 
 
-def _selection(array: ArraySpec) -> str:
-    """What an array reads, apart from its extent and check: kind, file and
-    selection, formats resolved."""
-    return json.dumps([array.kind, str(array.file), array._identity_selection()], sort_keys=True)
-
-
 def _same_part(a: Part, b: Part) -> bool:
     if (a.start, a.start_row) != (b.start, b.start_row):
         return False
     pairs = list(a.all_arrays()), list(b.all_arrays())
     if [(k, n) for k, n, _ in pairs[0]] != [(k, n) for k, n, _ in pairs[1]]:
         return False
-    return all(_selection(x) == _selection(y) and x._extent_json() == y._extent_json() and x.check == y.check
+    return all(selection_key(x) == selection_key(y) and x._extent_json() == y._extent_json() and x.check == y.check
                for (_, _, x), (_, _, y) in zip(*pairs))
 
 
@@ -47,7 +41,7 @@ def _extends(old: ArraySpec, new: ArraySpec, where: str) -> None:
     """`new` holds `old`'s rows and maybe more: the same selection and
     extent start, full blocks hashed the same, and `old`'s last short block
     still as it was in the file."""
-    if _selection(old) != _selection(new):
+    if selection_key(old) != selection_key(new):
         raise SourceRewrittenError(f"{where} reads another file or selection than before")
     if isinstance(old, CsvColumn):
         old_start, old_end = old.byte_range
@@ -140,7 +134,7 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
             # dropped if spec's first part is another file.
             first = _files(table.parts[0]) if table.parts else None
             while dropped < len(old.parts) and counts[dropped] == 0 and reached == begins and \
-                    begins > (old.first_position or 0) and _files(old.parts[dropped]) != first:
+                    _files(old.parts[dropped]) != first:
                 dropped += 1
             if reached != begins:
                 raise SourceRewrittenError(f"table {table.name!r} begins at position {begins}, which is not where a "
