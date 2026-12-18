@@ -6,7 +6,9 @@ import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
-from lightspeed import SourceSpec, ZoomSync, build_or_get_cache, close_cache
+import seriessource as ss
+
+import lightspeed
 
 ROOT = Path(__file__).resolve().parent
 
@@ -42,14 +44,14 @@ def build_synthetic_source() -> None:
 def main() -> None:
     build_synthetic_source()
 
-    spec = SourceSpec.uniform(SOURCE_PATH, "/y", x0=0.0, dx=1.0)
+    # Samples at x = 0, 1, 2, ...: no index.
+    spec = ss.from_hdf5(SOURCE_PATH, "/y")
 
-    print("Building or reusing cache...")
-    handle = build_or_get_cache(spec, cache_dir=CACHE_DIR)
-    print(f"content_hash={handle.content_hash} n_levels={handle.n_levels}")
-
+    print("Building or reusing the pyramid...")
     fig, ax = plt.subplots(figsize=(10, 4))
-    sync = ZoomSync(ax=ax, handle=handle, spec=spec)
+    sync = lightspeed.plot_series(ax, spec, cache_dir=CACHE_DIR)
+    handle = sync.view.pieces[0].handle
+    print(f"key={handle.key} n_levels={handle.n_levels}")
     ax.set_title("lightspeed demo: min/max envelope with live re-leveling")
 
     print("Simulating pan/zoom...")
@@ -60,15 +62,14 @@ def main() -> None:
     ]:
         ax.set_xlim(x_start, x_end)
         fig.canvas.draw()
-        print(f"  xlim=({x_start}, {x_end}) -> level={sync._line_min.get_xdata().shape[0]} buckets")
+        print(f"  xlim=({x_start}, {x_end}) -> {sync.lines[0].get_xdata().shape[0]} points")
 
     output_path = ROOT / "_build" / "demo.png"
     fig.savefig(output_path, dpi=150)
     print(f"Saved {output_path}")
 
-    sync.disconnect()
+    sync.close()
     plt.close(fig)
-    close_cache(handle)
 
 
 if __name__ == "__main__":
