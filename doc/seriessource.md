@@ -279,8 +279,8 @@ changed byte is handed out.
 
 Every file has its size, modification time, change time (`ctime`, which
 `touch -r` and `rsync -t` cannot set) and inode recorded when it is opened,
-**before** any hashing, and compared again once the file is open and before
-each read. (On Windows, `ctime` is the creation time, and on FAT and SMB the
+**before** any hashing, and compared again once the file is open, before
+each read and, without a check, after it. (On Windows, `ctime` is the creation time, and on FAT and SMB the
 inode may be 0, so the comparison is weaker there.)
 
 - **An array with an extent** (`rows` or `bytes`, section 5.2): its file may
@@ -1266,11 +1266,12 @@ lightspeed/
   doc/seriessource-format.md                  the JSON forms, specified
 ```
 
-1. **Level 1, binary** (built 2026-12-18): files, `hdf5` / `npy` / `raw`,
-   block checks, extents, the stat-at-open rule, `url` downloads, JSON forms
-   with round-trip tests, canonical JSON. lightspeed is not changed yet: it
-   would have to depend on an unpublished package. The Dhall types follow
-   limelight's evaluator (step 6).
+1. **Level 1, binary** (built 2026-12-18, then fixed after two code
+   reviews): files, `hdf5` / `npy` / `raw`, block checks, extents, the
+   stat-at-open rule, `url` downloads, JSON forms with round-trip tests,
+   canonical JSON. lightspeed is not changed yet: it would have to depend on
+   an unpublished package. The Dhall types follow limelight's evaluator
+   (step 6).
 2. **Level 1, CSV:** parsing in place, formats, dtypes, blocks as the row
    index. Tested against numpy reading each column alone, with quoted line
    ends, `\r\n`, a BOM, decimal commas, a units row, and a last record without
@@ -1304,10 +1305,18 @@ lightspeed/
   cache folder, `seriessource/downloads/<sha256>`). A download goes to
   `<sha256>.part` under a lock on `<sha256>.lock`, so concurrent processes
   download once; it is not resumed, and is renamed into place only when its
-  digest matches. Trusted hosts are `ss.downloads(allow=[...], block=[...])`.
+  digest matches. A process waits at most an hour for another's download.
+  Trusted hosts are `ss.downloads(allow=[...], block=[...])`, and every
+  redirect must be `https` to a trusted host. The settings are the process's:
+  the module holding them is `seriessource.fetching`.
 - **Canonical JSON.** With no floats in a spec (section 4.1), RFC 8785 is
   sorted keys, no whitespace and its string escaping, written in-house (no
-  dependency) and tested against the RFC's examples.
+  dependency) and tested against the RFC's examples. An integer beyond 2^53
+  or a string that is not valid Unicode raises.
+- **Python names.** `ss.ArraySpec` is the base of the level-1 kinds, each
+  registered for `array_from_json`, so CSV adds itself the same way. Readers
+  are `ArrayReader` (an `ArraySource` and `IdentifiedArray`) and
+  `StringReader`.
 - **Packaging.** `lightspeed/seriessource/` is its own distribution (`pyproject`,
   `src/seriessource/`, tests). `lightspeed-series` depends on it from step 5,
   when it is published or the two share a uv workspace.

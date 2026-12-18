@@ -35,6 +35,10 @@ def _write(value: Any, out: list[str]) -> None:
     elif value is False:
         out.append("false")
     elif isinstance(value, int):
+        # Beyond 2^53 a JSON number is not read back exactly everywhere, so a
+        # spec writes such integers as strings (section 4.1).
+        if abs(value) > 2**53:
+            raise TypeError(f"{value} is beyond 2^53: write it as a string")
         out.append(str(value))
     elif isinstance(value, float):
         raise TypeError("a spec holds no JSON floats; write the number as an integer or a decimal string")
@@ -67,7 +71,10 @@ def canonical(value: Any) -> bytes:
     """The RFC 8785 form of `value`, as UTF-8."""
     out: list[str] = []
     _write(value, out)
-    return "".join(out).encode("utf-8")
+    try:
+        return "".join(out).encode("utf-8")
+    except UnicodeEncodeError as error:  # a lone surrogate is not text
+        raise TypeError(f"a JSON string must be valid Unicode: {error}") from error
 
 
 def digest(value: Any) -> str:
