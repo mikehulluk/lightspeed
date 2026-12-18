@@ -87,6 +87,58 @@ def _values(spec):
     return out
 
 
+# --------------------------------------------------------------- files() and relocated()
+
+
+def test_files_lists_local_files_once_in_order(tmp_path):
+    spec = _mixed(tmp_path / "src")
+    names = [os.path.basename(p) for p in spec.files()]
+    assert names == ["trial.csv", "ramp.npy", "pairs.bin", "run.h5"]
+    assert all(os.path.isabs(p) for p in spec.files())
+
+
+def test_files_leaves_out_urls_and_refuses_an_unknown_self(tmp_path):
+    url = ss.Url("https://example.org/r.npy", "0" * 64, 10)
+    spec = ss.RecordingSpec("u", [ss.Table("t", ss.NoIndex(), [ss.Column("r", "double")],
+                                           [ss.Part({"r": ss.Npy(url)})])])
+    assert spec.files() == [] and spec.urls() == [url]
+    selfish = ss.RecordingSpec("s", [ss.Table("t", ss.NoIndex(), [ss.Column("r", "double")],
+                                              [ss.Part({"r": ss.Hdf5(ss.SELF, "/r")})])])
+    with pytest.raises(ss.SpecError, match="file holding the spec"):
+        selfish.files()
+
+
+def test_files_names_a_writers_own_file_once_loaded(tmp_path):
+    path = tmp_path / "w.h5"
+    with ss.RecordingWriter(path, id="w") as writer:
+        writer.table("w", time=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")])
+        writer.write("w", {"x": np.arange(5.0)})
+    spec = ss.load(path)
+    assert spec.files() == [str(path)]
+
+
+def test_relocated_moves_files_and_keeps_identity(tmp_path):
+    spec = _mixed(tmp_path / "src")
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    for name in ("trial.csv", "ramp.npy"):
+        os.rename(tmp_path / "src" / name, other / name)
+    moved = spec.relocated({str(tmp_path / "src" / "trial.csv"): other / "trial.csv",
+                            tmp_path / "src" / "ramp.npy": str(other / "ramp.npy")})
+    assert [os.path.dirname(p) for p in moved.files()] == [str(other), str(other), str(tmp_path / "src"),
+                                                           str(tmp_path / "src")]
+    assert moved.identity() == spec.identity()
+    assert moved.content_sha256() == spec.content_sha256()
+    moved.checked()  # every block still matches
+    with pytest.raises(ss.SpecError, match="not a file this spec reads"):
+        spec.relocated({tmp_path / "nothing.csv": tmp_path / "x.csv"})
+
+
+def test_relocated_with_an_empty_mapping_is_the_same_spec(tmp_path):
+    spec = _mixed(tmp_path / "src")
+    assert spec.relocated({}) == spec
+
+
 # --------------------------------------------------------------- error.array
 
 

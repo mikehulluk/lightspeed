@@ -29,7 +29,7 @@ from .arrays import (
 from .canonical import digest
 from .csvarrays import CsvColumn
 from .errors import SourceChangedError, SpecError
-from .files import EXTENSIONS, FilePattern, Url, document_kind, require_extension, write_json_atomic
+from .files import EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, require_extension, write_json_atomic
 from .hashing import BLOCK_ROWS
 from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
 
@@ -718,6 +718,57 @@ class RecordingSpec:
                 for _kind, _name, array in part.all_arrays():
                     found.update(dict.fromkeys(array.urls()))
         return list(found)
+
+    def files(self) -> list[str]:
+        """Every local file its arrays read, as absolute paths, once each, in
+        order (tables, parts, then `Part.all_arrays()`): the keys
+        `relocated` takes. `url` files are `urls()`. The file a spec is
+        stored in (`{"kind": "self"}`) is a local file like any other once
+        the spec is loaded from it; a spec holding `ss.SELF` not yet given
+        its file raises SpecError, since where it is is not known."""
+        found: dict[str, None] = {}
+        for table, number, kind, name, array in self._arrays():
+            if isinstance(array.file, SelfFile):
+                raise SpecError(f"table {table.name!r}, part {number}, {kind}[{name!r}] names the file holding "
+                                "the spec, which is not known here: load it from that file")
+            if isinstance(array.file, Path):
+                found[array.file.path] = None
+        return list(found)
+
+    def relocated(self, mapping: Mapping[str | os.PathLike[str], str | os.PathLike[str]]) -> "RecordingSpec":
+        """The same spec with each local file whose path is a key of
+        `mapping` moved to its value (relative paths taken from the current
+        folder); checks, extents and everything else unchanged, so its
+        identity and `contentSha256` are too. A key that is not one of
+        `files()` raises SpecError."""
+        moves = {os.path.abspath(os.fspath(old)): Path(new) for old, new in mapping.items()}
+        unknown = sorted(set(moves) - set(self.files()))
+        if unknown:
+            raise SpecError(f"{', '.join(unknown)}: not a file this spec reads, so it cannot be moved")
+
+        def moved(array: ArraySpec) -> ArraySpec:
+            if isinstance(array.file, Path) and array.file.path in moves:
+                return replace(array, file=moves[array.file.path])
+            return array
+
+        return self._with_arrays(moved)
+
+    def _arrays(self) -> Iterator[tuple[Table, int, str, str, ArraySpec]]:
+        """(table, part number, kind, column, array) for every array."""
+        for table in self.tables:
+            for number, part in enumerate(table.parts):
+                for kind, name, array in part.all_arrays():
+                    yield table, number, kind, name, array
+
+    def _with_arrays(self, change: Callable[[ArraySpec], ArraySpec]) -> "RecordingSpec":
+        """The same spec with `change` applied to every array."""
+        tables = []
+        for table in self.tables:
+            parts = [replace(part, arrays={n: change(a) for n, a in part.arrays.items()},
+                             status={n: change(a) for n, a in part.status.items()} if part.status else None)
+                     for part in table.parts]
+            tables.append(replace(table, parts=parts))
+        return replace(self, tables=tables)
 
     def content_json(self) -> dict[str, Any]:
         """The object `contentSha256` hashes: the spec as saved, without its
