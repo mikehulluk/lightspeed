@@ -2,7 +2,7 @@
 
 Each script makes its own small files in a temporary folder and prints what
 it reads. They are grouped by level: `l1/` for single arrays (level 1), `l2/`
-for recordings (level 2), `l3/` for templates (level 3).
+for recordings (level 2), `l3/` for templates (level 3), `l4/` for writing.
 Run them from `seriessource/`:
 
 ```
@@ -21,10 +21,6 @@ uv run --with h5py python examples/l1/02_hdf5.py
 | `05_checks.py` | `checked()`: appends are fine, edits raise; identity follows content, not location |
 | `06_json.py` | saving specs as JSON with relative paths, and reading them back |
 | `07_numpy_arrays.py` | from numpy arrays in memory to specs: `np.save`, a structured array as raw columns, a memory map |
-
-Level 1 is the part built so far. Recordings (level 2, `l2/`), templates
-and following (level 3, `l3/`), and the writer come with later steps of
-`doc/seriessource.md`, section 16.
 
 ## `l2/`: recordings
 
@@ -57,3 +53,19 @@ built so it can be reviewed; `tests/test_examples.py` skips them until
 | `05_broken_promises.py` | `updates="none"` and `"append"` broken; `from_scratch=True` |
 | `06_replaced_export.py` | `updates="replace"`: a rewritten export starts the follower again |
 | `07_save_and_identity.py` | saving and loading a template; `templateSha256` |
+
+## `l4/`: writing
+
+`l4/` shows `RecordingWriter` (doc section 12, step 7): arrays from memory
+written to files that read back exactly, with the checked spec that reads
+them. Written first as the interface to build to; each now runs.
+
+| Example | Shows |
+|---|---|
+| `01_write_hdf5.py` | `RecordingWriter`, `out.table`, `out.write`, `out.spec`; the spec inside the file; `ss.load("run.h5")`; a failed writer leaves no file |
+| `02_write_csv.py` | `ss.CsvOptions`: `;`, decimal commas, a units row; the `.ssrec` beside the CSV; empty text and no value |
+| `03_exact_values.py` | float64, NaN and infinities read back exactly; naive date-times and unsaid `nullable` refused |
+| `04_status_and_categories.py` | `status=` columns and codes; categories written as labels or codes |
+| `05_rollover.py` | `rollover=ss.Every("1 h")`, `name=`, `out.template`, following the files; a writer started again |
+| `06_parts_from_files.py` | `parts_from_files=True`: a template over files that hold their own spec; `drop="oldest"` |
+| `07_tables_and_gzip.py` | two tables in one HDF5 file; `ss.Hdf5Options(compression="gzip")` keeps the checks |
