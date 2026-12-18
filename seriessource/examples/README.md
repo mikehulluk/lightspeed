@@ -2,7 +2,7 @@
 
 Each script makes its own small files in a temporary folder and prints what
 it reads. They are grouped by level: `l1/` for single arrays (level 1), `l2/`
-for recordings (level 2).
+for recordings (level 2), `l3/` for templates (level 3).
 Run them from `seriessource/`:
 
 ```
@@ -40,3 +40,20 @@ parts. Written first as the interface to build to; each now runs.
 | `05_check_save_identity.py` | `checked`, `save`, `load`, `identity` (dataSha256), `content_sha256` |
 | `06_after.py` | only the rows added since a previous spec |
 | `07_calendar.py` | monthly and daily readings, `time_zone` |
+
+## `l3/`: templates (planned interface)
+
+`l3/` shows the planned level-3 interface (doc sections 8, 9 and 11): a rule
+that makes a recording from files that come and go. Written before it is
+built so it can be reviewed; `tests/test_examples.py` skips them until
+`ss.RecordingSpecTemplate` exists.
+
+| Example | Shows |
+|---|---|
+| `01_folder_of_trials.py` | `RecordingSpecTemplate`, `Glob`, `TableTemplate`, `ss.FILE`; `scan()`; files in number order |
+| `02_follow_a_growing_csv.py` | `follow(state=)`: only new rows each run; state saved only on success |
+| `03_rolling_files.py` | new files each hour, oldest deleted: `drop="oldest"`, `RowsLostError` |
+| `04_paired_files.py` | `ss.FilePattern("{dir}/{stem}.status.csv")`: a status file beside each data file |
+| `05_broken_promises.py` | `updates="none"` and `"append"` broken; `from_scratch=True` |
+| `06_replaced_export.py` | `updates="replace"`: a rewritten export starts the follower again |
+| `07_save_and_identity.py` | saving and loading a template; `templateSha256` |
