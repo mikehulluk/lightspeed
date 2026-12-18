@@ -302,12 +302,14 @@ with force.open() as array:          # an ArraySource
     array.iter_blocks(65536)
 ```
 
-`ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) and
-`StatusMap` move here from lightspeed, which re-exports them; their h5py
-import becomes lazy (h5py is an extra). A column of strings is a
-`StringSource` (`length`, `read_strings`, `close`). `StatusMap` raises on a
-code not declared, where lightspeed today draws it as `UNKNOWN_KIND`
-(section 7.6). `identity()` returns `dataSha256` as hex (section 7.5); until
+`ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) is
+defined here as lightspeed defines it, so either protocol accepts the other's
+readers; lightspeed re-exports seriessource's when it takes specs (step 5).
+seriessource imports h5py only to read HDF5 (an extra). A column of strings
+is a `StringSource` (`length`, `read_strings`, `close`). `StatusMap` stays
+lightspeed's, since it is how lightspeed's pyramids record missing kinds;
+lightspeed builds it from a spec's `statusCodes`, and from step 5 raises on a
+code not declared, where today it draws it as `UNKNOWN_KIND` (section 7.6). `identity()` returns `dataSha256` as hex (section 7.5); until
 lightspeed takes specs (step 5) its `SourceIdentity` and memo key stay.
 Identity is a separate protocol, `IdentifiedArray` (`identity()`), so
 existing `isinstance(x, ArraySource)` checks keep passing.
@@ -1247,10 +1249,11 @@ lightspeed/
   doc/seriessource-format.md                  the JSON forms, specified
 ```
 
-1. **Level 1, binary:** files, `hdf5` / `npy` / `raw`, block checks, extents,
-   the stat-at-open rule, `url` downloads, JSON forms with round-trip tests; `ArraySource`
-   and `StatusMap` moved here and re-exported by lightspeed, whose tests all
-   pass. The Dhall types follow limelight's evaluator (step 6).
+1. **Level 1, binary** (built 2026-12-18): files, `hdf5` / `npy` / `raw`,
+   block checks, extents, the stat-at-open rule, `url` downloads, JSON forms
+   with round-trip tests, canonical JSON. lightspeed is not changed yet: it
+   would have to depend on an unpublished package. The Dhall types follow
+   limelight's evaluator (step 6).
 2. **Level 1, CSV:** parsing in place, formats, dtypes, blocks as the row
    index. Tested against numpy reading each column alone, with quoted line
    ends, `\r\n`, a BOM, decimal commas, a units row, and a last record without
@@ -1289,9 +1292,8 @@ lightspeed/
   sorted keys, no whitespace and its string escaping, written in-house (no
   dependency) and tested against the RFC's examples.
 - **Packaging.** `lightspeed/seriessource/` is its own distribution (`pyproject`,
-  `src/seriessource/`, tests), a uv workspace member that `lightspeed-series`
-  depends on. lightspeed's tests run unchanged, plus one that imports
-  `lightspeed.ArraySource` with h5py absent.
+  `src/seriessource/`, tests). `lightspeed-series` depends on it from step 5,
+  when it is published or the two share a uv workspace.
 
 ## 17. Open questions
 
