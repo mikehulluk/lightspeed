@@ -1,0 +1,187 @@
+"""`spec.after(previous)`: the rows of a spec past an earlier one, by
+position (doc/seriessource.md, section 10).
+
+`previous` must be a prefix of `spec`: the same parts, its last perhaps a
+prefix of `spec`'s, with every full block both hold hashed the same (compared
+without reading) and `previous`'s last, short block still as it was (read,
+one block). The result reads on its own as the new rows read within `spec`:
+the same times and positions.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck
+from .csvarrays import CsvCheck, CsvColumn
+from .errors import Error, SourceRewrittenError, SpecError
+from .recordings import Part, RecordingSpec, Table
+
+
+def _require_checked(spec: RecordingSpec, what: str) -> None:
+    for table in spec.tables:
+        for number, part in enumerate(table.parts):
+            for kind, name, array in part.all_arrays():
+                if array.check is None or not array._has_extent():
+                    raise SpecError(f"after() compares block checks: {what}'s table {table.name!r}, part {number}, "
+                                    f"{kind}[{name!r}] has none; use spec.checked()")
+
+
+def _selection(array: ArraySpec) -> str:
+    """What an array reads, apart from its extent and check: kind, file and
+    selection, formats resolved."""
+    return json.dumps([array.kind, str(array.file), array._identity_selection()], sort_keys=True)
+
+
+def _same_part(a: Part, b: Part) -> bool:
+    if (a.start, a.start_row) != (b.start, b.start_row):
+        return False
+    pairs = list(a.all_arrays()), list(b.all_arrays())
+    if [(k, n) for k, n, _ in pairs[0]] != [(k, n) for k, n, _ in pairs[1]]:
+        return False
+    return all(_selection(x) == _selection(y) and x._extent_json() == y._extent_json() and x.check == y.check
+               for (_, _, x), (_, _, y) in zip(*pairs))
+
+
+def _extends(old: ArraySpec, new: ArraySpec, where: str) -> None:
+    """`new` holds `old`'s rows and maybe more: the same selection and
+    extent start, full blocks hashed the same, and `old`'s last short block
+    still as it was in the file."""
+    if _selection(old) != _selection(new):
+        raise SourceRewrittenError(f"{where} reads another file or selection than before")
+    if isinstance(old, CsvColumn):
+        old_start, old_end = old.byte_range
+        new_start, new_end = new.byte_range
+        same = (old.check.first_block, old.check.first_start, old.check.header) == \
+            (new.check.first_block, new.check.first_start, new.check.header)
+        if not same or old_start != new_start or old_end > new_end:
+            raise SourceRewrittenError(f"{where}: its file's header or first rows are not what they were")
+        for index, block in enumerate(old.check.blocks):
+            full = block.rows == BLOCK_ROWS
+            if full and (index >= len(new.check.blocks) or new.check.blocks[index] != block):
+                raise SourceRewrittenError(f"{where}: block {old.check.first_block + index} is not what it was")
+    else:
+        if old.rows[0] != new.rows[0] or old.rows[1] > new.rows[1] or old.check.first_block != new.check.first_block \
+                or old.check.dtype != new.check.dtype:
+            raise SourceRewrittenError(f"{where}: its rows are not where they were")
+        for index, block in enumerate(old.check.blocks):
+            if block.rows == BLOCK_ROWS and (index >= len(new.check.blocks) or new.check.blocks[index] != block):
+                raise SourceRewrittenError(f"{where}: block {old.check.first_block + index} is not what it was")
+    blocks = old.check.blocks
+    if blocks and blocks[-1].rows != BLOCK_ROWS:
+        # The last, short block may have grown: re-read the rows previous had
+        # of it, verified against previous's own check.
+        # Reading any row of a block verifies the whole block.
+        try:
+            with old.open() as reader:
+                if reader.length:
+                    read = getattr(reader, "read_range", None) or reader.read_strings
+                    read(reader.length - 1, reader.length)
+        except Error as error:
+            raise SourceRewrittenError(f"{where}: the rows read before have changed ({error})") from None
+
+
+def _rest(array: ArraySpec, rows_before: int, byte_after: int | None) -> ArraySpec:
+    """`array` from row `rows_before` of its extent on, its check trimmed to
+    the blocks those rows are in."""
+    if isinstance(array, CsvColumn):
+        check = array.check
+        start = byte_after
+        keep = 0
+        while keep < len(check.blocks) and check.blocks[keep].end <= start:
+            keep += 1
+        if keep == len(check.blocks):
+            return replace(array, byte_range=(start, start), check=CsvCheck(
+                check.first_block + keep, start, check.header, ()))
+        first_start = check.first_start if keep == 0 else check.blocks[keep - 1].end
+        return replace(array, byte_range=(start, array.byte_range[1]),
+                       check=CsvCheck(check.first_block + keep, first_start, check.header, check.blocks[keep:]))
+    start = array.rows[0] + rows_before
+    check = array.check
+    drop = start // BLOCK_ROWS - check.first_block
+    if start == array.rows[1]:
+        drop = len(check.blocks)
+    return replace(array, rows=(start, array.rows[1]),
+                   check=BlockCheck(check.dtype, check.first_block + drop, check.blocks[drop:]))
+
+
+def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
+    if not isinstance(previous, RecordingSpec):
+        raise SpecError("after() takes the RecordingSpec read before")
+    _require_checked(spec, "the spec")
+    _require_checked(previous, "previous")
+    from .reading import Recording
+
+    tables: list[Table] = []
+    checks: list[tuple[str, int, int]] = []  # (table, part, row) where an increment begins: order checked
+    with Recording(previous) as old_reading:
+        for table in spec.tables:
+            try:
+                old = previous.table(table.name)
+            except KeyError:
+                raise SpecError(f"previous has no table {table.name!r}") from None
+            if old.columns != table.columns or old.index.identity_json() != table.index.identity_json():
+                raise SpecError(f"table {table.name!r} has other columns or another index than in previous")
+            if len(old.parts) > len(table.parts):
+                raise SourceRewrittenError(f"table {table.name!r} has fewer parts than before")
+            reader = old_reading.table(table.name)
+            counts = [reader.count(n) for n in range(len(old.parts))]
+            position = (old.first_position or 0) + sum(counts)
+            parts: list[Part] = []
+            if old.parts:
+                last = len(old.parts) - 1
+                for number in range(last):
+                    if not _same_part(old.parts[number], table.parts[number]):
+                        raise SourceRewrittenError(f"table {table.name!r}, part {number} is not what it was")
+                old_part, new_part = old.parts[last], table.parts[last]
+                where = f"table {table.name!r}, part {last}"
+                if (old_part.start, old_part.start_row) != (new_part.start, new_part.start_row) or \
+                        [(k, n) for k, n, _ in old_part.all_arrays()] != [(k, n) for k, n, _ in new_part.all_arrays()]:
+                    raise SourceRewrittenError(f"{where} is not where it was")
+                for (kind, name, a), (_, _, b) in zip(old_part.all_arrays(), new_part.all_arrays()):
+                    _extends(a, b, f"{where}, {kind}[{name!r}]")
+                before = counts[last]
+                arrays = {}
+                for kind, name, array in new_part.all_arrays():
+                    old_array = getattr(old_part, kind)[name]
+                    byte_after = old_array.byte_range[1] if isinstance(old_array, CsvColumn) else None
+                    arrays[(kind, name)] = _rest(array, before, byte_after)
+                start_row = new_part.start_row
+                if table.index.regular:
+                    start_row = (new_part.start_row or 0) + before
+                rest = replace(new_part, arrays={n: arrays[("arrays", n)] for n in new_part.arrays},
+                               status={n: arrays[("status", n)] for n in new_part.status} if new_part.status else None,
+                               start_row=start_row,
+                               row_count=None if new_part.row_count is None else new_part.row_count - before)
+                if rest.known_count() != 0:
+                    parts.append(rest)
+                    checks.append((table.name, last, before))
+                elif len(table.parts) > len(old.parts):
+                    checks.append((table.name, last + 1, 0))
+            elif table.parts:
+                checks.append((table.name, 0, 0))
+            parts.extend(table.parts[len(old.parts):])
+            tables.append(replace(table, parts=parts, first_position=position))
+    _check_order(spec, checks)
+    return replace(spec, tables=tables)
+
+
+def _check_order(spec: RecordingSpec, checks: list[tuple[str, int, int]]) -> None:
+    """The first new row's time, checked against the row before it (section
+    7.2): reading it within `spec` compares it with the row before."""
+    from .reading import Recording
+    from .timeindex import IrregularCalendar, IrregularTime
+
+    with Recording(spec) as reading:
+        for name, number, row in checks:
+            table = spec.table(name)
+            if not isinstance(table.index, (IrregularTime, IrregularCalendar)):
+                continue
+            reader = reading.table(name)
+            while number < len(table.parts) and reader.count(number) <= row:
+                number, row = number + 1, 0
+            if number < len(table.parts):
+                reader._source(number, "arrays", table.index.column).read_range(row, row + 1)
+
+
+__all__ = ["after"]

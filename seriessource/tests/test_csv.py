@@ -1,6 +1,7 @@
 """CSV columns (doc/seriessource.md, sections 5.2 to 5.4, 6.1 and 6.4)."""
 
 import csv
+import dataclasses
 import io
 import os
 import random
@@ -436,8 +437,8 @@ def test_empty_checked_extent_must_be_at_a_record_start(tmp_path):
 def test_reading_in_small_pieces_parses_each_block_once(big, monkeypatch):
     import seriessource.csvarrays as module
     calls = []
-    original = module._CsvCore._parse_block
-    monkeypatch.setattr(module._CsvCore, "_parse_block", lambda self, *a: (calls.append(a[0]), original(self, *a))[1])
+    original = module._CsvCore._read_block
+    monkeypatch.setattr(module._CsvCore, "_read_block", lambda self, *a: (calls.append(a[0]), original(self, *a))[1])
     with ss.CsvColumn(big, "x").open("double") as array:
         for piece in array.iter_blocks(1000):
             pass
@@ -497,3 +498,42 @@ def test_url_identity_needs_no_download(isolated_downloads):
     url = ss.Url("https://data.example/a.npy", "0" * 64, 10)
     isolated_downloads.opener = lambda u: (_ for _ in ()).throw(AssertionError("downloaded"))
     assert ss.Npy(url).identity() == ss.Npy(url).identity()
+
+
+def test_columns_sharing_a_file_read_it_once(tmp_path, monkeypatch):
+    """Requirement 4: several columns of one CSV, one pass."""
+    import seriessource.csvarrays as module
+    path = tmp_path / "w.csv"
+    path.write_text("a,b,c\n" + "".join(f"{i},{i * 2},x{i}\n" for i in range(200_000)))
+    for checked in (False, True):
+        spec = {n: ss.CsvColumn(path, n) for n in "abc"}
+        if checked:
+            first = spec["a"].checked()
+            spec = {n: dataclasses.replace(s, byte_range=first.byte_range, check=first.check) for n, s in spec.items()}
+        calls, scans = [], []
+        read, find = module._CsvCore._read_block, module._CsvCore._find_records
+        monkeypatch.setattr(module._CsvCore, "_read_block", lambda self, *a: (calls.append(a[0]), read(self, *a))[1])
+        monkeypatch.setattr(module._CsvCore, "_find_records", lambda self: (scans.append(1), find(self))[1])
+        share = module.CsvShare()
+        readers = [spec["a"].open("integer", share=share), spec["b"].open("integer", share=share),
+                   spec["c"].open(share=share)]
+        for reader in readers:
+            for _ in reader.iter_blocks(50_000):
+                pass
+        assert readers[1].read_range(199_999, 200_000).tolist() == [399_998]
+        assert sorted(calls) == [0, 1, 2, 3] and len(scans) == (0 if checked else 1)
+        for reader in readers:
+            reader.close()
+        monkeypatch.undo()
+
+
+def test_a_bad_cell_in_a_column_not_read_never_raises(tmp_path):
+    import seriessource.csvarrays as module
+    path = tmp_path / "w.csv"
+    path.write_text("a,b\n1,oops\n2,3\n")
+    share = module.CsvShare()
+    with ss.CsvColumn(path, "a").open("integer", share=share) as a, \
+            ss.CsvColumn(path, "b").open("integer", share=share) as b:
+        assert a.read_range(0, 2).tolist() == [1, 2]
+        with pytest.raises(ss.SourceChangedError, match="line 2, column 'b'"):
+            b.read_range(0, 2)

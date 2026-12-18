@@ -1,7 +1,8 @@
 # seriessource examples
 
 Each script makes its own small files in a temporary folder and prints what
-it reads. They are grouped by level: `l1/` for single arrays (level 1).
+it reads. They are grouped by level: `l1/` for single arrays (level 1), `l2/`
+for recordings (level 2).
 Run them from `seriessource/`:
 
 ```
@@ -25,11 +26,10 @@ Level 1 is the part built so far. Recordings (level 2, `l2/`), templates
 and following (level 3, `l3/`), and the writer come with later steps of
 `doc/seriessource.md`, section 16.
 
-## Level 2: recordings (planned interface)
+## `l2/`: recordings
 
-`l2/` shows the planned level-2 interface (doc section 7), written before it
-is built so it can be reviewed. These do not run yet; `tests/test_examples.py`
-skips them until `ss.RecordingSpec` exists.
+`l2/` shows level 2 (doc section 7): recordings made of tables, columns and
+parts. Written first as the interface to build to; each now runs.
 
 | Example | Shows |
 |---|---|

@@ -1,6 +1,6 @@
 """Level 2: status codes (is a row good?) and categories (what a code means).
 
-PLANNED INTERFACE (step 3, doc/seriessource.md sections 7.1, 7.6): not built yet.
+See doc/seriessource.md sections 7.1, 7.6.
 
 Run: uv run --with h5py python examples/l2/04_status_and_categories.py
 """

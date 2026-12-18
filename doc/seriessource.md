@@ -656,7 +656,10 @@ of a part that share a file, format, `bytes` and check share one reader,
 which reads, verifies and splits each block once and keeps its cells. Each
 column converts only its own cells, when it is read, so a bad cell in a
 column not read never raises. Status columns from the same file join it.
-Its kept blocks count once against the 32 MB (section 6.2).
+Its kept blocks count once against the 32 MB (section 6.2), so columns
+read in step (a range of rows of each, then the next range) split each
+block once; reading one column whole, then the next, splits again any block
+the 32 MB could not keep.
 
 ### 7.5 Identity
 
@@ -1475,8 +1478,11 @@ lightspeed/
    and against Python's `csv` module on random quoted text, with quoted line
    ends, `\r\n`, a BOM, decimal commas, a units row, and a last record without
    its line end. One checked column of a million numbers reads in 0.8 s.
-3. **Level 2:** tables, columns, every index kind, parts and time, status,
-   `open`, `after`, digests, signatures, the helpers of section 7.7.
+3. **Level 2** (built 2026-12-18): tables, columns, every index kind, parts
+   and time, status, lazy `open`, one pass per CSV, `after`, `dataSha256`
+   and `contentSha256`, signatures carried, the helpers of section 7.7, save
+   and load. Examples in `seriessource/examples/l2`, written first as the
+   interface to build to.
 4. **Level 3 and following:** templates, `scan`, `updates`, `drop`, `follow`,
    state. Tested with a logger in another process, scanning in random
    increments: the spec must equal one scan at the end, block for block.
@@ -1598,6 +1604,41 @@ regular parts, `after()`'s requirements, status arrays opened as `integer`,
 unchecked identities from a file's stat. Level 1 now opens every kind as a
 column type (`spec.open(dtype, nullable=)`). Still to define in step 4: a
 template's own normal form for `templateSha256` (section 8).
+
+### 16.4 Settled for step 3
+
+- **Python names**, from the reviewed examples (`examples/l2`):
+  `ss.RecordingSpec(id, tables, title=, provenance=, status_codes=,
+  signatures=)`, `ss.Table(name, index, columns, parts, first_position=)`,
+  `ss.Column(name, dtype, label=, unit=, description=, nullable=,
+  categories={code: label})`, `ss.Part(arrays, status=, start=, start_row=,
+  row_count=)`, `ss.StatusCode(code, meaning, label=, marker=, color=)`, and
+  the indexes `ss.RegularTime`, `ss.IrregularTime`, `ss.RegularCalendar`,
+  `ss.IrregularCalendar`, `ss.RegularInt`, `ss.RegularFloat`,
+  `ss.IrregularArray`, `ss.NoIndex`, each with its JSON fields in
+  snake_case. `table.columns["x"]` finds a column; `spec.table_of("x")` its
+  table. Reading: `spec.open()` is a `ss.Recording`, `table_of` a
+  `ss.TableReader`, `parts()` gives `ss.PartReader`s, whose arrays are
+  `ss.ColumnSource`s.
+- **Status codes need labels**; `ss.VALID_INVALID` labels its two "valid"
+  and "invalid".
+- **Tables in `dataSha256`** are sorted by name, so listing them in another
+  order keeps the identity.
+- **Errors:** what a spec says that cannot be (overlapping parts whose counts
+  are given, a nullable index column) is a `SpecError` when it is made; what
+  files turn out to hold (a part's arrays of different lengths, overlap found
+  by counting, a decreasing time) is a `SourceChangedError` when read;
+  `after()` refuses a `previous` that is not a prefix with
+  `SourceRewrittenError`.
+- **Helpers read no values:** `from_hdf5` reads dataset types, `from_npy`
+  the header, `from_csv` the header line. A `from_csv` time column holds
+  date-times, numbers with `unit=` a duration unit, or dates with `unit=` a
+  period; periods need `types={col: "calendarPeriod"}`, since types are
+  never guessed.
+- **Not yet:** reading a template with `ss.load` (step 4), a file holding
+  its own spec (step 7), and faster CSV conversion: four checked columns of
+  a million rows read in 3 s in step, against 0.8 s for `numpy.loadtxt`;
+  converting cells, not reading or splitting them, is now most of it.
 
 ## 17. Open questions
 

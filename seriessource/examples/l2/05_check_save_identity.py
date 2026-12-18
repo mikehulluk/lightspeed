@@ -1,6 +1,6 @@
 """Level 2: freeze a spec with checks, save it, and identify what it holds.
 
-PLANNED INTERFACE (step 3, doc/seriessource.md section 7.5): not built yet.
+See doc/seriessource.md section 7.5.
 
 Run: uv run --with h5py python examples/l2/05_check_save_identity.py
 """

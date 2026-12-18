@@ -1,6 +1,6 @@
 """Level 2 by hand: tables, columns, parts, and where each part is in time.
 
-PLANNED INTERFACE (step 3, doc/seriessource.md sections 7.1-7.3): not built yet.
+See doc/seriessource.md sections 7.1-7.3.
 
 Two tables sampled at different rates; the fast one in three parts: a
 first file, a second straight after it, and a third after a pause.

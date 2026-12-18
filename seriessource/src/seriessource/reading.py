@@ -1,0 +1,361 @@
+"""Reading a `RecordingSpec` (doc/seriessource.md, section 7.4).
+
+Opening opens no file. A part's arrays open when first used, each as its
+column's type, checked to have the part's row count. Values are checked as
+they are read: category codes listed, status codes declared, the times of an
+irregular index never decreasing.
+"""
+
+from __future__ import annotations
+
+import threading
+from fractions import Fraction
+from typing import Any, Callable, Iterator, Mapping
+
+import numpy as np
+
+from .csvarrays import CsvColumn, CsvShare
+from .errors import SourceChangedError
+from .recordings import RecordingSpec, Table, _after, _group_key, _open_type
+from .timeindex import SECONDS, IrregularCalendar, IrregularTime, PartIndex, parse_period
+
+_SourceCheck = Callable[[np.ndarray, int], None]
+
+
+class ColumnSource:
+    """An `ArraySource` (or `StringSource`) of a column of one part: values
+    of the column's type, checked as they are read."""
+
+    def __init__(self, inner: Any, where: str, checks: list[_SourceCheck]) -> None:
+        self._inner = inner
+        self._where = where
+        self._checks = checks
+        self.strings = not hasattr(inner, "read_range")
+
+    @property
+    def length(self) -> int:
+        return self._inner.length
+
+    @property
+    def dtype(self) -> np.dtype:
+        return np.dtype(object) if self.strings else self._inner.dtype
+
+    def _raw(self, start: int, end: int) -> np.ndarray:
+        return self._inner.read_strings(start, end) if self.strings else self._inner.read_range(start, end)
+
+    def read_range(self, start: int, end: int) -> np.ndarray:
+        values = self._raw(start, end)
+        for check in self._checks:
+            check(values, start)
+        return values
+
+    read_strings = read_range
+
+    def iter_blocks(self, block_size: int) -> Iterator[np.ndarray]:
+        for start in range(0, self.length, block_size):
+            yield self.read_range(start, min(start + block_size, self.length))
+
+    def identity(self) -> str:
+        return self._inner.identity()
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def __repr__(self) -> str:
+        return f"<ColumnSource {self._where}: {self.length} rows of {self.dtype}>"
+
+
+class _Lazy(Mapping[str, ColumnSource]):
+    def __init__(self, names: list[str], opener: Callable[[str], ColumnSource]) -> None:
+        self._names = names
+        self._opener = opener
+
+    def __getitem__(self, name: str) -> ColumnSource:
+        if name not in self._names:
+            raise KeyError(name)
+        return self._opener(name)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._names)
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+
+class PartReader:
+    """A part opened for reading (section 7.4): its rows' `positions`, its
+    exact `index`, and readers of its `arrays` and `status`, each opened when
+    first used. The recording that gave it closes them."""
+
+    def __init__(self, table: "TableReader", number: int, positions: tuple[int, int], index: PartIndex) -> None:
+        part = table.table.parts[number]
+        self.number = number
+        self.positions = positions
+        self.index = index
+        self.arrays: Mapping[str, ColumnSource] = _Lazy(
+            list(part.arrays), lambda name: table._source(number, "arrays", name))
+        self.status: Mapping[str, ColumnSource] = _Lazy(
+            list(part.status or {}), lambda name: table._source(number, "status", name))
+
+    @property
+    def row_count(self) -> int:
+        return self.positions[1] - self.positions[0]
+
+    def __repr__(self) -> str:
+        return f"<PartReader {self.number}: positions {self.positions}, {self.index.kind}>"
+
+
+class TableReader:
+    """A table of an open recording."""
+
+    def __init__(self, recording: "Recording", table: Table) -> None:
+        self.recording = recording
+        self.table = table
+        self._counts: list[int | None] = [part.known_count() for part in table.parts]
+        self._sources: dict[tuple[int, str, str], ColumnSource] = {}
+        self._shares: dict[Any, CsvShare] = {}  # one per CSV file, format, range and check of a part
+        self._lock = threading.RLock()
+
+    @property
+    def name(self) -> str:
+        return self.table.name
+
+    @property
+    def columns(self) -> Any:
+        return self.table.columns
+
+    def count(self, number: int) -> int:
+        """Part `number`'s row count: its `rowCount`, a binary extent, or the
+        length of its first column, opened for it."""
+        with self._lock:
+            if self._counts[number] is None:
+                self._source(number, "arrays", self.table.columns[0].name)
+            return self._counts[number]
+
+    def parts(self) -> Iterator[PartReader]:
+        """A `PartReader` for each part with rows, in order."""
+        table = self.table
+        position = table.first_position or 0
+        last = None
+        for number, part in enumerate(table.parts):
+            count = self.count(number)
+            if count == 0:
+                continue
+            if table.index.regular:
+                first = table.index.place(part.start, part.start_row)
+                if last is not None and not _after(first, last):
+                    raise SourceChangedError(f"table {table.name!r}: part {number} begins before the part before it "
+                                             f"ends (it has {count} rows); parts may not overlap")
+                last = table.index.last(first, count)
+            yield PartReader(self, number, (position, position + count),
+                             table.index.part_index(part.start, part.start_row, position))
+            position += count
+
+    # -- opening arrays
+
+    def _source(self, number: int, kind: str, name: str) -> ColumnSource:
+        with self._lock:
+            key = (number, kind, name)
+            if key in self._sources:
+                return self._sources[key]
+            self.recording._check_open()
+            table = self.table
+            part = table.parts[number]
+            spec = getattr(part, kind)[name]
+            where = f"table {table.name!r}, part {number}, {kind}[{name!r}]"
+            dtype, nullable = _open_type(table, name, kind)
+            if isinstance(spec, CsvColumn):
+                share = self._shares.setdefault((number, _group_key(spec), spec.check), CsvShare())
+                inner = spec.open(dtype, nullable=nullable, share=share)
+            else:
+                inner = spec.open(dtype, nullable=nullable)
+            try:
+                if self._counts[number] is None:
+                    self._counts[number] = inner.length
+                elif inner.length != self._counts[number]:
+                    raise SourceChangedError(f"{where} has {inner.length} rows, but its part has "
+                                             f"{self._counts[number]}")
+                source = ColumnSource(inner, where, self._checks(number, kind, name, where))
+            except BaseException:
+                inner.close()
+                raise
+            self._sources[key] = source
+            self.recording._opened.append(source)
+            return source
+
+    def _checks(self, number: int, kind: str, name: str, where: str) -> list[_SourceCheck]:
+        checks: list[_SourceCheck] = []
+        if kind == "status":
+            codes = self.recording.spec.status_codes or ()
+            checks.append(_listed({c.code for c in codes}, where, "status code", "is not declared in statusCodes"))
+            return checks
+        column = self.table.columns[name]
+        if column.categories is not None:
+            checks.append(_listed(set(column.categories), where, "category code", "is not one of its categories"))
+        index = self.table.index
+        if name == index.column and isinstance(index, (IrregularTime, IrregularCalendar)):
+            checks.append(self._order_check(number, where))
+        return checks
+
+    # -- the order of times (section 7.2)
+
+    def _keys(self, number: int, values: np.ndarray, where: str, row: int) -> list[Any]:
+        """Each value's time as something ordered exactly, or raises for a
+        value that is not a time."""
+        index = self.table.index
+        if isinstance(index, IrregularTime):
+            if index.unit is None:  # datetime64[ns]
+                if np.isnat(values).any():
+                    at = int(np.argmax(np.isnat(values)))
+                    raise SourceChangedError(f"{where}, row {row + at} has no time")
+                return values.view(np.int64)
+            if values.dtype.kind == "f" and not np.isfinite(values).all():
+                at = int(np.argmax(~np.isfinite(values)))
+                raise SourceChangedError(f"{where}, row {row + at}: {values[at]} is not a time")
+            return values
+        if index.unit is not None:  # dates, each the first day of a period
+            if np.isnat(values).any():
+                at = int(np.argmax(np.isnat(values)))
+                raise SourceChangedError(f"{where}, row {row + at} has no date")
+            first = _period_starts(values, index.unit)
+            if not first.all():
+                at = int(np.argmax(~first))
+                raise SourceChangedError(f"{where}, row {row + at}: {values[at]} is not the first day of a "
+                                         f"{index.unit}")
+            return values.view(np.int64)
+        keys = []
+        kind = None
+        for at, text in enumerate(values.tolist()):
+            try:
+                period = parse_period(text, "a period")
+            except Exception:
+                raise SourceChangedError(f"{where}, row {row + at}: {text!r} is not a calendar period") from None
+            if kind is not None and period.kind != kind:
+                raise SourceChangedError(f"{where}, row {row + at}: {text!r} is a {period.kind}, but the column "
+                                         f"holds {kind}s")
+            kind = period.kind
+            keys.append(period)
+        return keys
+
+    def _exact(self, number: int, key: Any) -> Any:
+        """A key comparable across parts: over a number column, the part's
+        start + value × unit, exactly."""
+        index = self.table.index
+        if isinstance(index, IrregularTime) and index.unit is not None:
+            start = index.place(self.table.parts[number].start, None)
+            return start.seconds + Fraction(key.item() if hasattr(key, "item") else key) * SECONDS[index.unit]
+        return key.item() if hasattr(key, "item") else key
+
+    def _order_check(self, number: int, where: str) -> _SourceCheck:
+        def check(values: np.ndarray, start: int) -> None:
+            if len(values) == 0:
+                return
+            keys = self._keys(number, values, where, start)
+            if isinstance(keys, np.ndarray):
+                falls = np.flatnonzero(np.diff(keys) < 0)
+                if falls.size:
+                    raise SourceChangedError(f"{where}: the time at row {start + int(falls[0]) + 1} is before the "
+                                             "row before it; times may not decrease")
+            else:
+                for at in range(1, len(keys)):
+                    if keys[at] < keys[at - 1]:
+                        raise SourceChangedError(f"{where}: the period at row {start + at} is before the row before "
+                                                 "it; times may not decrease")
+            before = self._before(number, start, where)
+            if before is not None:
+                first = self._exact(number, keys[0])
+                if _kind_differs(before, first) or first < before:
+                    place = f"row {start}" if start else "its first row"
+                    raise SourceChangedError(f"{where}: the time at {place} is before the row before it (in this "
+                                             "part or the part before); times may not decrease")
+        return check
+
+    def _before(self, number: int, start: int, where: str) -> Any:
+        """The exact time of the row before row `start` of part `number`:
+        in this part, or the last of the part before with rows."""
+        name = self.table.index.column
+        if start > 0:
+            source = self._source(number, "arrays", name)
+            return self._exact(number, self._keys(number, source._raw(start - 1, start), where, start - 1)[0])
+        for previous in range(number - 1, -1, -1):
+            count = self.count(previous)
+            if count:
+                source = self._source(previous, "arrays", name)
+                return self._exact(previous, self._keys(previous, source._raw(count - 1, count), where, count - 1)[0])
+        return None
+
+
+def _kind_differs(a: Any, b: Any) -> bool:
+    return hasattr(a, "kind") and hasattr(b, "kind") and a.kind != b.kind
+
+
+def _period_starts(days: np.ndarray, unit: str) -> np.ndarray:
+    """Whether each date is the first day of a period of `unit`."""
+    if unit == "day":
+        return np.ones(len(days), dtype=bool)
+    if unit == "week":
+        return days.view(np.int64) % 7 == 4  # 1970-01-01 was a Thursday; Mondays are 4 days on
+    month = days.astype("datetime64[M]")
+    starts = month.astype("datetime64[D]") == days
+    if unit == "month":
+        return starts
+    if unit == "quarter":
+        return starts & (month.view(np.int64) % 3 == 0)
+    return days.astype("datetime64[Y]").astype("datetime64[D]") == days
+
+
+def _listed(allowed: set[int], where: str, what: str, problem: str) -> _SourceCheck:
+    allowed_array = np.array(sorted(allowed), dtype=np.int64)
+
+    def check(values: np.ndarray, start: int) -> None:
+        if values.dtype.kind == "f":
+            present = ~np.isnan(values)
+            bad = present & ~np.isin(values, allowed_array)
+        else:
+            bad = ~np.isin(values, allowed_array)
+        if bad.any():
+            at = int(np.argmax(bad))
+            value = values[at]
+            raise SourceChangedError(f"{where}, row {start + at}: {what} {int(value)} {problem}")
+    return check
+
+
+class Recording:
+    """An open `RecordingSpec`. Opening opens no file; closing closes every
+    reader it opened."""
+
+    def __init__(self, spec: RecordingSpec) -> None:
+        self.spec = spec
+        self._tables = {table.name: TableReader(self, table) for table in spec.tables}
+        self._opened: list[ColumnSource] = []
+        self._closed = False
+
+    def table(self, name: str) -> TableReader:
+        return self._tables[name]
+
+    def table_of(self, column: str) -> TableReader:
+        """The table holding `column`."""
+        return self._tables[self.spec.table_of(column).name]
+
+    @property
+    def tables(self) -> list[TableReader]:
+        return list(self._tables.values())
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise ValueError("this recording is closed")
+
+    def close(self) -> None:
+        self._closed = True
+        opened, self._opened = self._opened, []
+        for source in opened:
+            source.close()
+
+    def __enter__(self) -> "Recording":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+
+__all__ = ["ColumnSource", "PartReader", "Recording", "TableReader"]

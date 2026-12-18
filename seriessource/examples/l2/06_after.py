@@ -1,6 +1,6 @@
 """Level 2: only the rows added since last time.
 
-PLANNED INTERFACE (step 3, doc/seriessource.md section 10): not built yet.
+See doc/seriessource.md section 10.
 Level 3 (templates, `follow`) does this for a folder or a growing file;
 `after` is what level 2 gives towards it.
 

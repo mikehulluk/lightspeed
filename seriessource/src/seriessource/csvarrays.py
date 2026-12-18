@@ -19,8 +19,10 @@ import datetime
 import hashlib
 import os
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -36,6 +38,7 @@ from .arrays import (
     _plain_int,
     _pread_into,
     _required,
+    _KEPT_BYTES,
     _SHA256,
     _check_type,
 )
@@ -302,12 +305,15 @@ class CsvColumn(ArraySpec):
         # A CSV holds text: no type, and categories (strings at level 1), are text.
         return super()._read_as("text" if dtype in (None, "category") else dtype, nullable)
 
-    def open(self, dtype: str | None = None, *, nullable: bool = False) -> ArrayReader | StringReader:
+    def open(self, dtype: str | None = None, *, nullable: bool = False,
+             share: "CsvShare | None" = None) -> ArrayReader | StringReader:
         """A reader of the column: its text, or with `dtype` (one of
         `DATA_TYPES`) each cell parsed as that type (section 5.3). `nullable`
-        allows empty cells where the type otherwise raises."""
+        allows empty cells where the type otherwise raises. Readers given
+        one `share` read their file once between them: give it only to
+        columns of one file, format, byte range and check."""
         _check_type(dtype, nullable)
-        core = _CsvCore(self, self._local_path(), dtype, nullable)
+        core = _CsvCore(self, self._local_path(), dtype, nullable, share)
         return StringReader(core) if core.strings else ArrayReader(core)
 
 
@@ -432,11 +438,11 @@ class _Parser:
                 out.append(self._split_quoted(record, index, cell))
         return out, False
 
-    def column(self, data: bytes, index: int, fields: int) -> list[str] | None:
-        """Raw cells of column `index` of records with no quotes, each of
-        `fields` cells: found with one split of the whole block. None if
-        `data` has quotes (use `records`). A record of another length raises
-        _RecordError."""
+    def cells(self, data: bytes, fields: int) -> list[str] | None:
+        """Raw cells of records with no quotes, each of `fields` cells, one
+        record after another (column i is `[i::fields]`): found with one
+        split of the whole block. None if `data` has quotes (use `records`).
+        A record of another length raises _RecordError."""
         if data.find(bytes([self.quote_byte])) >= 0:
             return None
         if not data:
@@ -461,7 +467,7 @@ class _Parser:
             if "" in cells:  # with one column, an empty line still raises
                 raise _RecordError(cells.index(""), "is an empty line")
             return cells
-        return text.replace("\n", self.delimiter).split(self.delimiter)[index::fields]
+        return text.replace("\n", self.delimiter).split(self.delimiter)
 
     def no_value(self, cells: list[str | None]) -> list[str | None]:
         """Raw cells with no value made None."""
@@ -658,11 +664,47 @@ def _convert(cells: list[str | None], dtype: str | None, nullable: bool, decimal
 # --- reader -----------------------------------------------------------------
 
 
+class CsvShare:
+    """What the readers of several columns of one CSV (one file, format,
+    byte range and check) share, so the file is read once for all of them
+    (section 7.4): its record index, and each block read, verified and split
+    into cells once. Each column takes its own cells and converts only them.
+    Blocks are kept within the same 32 MB as a reader's (section 6.2)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._scan: dict[str, Any] | None = None
+        self._splits: OrderedDict[int, dict[str, Any]] = OrderedDict()
+        self._bytes = 0
+
+    def scan(self, compute: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        with self._lock:
+            if self._scan is None:
+                self._scan = compute()
+            return self._scan
+
+    def split(self, number: int, compute: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        with self._lock:
+            found = self._splits.get(number)
+            if found is not None:
+                self._splits.move_to_end(number)
+                return found
+            found = compute()
+            self._splits[number] = found
+            self._bytes += found["bytes"]
+            while self._bytes > _KEPT_BYTES and len(self._splits) > 1:
+                _, dropped = self._splits.popitem(last=False)
+                self._bytes -= dropped["bytes"]
+            return found
+
+
 class _CsvCore(_Core):
     """Reads one column of a CSV: rows are the file's records after its
     header; block k is records 65,536·k onwards."""
 
-    def __init__(self, spec: CsvColumn, path: str, dtype: str | None, nullable: bool) -> None:
+    def __init__(self, spec: CsvColumn, path: str, dtype: str | None, nullable: bool,
+                 share: CsvShare | None = None) -> None:
+        self._share = share
         self._as = dtype
         self._nullable = nullable
         self.strings = dtype is None or dtype in _STRING_TYPES
@@ -769,7 +811,15 @@ class _CsvCore(_Core):
 
     def _scan(self) -> None:
         """Finds every record of an unchecked file, from the header to the
-        extent's end: the in-memory row index (section 6.4)."""
+        extent's end: the in-memory row index (section 6.4); once for all
+        the columns that share it."""
+        found = self._share.scan(self._find_records) if self._share is not None else self._find_records()
+        self._starts = found["starts"]
+        self._rows = found["rows"]
+        self._byte_start, self._byte_end = found["byte_start"], found["byte_end"]
+        self._row_start = found["row_start"]
+
+    def _find_records(self) -> dict[str, Any]:
         spec = self.spec
         start = self._header_end
         end = spec.byte_range[1] if spec.byte_range is not None else self._size
@@ -813,10 +863,8 @@ class _CsvCore(_Core):
         if target_row is None:
             raise SourceChangedError(f"the bytes the spec reads start at {target}, which is not the start of a "
                                      f"record of {self.path}")
-        self._starts = block_starts
-        self._rows = count
-        self._byte_start, self._byte_end = target, end
-        self._row_start = target_row
+        return {"starts": block_starts, "rows": count, "byte_start": target, "byte_end": end,
+                "row_start": target_row}
 
     def _bounds(self, number: int) -> tuple[int, int, int]:
         """(start byte, end byte, rows) of block `number`."""
@@ -877,42 +925,46 @@ class _CsvCore(_Core):
 
     # -- reading
 
-    def _parse_block(self, number: int, data: bytes, start: int, rows: int) -> np.ndarray:
-        """The column's values in a block's bytes: split in one pass when it
-        has no quotes, record by record when it has."""
-        try:
-            if rows == 0:
-                return _convert([], self._as, self._nullable, self._format["decimal"])
-            if self._fields is None:  # no header: the first record says how many cells
-                self._fields = len(self._first_record())
-            fields, index = self._fields, self._index
-            if index >= fields:
-                raise SourceChangedError(f"{self.path} has {fields} columns; no column {index}")
-            column = self._parser.column(data, index, fields)
-            if column is not None:
-                column = self._parser.no_value(column)
-            else:
-                records, raw = self._parser.records(data)
-                bad = next((row for row, cells in enumerate(records) if len(cells) != fields), None)
-                if bad is not None:
-                    raise _RecordError(bad, f"has {len(records[bad])} cells, not the {fields} expected")
-                column = [cells[index] for cells in records]
-                if raw:
-                    column = self._parser.no_value(column)
-            if len(column) != rows:
-                raise SourceChangedError(f"block {number} of {self._where()} holds {len(column)} records, not "
-                                         f"{rows}: the file has changed")
-            return _convert(column, self._as, self._nullable, self._format["decimal"])
-        except UnicodeDecodeError as error:
-            raise SourceChangedError(f"{self.path}, block {number}: not {self._parser.encoding} text: "
-                                     f"{error}") from None
-        except (_RecordError, _CellError) as error:
-            line = self._line_of(start, data, error.record)
-            if isinstance(error, _RecordError):
-                raise SourceChangedError(f"{self.path}, line {line}: the record {error}") from None
-            spec = self.spec
-            column = repr(spec.column) if spec.column is not None else f"number {spec.column_number}"
-            raise SourceChangedError(f"{self.path}, line {line}, column {column}: {error}") from None
+    def _split(self, number: int, data: bytes, start: int, rows: int) -> dict[str, Any]:
+        """A block's cells, every column: one split of the whole block when
+        it has no quotes ("flat", `fields` cells a record), record by record
+        when it has ("records"). Raises _RecordError for a record of another
+        length."""
+        if rows == 0:
+            return {"flat": [], "records": None, "raw": False, "bytes": 0}
+        if self._fields is None:  # no header: the first record says how many cells
+            self._fields = len(self._first_record())
+        fields = self._fields
+        flat = self._parser.cells(data, fields)
+        if flat is not None:
+            count = len(flat) // fields
+            found = {"flat": flat, "records": None, "raw": True, "bytes": len(data) * 2}
+        else:
+            records, raw = self._parser.records(data)
+            bad = next((row for row, cells in enumerate(records) if len(cells) != fields), None)
+            if bad is not None:
+                raise _RecordError(bad, f"has {len(records[bad])} cells, not the {fields} expected")
+            count = len(records)
+            found = {"flat": None, "records": records, "raw": raw, "bytes": len(data) * 2}
+        if count != rows:
+            raise SourceChangedError(f"block {number} of {self.path} holds {count} records, not {rows}: the file "
+                                     "has changed")
+        return found
+
+    def _parse_block(self, split: dict[str, Any], rows: int) -> np.ndarray:
+        """The column's values in a split block: its own cells, converted."""
+        if rows == 0:
+            return _convert([], self._as, self._nullable, self._format["decimal"])
+        fields, index = self._fields, self._index
+        if index >= fields:
+            raise SourceChangedError(f"{self.path} has {fields} columns; no column {index}")
+        if split["flat"] is not None:
+            column = split["flat"][index::fields]
+        else:
+            column = [cells[index] for cells in split["records"]]
+        if split["raw"]:
+            column = self._parser.no_value(column)
+        return _convert(column, self._as, self._nullable, self._format["decimal"])
 
     def _first_record(self) -> list[str | None]:
         """The first record: of the file, or, checked, of its first block,
@@ -939,16 +991,43 @@ class _CsvCore(_Core):
         return self._line_at(start) + data[:offset].count(b"\n")
 
     def _load(self, number: int, verify: bool) -> np.ndarray:
+        """Block `number`'s values: read, verified when `verify`, split (once
+        for every column sharing the file) and converted."""
+        start, end, rows = self._bounds(number)
+        try:
+            if self._share is None:
+                found = self._read_block(number, verify)
+            else:
+                found = self._share.split(number, lambda: self._read_block(number, verify))
+            if verify and number == self.spec.check.first_block and not hasattr(self, "extent"):
+                self._first_starts = found["first_starts"]
+            return self._parse_block(found, rows)
+        except UnicodeDecodeError as error:
+            raise SourceChangedError(f"{self.path}, block {number}: not {self._parser.encoding} text: "
+                                     f"{error}") from None
+        except (_RecordError, _CellError) as error:
+            line = self._line_of(start, self._pread(start, end), error.record)
+            if isinstance(error, _RecordError):
+                raise SourceChangedError(f"{self.path}, line {line}: the record {error}") from None
+            spec = self.spec
+            column = repr(spec.column) if spec.column is not None else f"number {spec.column_number}"
+            raise SourceChangedError(f"{self.path}, line {line}, column {column}: {error}") from None
+
+    def _read_block(self, number: int, verify: bool) -> dict[str, Any]:
+        """A block read, verified when `verify`, and split into cells."""
         start, end, rows = self._bounds(number)
         data = self._pread(start, end)
+        first_starts = None
         if verify:
             if hashlib.sha256(data).hexdigest() != self.spec.check.bounds(number)[2].sha256:
                 raise SourceChangedError(f"block {number} of {self.path} (bytes {start} to {end}) is not what its "
                                          "check says")
-            if number == self.spec.check.first_block and not hasattr(self, "extent"):
+            if number == self.spec.check.first_block:
                 ends, _ = _record_ends(data, self._parser.quote_byte, False)
-                self._first_starts = np.concatenate([[start], ends[ends < len(data)] + start])
-        return self._parse_block(number, data, start, rows)
+                first_starts = np.concatenate([[start], ends[ends < len(data)] + start])
+        found = self._split(number, data, start, rows)
+        found["first_starts"] = first_starts
+        return found
 
     def _fetch_verified(self, number: int) -> np.ndarray:
         return self._load(number, True)

@@ -1,7 +1,6 @@
 """Level 2, from files: one helper per kind of file gives a RecordingSpec.
 
-PLANNED INTERFACE (step 3, doc/seriessource.md section 7): not built yet,
-so this does not run. It shows what using level 2 will look like.
+See doc/seriessource.md, section 7.
 
 A RecordingSpec says how arrays make a recording: tables of columns that
 share an index (when each row happened), split into parts (one per file, or
@@ -41,6 +40,6 @@ with tempfile.TemporaryDirectory() as folder:
         for part in table.parts():
             print(part.positions)                     # (0, 10000): rows counted through the table
             print(part.index.kind, part.index.first, part.index.step)
-            # -> regularTime Fraction(1797584400, 1) Fraction(1, 1000)   (seconds since 1970; seconds)
+            # -> regularTime 1797584400 1/1000   (Fractions: seconds since 1970; seconds)
             force = part.arrays["force"]              # an ArraySource of the column's type
             print(force.dtype, force.read_range(0, 3))  # float64, whatever the file stores

@@ -1,0 +1,758 @@
+"""Level 2: `RecordingSpec`, how arrays make a recording (doc/seriessource.md,
+section 7): tables of columns that share an index, in parts.
+
+Everything that needs no file is checked when a spec is made (`SpecError`);
+files are opened only when read (`reading.py`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import dataclass, field, replace
+from typing import Any, Iterable, Iterator, Mapping
+
+from .arrays import (
+    DATA_TYPES,
+    ArraySpec,
+    _all_safe,
+    _expect_object,
+    _optional,
+    _plain_int,
+    _required,
+    _safe,
+    array_from_json,
+)
+from .canonical import digest
+from .csvarrays import CsvColumn
+from .errors import SourceChangedError, SpecError
+from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
+
+VERSION = 1
+MEANINGS = ("valid", "skip", "absent")
+_MAX_ABSENT = 30
+
+
+# --- status codes and columns --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StatusCode:
+    """What a status code means (section 7.6): `valid`, `skip` or `absent`,
+    with a label, and for `absent` codes how they are drawn."""
+
+    code: int
+    meaning: str
+    label: str | None = None
+    marker: str | None = None
+    color: str | None = None
+
+    def __post_init__(self) -> None:
+        if not _plain_int(self.code):
+            raise SpecError(f"a status code is a whole number, not {self.code!r}")
+        _safe(int(self.code), "a status code")
+        object.__setattr__(self, "code", int(self.code))
+        if self.meaning not in MEANINGS:
+            raise SpecError(f"status code {self.code}'s meaning is one of {', '.join(MEANINGS)}, not {self.meaning!r}")
+        if not isinstance(self.label, str) or not self.label:
+            raise SpecError(f"status code {self.code} needs a label, such as \"ok\" or \"dropout\"")
+        for name in ("marker", "color"):
+            if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
+                raise SpecError(f"status code {self.code}'s {name} is text")
+
+    def to_json(self) -> dict[str, Any]:
+        obj: dict[str, Any] = {"code": self.code, "meaning": self.meaning, "label": self.label}
+        for name in ("marker", "color"):
+            if getattr(self, name) is not None:
+                obj[name] = getattr(self, name)
+        return obj
+
+    @classmethod
+    def from_json(cls, obj: Any) -> "StatusCode":
+        _expect_object(obj, "a status code", {"code", "meaning", "label", "marker", "color"})
+        return cls(_required(obj, "code", int, "status code"), _required(obj, "meaning", str, "status code"),
+                   _optional(obj, "label", str, "status code"), _optional(obj, "marker", str, "status code"),
+                   _optional(obj, "color", str, "status code"))
+
+
+VALID_INVALID = (StatusCode(0, "valid", label="valid"), StatusCode(1, "absent", label="invalid"))
+
+
+@dataclass(frozen=True)
+class Column:
+    """A column of a table: its name and type, and what describes it."""
+
+    name: str
+    dtype: str
+    label: str | None = None
+    unit: str | None = None
+    description: str | None = None
+    nullable: bool | None = None
+    categories: Mapping[int, str] | None = None  # code: label, in the order shown
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name:
+            raise SpecError("a column has a name")
+        if self.dtype not in DATA_TYPES:
+            raise SpecError(f"column {self.name!r}: dtype is one of {', '.join(DATA_TYPES)}, not {self.dtype!r}")
+        for name in ("label", "unit", "description"):
+            if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
+                raise SpecError(f"column {self.name!r}: {name} is text")
+        if self.nullable is not None and not isinstance(self.nullable, bool):
+            raise SpecError(f"column {self.name!r}: nullable is true or false")
+        if self.categories is not None:
+            if self.dtype != "category":
+                raise SpecError(f"column {self.name!r} has categories, so its dtype is category, not {self.dtype!r}")
+            if not isinstance(self.categories, Mapping) or not self.categories:
+                raise SpecError(f"column {self.name!r}: categories map each code to its label")
+            categories = {}
+            for code, label in self.categories.items():
+                if not _plain_int(code):
+                    raise SpecError(f"column {self.name!r}: category codes are whole numbers, not {code!r}")
+                _safe(int(code), f"column {self.name!r}'s category code")
+                if not isinstance(label, str) or not label:
+                    raise SpecError(f"column {self.name!r}: category {code}'s label is text")
+                categories[int(code)] = label
+            if len(set(categories.values())) != len(categories):
+                raise SpecError(f"column {self.name!r}: two categories have one label")
+            object.__setattr__(self, "categories", categories)
+
+    @property
+    def is_nullable(self) -> bool:
+        return bool(self.nullable)
+
+    def open_type(self) -> tuple[str, bool]:
+        """The type its arrays are opened as (section 7.1): its own, except
+        that a category column with categories holds integer codes."""
+        if self.categories is not None:
+            return "integer", self.is_nullable
+        return self.dtype, self.is_nullable
+
+    def __repr__(self) -> str:
+        extra = "".join(f", {name}={getattr(self, name)!r}" for name in
+                        ("label", "unit", "description", "nullable", "categories") if getattr(self, name) is not None)
+        return f"Column({self.name!r}, {self.dtype!r}{extra})"
+
+    def to_json(self) -> dict[str, Any]:
+        obj: dict[str, Any] = {"name": self.name, "dtype": self.dtype}
+        for name in ("label", "unit", "description", "nullable"):
+            if getattr(self, name) is not None:
+                obj[name] = getattr(self, name)
+        if self.categories is not None:
+            obj["categories"] = [{"code": code, "label": label} for code, label in self.categories.items()]
+        return obj
+
+    def identity_json(self) -> dict[str, Any]:
+        obj: dict[str, Any] = {"name": self.name, "dtype": self.dtype,
+                               "nullable": self.is_nullable and self.dtype != "double"}
+        if self.categories is not None:
+            obj["categories"] = [{"code": code, "label": label} for code, label in sorted(self.categories.items())]
+        return obj
+
+    @classmethod
+    def from_json(cls, obj: Any) -> "Column":
+        _expect_object(obj, "a column", {"name", "dtype", "label", "unit", "description", "nullable", "categories"})
+        where = f"column {obj.get('name')!r}"
+        categories = None
+        if obj.get("categories") is not None:
+            categories = {}
+            for entry in _required(obj, "categories", list, where):
+                _expect_object(entry, f"{where}'s category", {"code", "label"})
+                code = _required(entry, "code", int, f"{where}'s category")
+                if code in categories:
+                    raise SpecError(f"{where} lists category code {code} twice")
+                categories[code] = _required(entry, "label", str, f"{where}'s category")
+        return cls(_required(obj, "name", str, "a column"), _required(obj, "dtype", str, where),
+                   _optional(obj, "label", str, where), _optional(obj, "unit", str, where),
+                   _optional(obj, "description", str, where), _optional(obj, "nullable", bool, where), categories)
+
+
+class Columns(tuple):
+    """A table's columns, in order; `columns["force"]` finds one by name."""
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            for column in self:
+                if column.name == key:
+                    return column
+            raise KeyError(key)
+        return super().__getitem__(key)
+
+    def names(self) -> list[str]:
+        return [column.name for column in self]
+
+
+# --- parts and tables ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Part:
+    """Consecutive rows of every column of a table (section 7.1): `arrays`
+    maps each column to a level-1 spec, `status` (optional) a column to a
+    spec of its status codes. `start` and `start_row` say where it is in
+    time (section 7.3); `row_count` how many rows it has."""
+
+    arrays: Mapping[str, ArraySpec]
+    status: Mapping[str, ArraySpec] | None = None
+    start: Any = None
+    start_row: int | None = None
+    row_count: int | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("arrays", "status"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if not isinstance(value, Mapping) or not all(isinstance(k, str) for k in value):
+                raise SpecError(f"a part's {name} maps column names to level-1 specs")
+            for key, spec in value.items():
+                if not isinstance(spec, ArraySpec):
+                    raise SpecError(f"a part's {name}[{key!r}] is a level-1 spec (ss.Hdf5, ss.Npy, ss.Raw, "
+                                    f"ss.CsvColumn), not {type(spec).__name__}")
+            object.__setattr__(self, name, dict(value))
+        if self.status is not None and not self.status:
+            object.__setattr__(self, "status", None)
+        if self.row_count is not None:
+            if not _plain_int(self.row_count) or self.row_count < 0:
+                raise SpecError("a part's rowCount is a whole number from 0")
+            object.__setattr__(self, "row_count", int(self.row_count))
+        if self.start_row is not None and _plain_int(self.start_row):
+            object.__setattr__(self, "start_row", int(self.start_row))
+
+    def all_arrays(self) -> Iterator[tuple[str, str, ArraySpec]]:
+        """("arrays" or "status", column, spec), data columns first."""
+        for key, spec in self.arrays.items():
+            yield "arrays", key, spec
+        for key, spec in (self.status or {}).items():
+            yield "status", key, spec
+
+    def known_count(self) -> int | None:
+        """Its row count when no file is needed: `row_count`, else a binary
+        array's `rows` extent."""
+        if self.row_count is not None:
+            return self.row_count
+        for _, _, spec in self.all_arrays():
+            if not isinstance(spec, CsvColumn) and spec.rows is not None:
+                return spec.rows[1] - spec.rows[0]
+        return None
+
+
+@dataclass(frozen=True)
+class Table:
+    """Columns that share an index (section 7.1), in parts."""
+
+    name: str
+    index: Index
+    columns: Iterable[Column]
+    parts: Iterable[Part] = ()
+    first_position: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name:
+            raise SpecError("a table has a name")
+        where = f"table {self.name!r}"
+        if not isinstance(self.index, Index):
+            raise SpecError(f"{where}: index is one of ss.RegularTime, ss.IrregularTime, ss.RegularCalendar, "
+                            "ss.IrregularCalendar, ss.RegularInt, ss.RegularFloat, ss.IrregularArray, ss.NoIndex")
+        columns = Columns(self.columns)
+        if not columns or not all(isinstance(c, Column) for c in columns):
+            raise SpecError(f"{where} has columns, each an ss.Column")
+        if len(set(columns.names())) != len(columns):
+            raise SpecError(f"{where} names a column twice")
+        object.__setattr__(self, "columns", columns)
+        parts = tuple(self.parts)
+        if not all(isinstance(p, Part) for p in parts):
+            raise SpecError(f"{where}: parts are ss.Part")
+        object.__setattr__(self, "parts", parts)
+        if self.first_position is not None and (not _plain_int(self.first_position) or self.first_position < 0):
+            raise SpecError(f"{where}: firstPosition is a whole number from 0")
+        self._check_index_column(where)
+        for number, part in enumerate(parts):
+            self._check_part(part, f"{where}, part {number}")
+        self._check_order(where)
+
+    def _check_index_column(self, where: str) -> None:
+        index = self.index
+        if index.column is None:
+            return
+        try:
+            column = self.columns[index.column]
+        except KeyError:
+            raise SpecError(f"{where}: its index's column {index.column!r} is not one of its columns") from None
+        if isinstance(index, IrregularArray):
+            return
+        if column.is_nullable:
+            raise SpecError(f"{where}: the index column {column.name!r} may not be nullable")
+        if isinstance(index, IrregularTime):
+            allowed = ("double", "integer", "natural") if index.unit is not None else ("datetime",)
+            how = f"numbers in {index.unit}" if index.unit is not None else "date-times (give unit if it holds numbers)"
+        else:
+            allowed = ("date",) if index.unit is not None else ("calendarPeriod",)
+            how = (f"dates, each the first day of a {index.unit}" if index.unit is not None
+                   else "calendar periods (give unit if it holds dates)")
+        if column.dtype not in allowed:
+            raise SpecError(f"{where}: the index column {column.name!r} holds {how}, so its dtype is "
+                            f"{' or '.join(allowed)}, not {column.dtype!r}")
+        if isinstance(index, IrregularTime) and column.unit is not None and column.unit != index.unit:
+            raise SpecError(f"{where}: the index column {column.name!r} has unit {column.unit!r}, but the index's "
+                            f"is {index.unit!r}")
+
+    def _check_part(self, part: Part, where: str) -> None:
+        names = self.columns.names()
+        if set(part.arrays) != set(names):
+            missing = [n for n in names if n not in part.arrays]
+            extra = [n for n in part.arrays if n not in names]
+            raise SpecError(f"{where}: its arrays must be its table's columns" +
+                            (f"; no array for {', '.join(map(repr, missing))}" if missing else "") +
+                            (f"; {', '.join(map(repr, extra))} is not a column" if extra else ""))
+        for key in part.status or {}:
+            if key not in names:
+                raise SpecError(f"{where}: status is given for {key!r}, which is not a column")
+            if key == self.index.column:
+                raise SpecError(f"{where}: the index column {key!r} has no status")
+        self.index.check_part(part.start, part.start_row, where)
+        counts = {}
+        for kind, key, spec in part.all_arrays():
+            if not isinstance(spec, CsvColumn) and spec.rows is not None:
+                counts[f"{kind}[{key!r}]"] = spec.rows[1] - spec.rows[0]
+        if part.row_count is not None:
+            counts["rowCount"] = part.row_count
+        if len(set(counts.values())) > 1:
+            raise SpecError(f"{where}: its row counts differ: " +
+                            ", ".join(f"{name} {count}" for name, count in counts.items()))
+
+    def _check_order(self, where: str) -> None:
+        """Regular parts whose counts are known do not overlap (section 7.3)."""
+        if not self.index.regular:
+            return
+        last = None
+        for number, part in enumerate(self.parts):
+            count = part.known_count()
+            if count is None:
+                last = None  # checked when read
+                continue
+            if count == 0:
+                continue
+            first = self.index.place(part.start, part.start_row)
+            if last is not None and not _after(first, last):
+                raise SpecError(f"{where}: part {number} begins before the part before it ends; parts may not "
+                                "overlap, and are listed in time order")
+            last = self.index.last(first, count)
+
+    def to_json(self, *, base: Any = None) -> dict[str, Any]:
+        obj: dict[str, Any] = {"name": self.name, "index": self.index.to_json(),
+                               "columns": [c.to_json() for c in self.columns],
+                               "parts": [_part_to_json(self, part, base) for part in self.parts]}
+        if self.first_position is not None:
+            obj["firstPosition"] = self.first_position
+        return obj
+
+
+def _after(first: Any, last: Any) -> bool:
+    """Whether `first` is strictly after `last`."""
+    if hasattr(first, "seconds"):
+        return first.seconds > last.seconds
+    return first > last
+
+
+# --- sameAs: shared CSV checks (section 6.1) ----------------------------------
+
+
+def _group_key(spec: ArraySpec) -> Any:
+    if not isinstance(spec, CsvColumn):
+        return None
+    return (spec.file, json.dumps(spec._identity_selection()["format"], sort_keys=True), spec.byte_range)
+
+
+def _groups(part: Part, columns: Columns) -> dict[Any, list[tuple[str, str, ArraySpec]]]:
+    """A part's CSV arrays that share a file, format and range, each group in
+    order: data columns in column order, then status arrays."""
+    ordered = [("arrays", name, part.arrays[name]) for name in columns.names()]
+    ordered += [("status", name, part.status[name]) for name in columns.names() if name in (part.status or {})]
+    groups: dict[Any, list[tuple[str, str, ArraySpec]]] = {}
+    for kind, name, spec in ordered:
+        key = _group_key(spec)
+        if key is not None:
+            groups.setdefault(key, []).append((kind, name, spec))
+    return groups
+
+
+def _check_groups(table: Table, part: Part, where: str) -> None:
+    files: dict[Any, list[tuple[str, str, ArraySpec]]] = {}
+    for members in _groups(part, table.columns).values():
+        files.setdefault(_group_key(members[0][2])[:2], []).extend(members)
+    for members in files.values():
+        if len({member[2].check is None for member in members}) > 1:
+            raise SpecError(f"{where}: arrays of one CSV file must all be checked, or none: "
+                            f"{', '.join(f'{kind}[{name!r}]' for kind, name, _ in members)}")
+    for members in _groups(part, table.columns).values():
+        checks = {member[2].check for member in members}
+        if len(checks) > 1:
+            raise SpecError(f"{where}: arrays of one CSV file and range have different checks: "
+                            f"{', '.join(f'{kind}[{name!r}]' for kind, name, _ in members)}")
+
+
+def _part_to_json(table: Table, part: Part, base: Any) -> dict[str, Any]:
+    same: dict[tuple[str, str], dict[str, str]] = {}
+    for members in _groups(part, table.columns).values():
+        first_kind, first_name, first = members[0]
+        if first.check is None:
+            continue
+        for kind, name, _ in members[1:]:
+            same[(kind, name)] = {"kind": "sameAs", ("column" if first_kind == "arrays" else "status"): first_name}
+    obj: dict[str, Any] = {}
+    for kind in ("arrays", "status"):
+        mapping = getattr(part, kind)
+        if not mapping:
+            continue
+        out = {}
+        for name, spec in mapping.items():
+            entry = spec.to_json(base=base)
+            if (kind, name) in same:
+                entry["check"] = same[(kind, name)]
+            out[name] = entry
+        obj[kind] = out
+    for name, key in (("start", "start"), ("start_row", "startRow"), ("row_count", "rowCount")):
+        if getattr(part, name) is not None:
+            obj[key] = getattr(part, name)
+    return obj
+
+
+def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str) -> Part:
+    _expect_object(obj, where, {"arrays", "status", "start", "startRow", "rowCount"})
+    parsed: dict[tuple[str, str], ArraySpec] = {}
+    pending: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
+    for kind in ("arrays", "status"):
+        mapping = obj.get(kind)
+        if mapping is None:
+            continue
+        if not isinstance(mapping, dict):
+            raise SpecError(f"{where}: {kind} maps column names to arrays")
+        for name, entry in mapping.items():
+            check = entry.get("check") if isinstance(entry, dict) else None
+            if isinstance(check, dict) and check.get("kind") == "sameAs":
+                _expect_object(check, f"{where}, {kind}[{name!r}]'s sameAs", {"kind", "column", "status"})
+                pending[(kind, name)] = (entry, check)
+            else:
+                parsed[(kind, name)] = array_from_json(entry, base=base)
+    for (kind, name), (entry, check) in pending.items():
+        named = [(k, check[k]) for k in ("column", "status") if check.get(k) is not None]
+        if len(named) != 1 or not isinstance(named[0][1], str):
+            raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names one column or one status array")
+        target_kind = "arrays" if named[0][0] == "column" else "status"
+        target = None if (target_kind, named[0][1]) in pending else parsed.get((target_kind, named[0][1]))
+        if target is None or target.check is None:
+            raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names {target_kind}[{named[0][1]!r}], which must be "
+                            "an array of the same part carrying a blocks check (no chains)")
+        spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base)
+        if _group_key(spec) != _group_key(target):
+            raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names an array of another file, format or range")
+        parsed[(kind, name)] = replace(spec, check=target.check)
+    # A full check that repeats an earlier one of its group is refused: the
+    # later ones are written as sameAs.
+    seen: dict[Any, tuple[str, str]] = {}
+    for kind in ("arrays", "status"):
+        for name in (obj.get(kind) or {}):
+            spec = parsed[(kind, name)]
+            key = _group_key(spec)
+            if key is None or spec.check is None:
+                continue
+            if (kind, name) not in pending:
+                if key in seen:
+                    raise SpecError(f"{where}, {kind}[{name!r}] repeats the check of {seen[key][0]}"
+                                    f"[{seen[key][1]!r}]: write it as sameAs")
+                seen[key] = (kind, name)
+    start_row = obj.get("startRow")
+    if start_row is not None and not _plain_int(start_row):
+        raise SpecError(f"{where}: startRow is a whole number from 0")
+    return Part(arrays={name: parsed[("arrays", name)] for name in (obj.get("arrays") or {})},
+                status={name: parsed[("status", name)] for name in (obj.get("status") or {})} or None,
+                start=obj.get("start"), start_row=start_row,
+                row_count=_optional(obj, "rowCount", int, where))
+
+
+# --- the recording ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RecordingSpec:
+    """How arrays make a recording (section 7): its tables, what its status
+    codes mean, and what describes it."""
+
+    id: str
+    tables: Iterable[Table]
+    title: str | None = None
+    provenance: Mapping[str, Any] | None = None
+    status_codes: Iterable[StatusCode] | None = None
+    signatures: Iterable[Mapping[str, Any]] | None = None
+    _folder: str | None = field(default=None, compare=False, repr=False)  # where it was loaded from
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise SpecError("a recording has an id")
+        tables = tuple(self.tables)
+        if not tables or not all(isinstance(t, Table) for t in tables):
+            raise SpecError("a recording has at least one table, each an ss.Table")
+        object.__setattr__(self, "tables", tables)
+        names = [t.name for t in tables]
+        if len(set(names)) != len(names):
+            raise SpecError("two tables have one name")
+        columns = [c.name for t in tables for c in t.columns]
+        repeated = sorted({n for n in columns if columns.count(n) > 1})
+        if repeated:
+            raise SpecError(f"column names are unique across a recording: {', '.join(map(repr, repeated))} is in two "
+                            "tables")
+        if self.status_codes is not None:
+            codes = tuple(self.status_codes)
+            if not all(isinstance(c, StatusCode) for c in codes):
+                raise SpecError("status_codes are ss.StatusCode")
+            numbers = [c.code for c in codes]
+            if len(set(numbers)) != len(numbers):
+                raise SpecError("two status codes have one number")
+            if sum(c.meaning == "absent" for c in codes) > _MAX_ABSENT:
+                raise SpecError(f"at most {_MAX_ABSENT} status codes mean absent")
+            object.__setattr__(self, "status_codes", codes)
+        for table in tables:
+            for number, part in enumerate(table.parts):
+                where = f"table {table.name!r}, part {number}"
+                if part.status and self.status_codes is None:
+                    raise SpecError(f"{where} gives status, so the recording lists what its codes mean "
+                                    "(status_codes, such as ss.VALID_INVALID)")
+                _check_groups(table, part, where)
+        for name in ("title",):
+            if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
+                raise SpecError(f"a recording's {name} is text")
+        if self.provenance is not None and not isinstance(self.provenance, Mapping):
+            raise SpecError("a recording's provenance is a JSON object")
+        if self.signatures is not None:
+            signatures = tuple(self.signatures)
+            if not all(isinstance(s, Mapping) for s in signatures):
+                raise SpecError("a recording's signatures are JSON objects")
+            object.__setattr__(self, "signatures", signatures)
+
+    # -- finding
+
+    def table(self, name: str) -> Table:
+        for table in self.tables:
+            if table.name == name:
+                return table
+        raise KeyError(name)
+
+    def table_of(self, column: str) -> Table:
+        """The table holding `column` (column names are unique)."""
+        for table in self.tables:
+            if column in table.columns.names():
+                return table
+        raise KeyError(column)
+
+    def column(self, name: str) -> Column:
+        return self.table_of(name).columns[name]
+
+    # -- JSON
+
+    def to_json(self, *, base: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+        """The JSON form, paths relative to `base` where they can be."""
+        obj: dict[str, Any] = {"seriessource": VERSION, "kind": "recording", "id": self.id}
+        if self.title is not None:
+            obj["title"] = self.title
+        if self.provenance is not None:
+            obj["provenance"] = dict(self.provenance)
+        if self.status_codes is not None:
+            obj["statusCodes"] = [c.to_json() for c in self.status_codes]
+        obj["tables"] = [t.to_json(base=base) for t in self.tables]
+        if self.signatures is not None:
+            obj["signatures"] = [dict(s) for s in self.signatures]
+        return obj
+
+    @classmethod
+    def from_json(cls, obj: Any, *, base: str | os.PathLike[str] | None = None) -> "RecordingSpec":
+        """Reads the JSON form; relative paths are taken from `base`."""
+        _expect_object(obj, "a recording", {"seriessource", "kind", "id", "title", "provenance", "statusCodes",
+                                            "tables", "signatures"})
+        _all_safe(obj, "recording")
+        if obj.get("seriessource") != VERSION:
+            raise SpecError(f"this reads seriessource {VERSION} documents, not {obj.get('seriessource')!r}")
+        if obj.get("kind") != "recording":
+            raise SpecError(f"a recording's kind is 'recording', not {obj.get('kind')!r}")
+        codes = obj.get("statusCodes")
+        tables = []
+        for entry in _required(obj, "tables", list, "recording"):
+            _expect_object(entry, "a table", {"name", "index", "columns", "parts", "firstPosition"})
+            name = _required(entry, "name", str, "table")
+            where = f"table {name!r}"
+            parts = [_part_from_json(p, entry, base, f"{where}, part {n}")
+                     for n, p in enumerate(_optional(entry, "parts", list, where) or [])]
+            tables.append(Table(name, index_from_json(entry.get("index")),
+                                [Column.from_json(c) for c in _required(entry, "columns", list, where)],
+                                parts, _optional(entry, "firstPosition", int, where)))
+        return cls(_required(obj, "id", str, "recording"), tables, _optional(obj, "title", str, "recording"),
+                   _optional(obj, "provenance", dict, "recording"),
+                   None if codes is None else [StatusCode.from_json(c) for c in _required(obj, "statusCodes", list,
+                                                                                            "recording")],
+                   _optional(obj, "signatures", list, "recording"),
+                   os.path.abspath(os.fspath(base)) if base is not None else None)
+
+    def save(self, path: str | os.PathLike[str]) -> None:
+        """Writes the JSON form, paths relative to its folder, replacing the
+        file in one step."""
+        path = os.path.abspath(os.fspath(path))
+        folder = os.path.dirname(path)
+        text = json.dumps(self.to_json(base=folder), indent=1, ensure_ascii=False) + "\n"
+        handle, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temporary, path)
+        except BaseException:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+            raise
+
+    # -- identity (section 7.5)
+
+    def identity_json(self) -> dict[str, Any]:
+        """The object `dataSha256` hashes."""
+        obj: dict[str, Any] = {}
+        if self.status_codes is not None:
+            obj["statusCodes"] = [{"code": c.code, "meaning": c.meaning}
+                                  for c in sorted(self.status_codes, key=lambda c: c.code)]
+        tables = []
+        for table in sorted(self.tables, key=lambda t: t.name):
+            parts = []
+            for part in table.parts:
+                arrays = {}
+                for name, spec in part.arrays.items():
+                    dtype, nullable = _open_type(table, name, "arrays")
+                    arrays[name] = spec.identity(dtype, nullable=nullable)
+                entry: dict[str, Any] = {"first": table.index.first_json(part.start, part.start_row),
+                                         "arrays": arrays}
+                if part.status:
+                    entry["status"] = {name: spec.identity("integer") for name, spec in part.status.items()}
+                parts.append(entry)
+            tables.append({"name": table.name, "index": table.index.identity_json(),
+                           "columns": [c.identity_json() for c in table.columns], "parts": parts})
+        obj["tables"] = tables
+        return obj
+
+    def identity(self) -> str:
+        """`dataSha256`, as hex: what the recording's values are, never where
+        they are."""
+        return digest(self.identity_json())
+
+    def content_sha256(self, base: str | os.PathLike[str] | None = None) -> str:
+        """`contentSha256`: the spec as saved in `base` (default the folder it
+        was loaded from)."""
+        if base is None:
+            base = self._folder
+        if base is None:
+            raise SpecError("contentSha256 is of the spec as saved: give base, the folder it is saved in")
+        return digest(self.to_json(base=base))
+
+    # -- changing
+
+    def renamed(self, names: Mapping[str, str]) -> "RecordingSpec":
+        """The same spec with columns renamed everywhere: columns, arrays,
+        status and index columns."""
+        existing = {c.name for t in self.tables for c in t.columns}
+        unknown = [old for old in names if old not in existing]
+        if unknown:
+            raise SpecError(f"no column is called {', '.join(map(repr, unknown))}")
+
+        def new(name: str) -> str:
+            return names.get(name, name)
+
+        tables = []
+        for table in self.tables:
+            index = table.index
+            if index.column is not None:
+                index = replace(index, column=new(index.column))
+            parts = [replace(part, arrays={new(k): v for k, v in part.arrays.items()},
+                             status={new(k): v for k, v in part.status.items()} if part.status else None)
+                     for part in table.parts]
+            tables.append(replace(table, index=index, columns=[replace(c, name=new(c.name)) for c in table.columns],
+                                  parts=parts))
+        return replace(self, tables=tables)
+
+    def checked(self) -> "RecordingSpec":
+        """The same spec with block checks on every array and `rowCount` on
+        every part, reading each file once (each CSV once, however many of
+        its columns are used). A spec already checked is verified."""
+        tables = []
+        for table in self.tables:
+            parts = []
+            for number, part in enumerate(table.parts):
+                done: dict[tuple[str, str], ArraySpec] = {}
+                for members in _groups(part, table.columns).values():
+                    first = members[0][2].checked()
+                    for kind, name, spec in members:
+                        done[(kind, name)] = first if spec is members[0][2] else replace(
+                            spec, byte_range=first.byte_range, check=first.check)
+                for kind, name, spec in part.all_arrays():
+                    if (kind, name) not in done:
+                        done[(kind, name)] = spec.checked()
+                count = _count_of(done, f"table {table.name!r}, part {number}")
+                if part.row_count is not None and part.row_count != count:
+                    raise SourceChangedError(f"table {table.name!r}, part {number} has {count} rows, not the "
+                                             f"{part.row_count} its rowCount says")
+                parts.append(replace(part, arrays={n: done[("arrays", n)] for n in part.arrays},
+                                     status={n: done[("status", n)] for n in part.status} if part.status else None,
+                                     row_count=count))
+            tables.append(replace(table, parts=parts))
+        return replace(self, tables=tables)
+
+    def open(self) -> "Any":
+        """A `Recording` to read it: no file is opened until it is read."""
+        from .reading import Recording
+
+        return Recording(self)
+
+    def after(self, previous: "RecordingSpec") -> "RecordingSpec":
+        """The rows of this spec past `previous`, by position (section 10)."""
+        from .after import after
+
+        return after(self, previous)
+
+
+def _open_type(table: Table, name: str, kind: str) -> tuple[str, bool]:
+    if kind == "status":
+        return "integer", False
+    dtype, nullable = table.columns[name].open_type()
+    return dtype, nullable
+
+
+def _count_of(arrays: Mapping[tuple[str, str], ArraySpec], where: str) -> int:
+    """Rows of checked arrays, which must agree."""
+    counts = {}
+    for (kind, name), spec in arrays.items():
+        if isinstance(spec, CsvColumn):
+            with spec.open() as reader:
+                counts[f"{kind}[{name!r}]"] = reader.length
+        else:
+            counts[f"{kind}[{name!r}]"] = spec.rows[1] - spec.rows[0]
+    if len(set(counts.values())) > 1:
+        raise SourceChangedError(f"{where}: its arrays have different numbers of rows: " +
+                                 ", ".join(f"{n} {c}" for n, c in counts.items()))
+    return next(iter(counts.values())) if counts else 0
+
+
+def load(path: str | os.PathLike[str]) -> RecordingSpec:
+    """A saved spec, paths taken from its folder."""
+    path = os.path.abspath(os.fspath(path))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            obj = json.load(handle)
+    except OSError as error:
+        from .arrays import _os_error
+
+        raise _os_error(path, error, "read") from error
+    except ValueError as error:
+        raise SpecError(f"{path} is not JSON: {error}") from None
+    if isinstance(obj, dict) and obj.get("kind") == "template":
+        raise SpecError(f"{path} holds a template, which this version does not read yet (step 4)")
+    return RecordingSpec.from_json(obj, base=os.path.dirname(path))
+
+
+__all__ = ["Column", "Columns", "Part", "RecordingSpec", "StatusCode", "Table", "VALID_INVALID", "load"]

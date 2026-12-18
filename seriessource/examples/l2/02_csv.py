@@ -1,6 +1,6 @@
 """Level 2 from CSV: every column of a file in one pass.
 
-PLANNED INTERFACE (step 3, doc/seriessource.md section 7.7): not built yet.
+See doc/seriessource.md section 7.7.
 
 Run: uv run python examples/l2/02_csv.py
 """
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as folder:
     spec = spec.renamed({"Time (s)": "time", "Force (N)": "force", "State": "state"})
 
     table = spec.tables[0]
-    print(table.index)                                 # IrregularTime(column='time', unit='s', start='0 s')
+    print(table.index)                                 # IrregularTime(column='time', unit='s')
     print([(c.name, c.dtype) for c in table.columns])  # [('time', 'double'), ('force', 'double'), ('state', 'category')]
     print(table.columns["state"].categories)           # {0: 'idle', 3: 'running', 7: 'fault'}
 
