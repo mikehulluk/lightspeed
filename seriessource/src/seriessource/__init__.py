@@ -22,6 +22,7 @@ from .arrays import (
     StringSource,
     array_from_json,
 )
+from .bundling import bundle
 from .canonical import canonical, digest
 from .csvarrays import DATA_TYPES, CsvBlock, CsvCheck, CsvColumn, CsvFormat
 from . import signin
@@ -77,5 +78,5 @@ __all__ = [
     "RegularTime", "StatusCode", "Table", "TableReader", "VALID_INVALID", "from_csv", "from_hdf5", "from_npy",
     "from_raw", "load",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
-    "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter",
+    "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
 ]
