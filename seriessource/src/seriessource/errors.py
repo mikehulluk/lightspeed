@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class Error(Exception):
-    """Base of every seriessource error."""
+    """Base of every seriessource error. `array` is the level-1 spec
+    (`ArraySpec`) whose opening or reading raised it, when a recording's
+    column was being read (`ColumnSource`); None otherwise."""
+
+    array: Any = None
 
 
 class SpecError(Error, ValueError):

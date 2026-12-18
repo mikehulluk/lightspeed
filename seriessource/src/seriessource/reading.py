@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 from fractions import Fraction
 from typing import Any, Callable, Iterator, Mapping
 
@@ -33,14 +34,28 @@ _SourceCheck = Callable[[np.ndarray, int], None]
 MAX_OPEN_READERS = 64
 
 
+@contextmanager
+def _marked(array: Any) -> Iterator[None]:
+    """Every `ss.Error` raised inside is marked with the level-1 spec it
+    came from (`error.array`), unless an inner one already marked it."""
+    try:
+        yield
+    except Error as error:
+        if error.array is None:
+            error.array = array
+        raise
+
+
 class ColumnSource:
     """An `ArraySource` (or `StringSource`) of a column of one part: values
     of the column's type, checked as they are read. Its reader may be closed
     while it is not in use (`MAX_OPEN_READERS`) and is opened again when it
-    is next read."""
+    is next read. `array` is its level-1 spec: every `ss.Error` raised
+    opening or reading it carries it as `error.array`."""
 
     def __init__(self, recording: "Recording", opener: Callable[[], Any], inner: Any, where: str,
-                 checks: list[_SourceCheck]) -> None:
+                 checks: list[_SourceCheck], array: Any = None) -> None:
+        self.array = array
         self._recording = recording
         self._opener = opener
         self._inner: Any = inner
@@ -61,14 +76,15 @@ class ColumnSource:
         return self._dtype
 
     def _raw(self, start: int, end: int) -> np.ndarray:
-        with self._recording._lock:
+        with self._recording._lock, _marked(self.array):
             inner = self._recording._use(self)
             return inner.read_strings(start, end) if self.strings else inner.read_range(start, end)
 
     def read_range(self, start: int, end: int) -> np.ndarray:
         values = self._raw(start, end)
-        for check in self._checks:
-            check(values, start)
+        with _marked(self.array):
+            for check in self._checks:
+                check(values, start)
         return values
 
     read_strings = read_range
@@ -78,7 +94,7 @@ class ColumnSource:
             yield self.read_range(start, min(start + block_size, self.length))
 
     def identity(self) -> str:
-        with self._recording._lock:
+        with self._recording._lock, _marked(self.array):
             return self._recording._use(self).identity()
 
     def _reopen(self) -> None:
@@ -233,17 +249,19 @@ class TableReader:
                     return spec.open(dtype, nullable=nullable, share=share)
                 return spec.open(dtype, nullable=nullable)
 
-            inner = opener()
-            try:
-                if self._counts[number] is None:
-                    self._counts[number] = inner.length
-                elif inner.length != self._counts[number]:
-                    raise SourceChangedError(f"{where} has {inner.length} rows, but its part has "
-                                             f"{self._counts[number]}")
-                source = ColumnSource(self.recording, opener, inner, where, self._checks(number, kind, name, where))
-            except BaseException:
-                inner.close()
-                raise
+            with _marked(spec):
+                inner = opener()
+                try:
+                    if self._counts[number] is None:
+                        self._counts[number] = inner.length
+                    elif inner.length != self._counts[number]:
+                        raise SourceChangedError(f"{where} has {inner.length} rows, but its part has "
+                                                 f"{self._counts[number]}")
+                    source = ColumnSource(self.recording, opener, inner, where,
+                                          self._checks(number, kind, name, where), spec)
+                except BaseException:
+                    inner.close()
+                    raise
             self._sources[key] = source
             self.recording._opened.append(source)
             self.recording._use(source)

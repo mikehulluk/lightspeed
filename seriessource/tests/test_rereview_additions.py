@@ -87,6 +87,42 @@ def _values(spec):
     return out
 
 
+# --------------------------------------------------------------- error.array
+
+
+def test_every_error_carries_its_array(tmp_path):
+    assert ss.Error("x").array is None and ss.SpecError("x").array is None
+    (path,) = _npys(tmp_path, 70_000)
+    spec = ss.from_npy(path, step="1 s").checked()
+    array = spec.tables[0].parts[0].arrays["p0"]
+    os.unlink(path)
+    with spec.open() as recording:
+        (part,) = recording.table(spec.tables[0].name).parts()
+        with pytest.raises(ss.SourceMissingError) as caught:
+            part.arrays["p0"]
+        assert caught.value.array == array
+    np.save(path, np.arange(70_000, dtype=np.float64) + (np.arange(70_000) == 69_000))
+    with spec.open() as recording:
+        (part,) = recording.table(spec.tables[0].name).parts()
+        source = part.arrays["p0"]
+        assert source.array == array
+        source.read_range(0, 10)
+        with pytest.raises(ss.SourceChangedError) as caught:
+            source.read_range(68_000, 70_000)
+        assert caught.value.array == array and caught.value.block == 1
+
+
+def test_a_check_of_values_carries_its_array(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("v,s\n1,0\n2,7\n")
+    spec = ss.from_csv(path, step="1 s", status={"v": "s"}, codes=ss.VALID_INVALID)
+    with spec.open() as recording:
+        (part,) = recording.table(spec.tables[0].name).parts()
+        with pytest.raises(ss.SourceChangedError, match="not declared") as caught:
+            part.status["v"].read_range(0, 2)
+        assert caught.value.array == spec.tables[0].parts[0].status["v"]
+
+
 # --------------------------------------------------------------- write_json_atomic
 
 
