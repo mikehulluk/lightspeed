@@ -2359,6 +2359,36 @@ verifies the copy (usually from the page cache), rather than hashing while
 it copies, which would duplicate the per-format check code; lock files under
 `locks/` still accumulate (cache-format.md says they are never removed).
 
+### 16.11 limelight after the re-review (batch 1, 2026-12-18)
+
+Corrections to section 15, made by limelight's branch `seriessource`
+(16 commits after `fa662a8`; 839 tests; all 11 baseline PDFs unchanged;
+two clean builds byte-identical; a null build runs only the template scan).
+
+- **Artists (15.1):** a text, category or calendarPeriod column on a
+  continuous or time axis, as `sizeBy`, or as a map position is refused when
+  a package opens; `plot(large=True)` raises when the points cannot be a
+  large series (only the automatic, size-based choice falls back).
+- **Figure packages (15.2):** a held dataset is `{id, dataSha256}`, always at
+  `datasets/<id>.ssrec`; no manifest-level `dataSha256`. A reference's
+  `dataSha256` is checked when the report adds the package. Folders are
+  written atomically, as zips. A folder package loads with
+  `confine="checked"` unless opened with `open_limelight(confine=...)`.
+- **Reader (15.3):** `rows_for_dataset`; `table_rows` needs `rowCount`.
+- **Downloads (15.3):** host decisions are not moved over from old
+  settings. One Qt-free policy (`download_policy.py`) serves `LL` and the
+  app; hosts are `ss.Url.host`.
+- **Builds:** every step depends on limelight, seriessource, lightspeed and
+  `uv.lock`; the Decider is `content`. `env.Data` declares each `.ssrec`
+  and its CSV; consumers depend on the `.ssrec` only. Templates are read by
+  `env.Scan`, a step run every build (full `scan()`, `since=` optional),
+  whose identical output stops what follows; followers are never used in a
+  build. A rollover step empties its folder (`limelight.build.fresh_folder`)
+  and declares its `.sstemplate`. PDFs take `SOURCE_DATE_EPOCH` (default 0).
+- **Examples (15.5):** example30 generates its file in its own step into
+  `_generated/`; example40's scatter reads through `read_dataset`; a new
+  example50_template shows growing logs.
+
 ## 17. Open questions
 
 1. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
