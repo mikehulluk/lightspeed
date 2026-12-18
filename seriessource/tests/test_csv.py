@@ -481,3 +481,19 @@ def test_random_quoted_records_across_blocks_and_ranges(tmp_path, monkeypatch):
         part = ss.CsvColumn(path, "n", byte_range=(offsets[first], end))
         assert _read(part, "integer").tolist() == list(range(first, last))
         assert _read(part.checked(), "integer").tolist() == list(range(first, last))
+
+
+def test_spec_and_reader_identities_agree(tmp_path):
+    """Found in the level-2 design review: a checked CSV's spec identity left
+    out the type its reader adds."""
+    path = _write(tmp_path / "a.csv", "x\n1\n2\n")
+    for spec in (ss.CsvColumn(path, "x"), ss.CsvColumn(path, "x").checked()):
+        with spec.open() as text, spec.open("double") as numbers:
+            assert text.identity() == spec.identity() == spec.identity("text")
+            assert numbers.identity() == spec.identity("double") != spec.identity()
+
+
+def test_url_identity_needs_no_download(isolated_downloads):
+    url = ss.Url("https://data.example/a.npy", "0" * 64, 10)
+    isolated_downloads.opener = lambda u: (_ for _ in ()).throw(AssertionError("downloaded"))
+    assert ss.Npy(url).identity() == ss.Npy(url).identity()

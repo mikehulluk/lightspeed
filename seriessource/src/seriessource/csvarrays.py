@@ -297,6 +297,10 @@ class CsvColumn(ArraySpec):
     def _make_core(self, path: str) -> _Core:
         return _CsvCore(self, path, None, False)
 
+    def _read_as(self, dtype: str | None, nullable: bool) -> dict[str, Any] | None:
+        # A CSV holds text: no type, and categories (strings at level 1), are text.
+        return super()._read_as("text" if dtype in (None, "category") else dtype, nullable)
+
     def open(self, dtype: str | None = None, *, nullable: bool = False) -> ArrayReader | StringReader:
         """A reader of the column: its text, or with `dtype` (one of
         `DATA_TYPES`) each cell parsed as that type (section 5.3). `nullable`
@@ -856,13 +860,7 @@ class _CsvCore(_Core):
         return {"bytes": [self._byte_start, self._byte_end]}
 
     def _read_as(self) -> dict[str, Any] | None:
-        # Only what changes the values: text and categories are the same
-        # strings; nullable changes only the type integers and booleans have.
-        dtype = "text" if self._as in (None, "category") else self._as
-        obj: dict[str, Any] = {"dtype": dtype}
-        if self._nullable and dtype in ("integer", "natural", "boolean"):
-            obj["nullable"] = True
-        return obj
+        return self.spec._read_as(self._as, self._nullable)
 
     def _grew_message(self) -> str:
         return (f"{self.path} has grown past byte {self._byte_end}, where the spec's last record ends without a "

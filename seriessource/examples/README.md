@@ -19,6 +19,7 @@ uv run --with h5py python examples/l1/02_hdf5.py
 | `04_csv_formats.py` | `;` and decimal commas, skipped lines, a units row, a BOM, latin-1, no header, `NA` |
 | `05_checks.py` | `checked()`: appends are fine, edits raise; identity follows content, not location |
 | `06_json.py` | saving specs as JSON with relative paths, and reading them back |
+| `07_numpy_arrays.py` | from numpy arrays in memory to specs: `np.save`, a structured array as raw columns, a memory map |
 
 Level 1 is the part built so far. Recordings (level 2, `l2/`), templates
 and following (level 3, `l3/`), and the writer come with later steps of

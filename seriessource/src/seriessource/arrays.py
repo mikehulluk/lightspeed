@@ -288,19 +288,33 @@ class ArraySpec:
             obj["check"] = self.check.to_json()
         return obj
 
-    def identity(self) -> str:
-        """What the array holds, as a SHA-256 hex digest: never its path when
+    def identity(self, dtype: str | None = None, *, nullable: bool = False) -> str:
+        """What the array holds, read as `dtype` (a column type, or None for
+        how level 1 gives it), as a SHA-256 hex digest: never its path when
         it is checked, so a copied or moved file keeps it (section 7.5).
         Defaults are filled in, so specs that read the same values from the
-        same file get the same identity. An unchecked local file is opened to
-        learn its extent and the file state the identity names."""
-        if self.check is not None or isinstance(self.file, Url) and self._has_extent():
-            return self._identity(self._extent_json(), None)
+        same file get the same identity, and a reader's identity is its
+        spec's. An unchecked local file is opened to learn its extent and the
+        file state the identity names; a `url` is never downloaded for it."""
+        read_as = self._read_as(dtype, nullable)
+        if self.check is not None or isinstance(self.file, Url):
+            return self._identity(self._extent_json(), None, read_as)
         core = self._core()
         try:
-            return core.identity()
+            return core.identity(read_as)
         finally:
             core.close()
+
+    def _read_as(self, dtype: str | None, nullable: bool) -> dict[str, Any] | None:
+        """How values are read, as far as it changes them: a column type, and
+        `nullable` where it changes the type given (integers and booleans
+        become float64 with NaN)."""
+        if dtype is None:
+            return None
+        obj: dict[str, Any] = {"dtype": dtype}
+        if nullable and dtype in ("integer", "natural", "boolean"):
+            obj["nullable"] = True
+        return obj
 
     def _identity(self, extent: dict[str, Any], state: dict[str, str] | None,
                   read_as: dict[str, Any] | None = None) -> str:
@@ -553,7 +567,8 @@ class _Core:
         return {"rows": list(self.extent)}
 
     def _read_as(self) -> dict[str, Any] | None:
-        return None
+        """How this reader reads values, as `ArraySpec._read_as` gives it."""
+        return self.spec._read_as(None, False)
 
     def make_check(self) -> dict[str, Any]:
         """The spec fields `checked()` sets: the extent and its check."""
@@ -609,16 +624,18 @@ class _Core:
     def length(self) -> int:
         return self.extent[1] - self.extent[0]
 
-    def identity(self) -> str:
+    def identity(self, read_as: Any = "reader") -> str:
         """The identity of what this reader reads: for an unchecked local
         file, of the file as it was opened (section 7.5)."""
+        if read_as == "reader":
+            read_as = self._read_as()
         with self._lock:
             self._check_open()
             self.watch()
             st = self._opened
             state = {"path": self._realpath, "sizeBytes": str(st.size), "mtimeNs": str(st.mtime_ns),
                      "ctimeNs": str(st.ctime_ns), "inode": str(st.inode)}
-            return self.spec._identity(self._extent_json(), state, self._read_as())
+            return self.spec._identity(self._extent_json(), state, read_as)
 
     def _check_open(self) -> None:
         if self._closed:
