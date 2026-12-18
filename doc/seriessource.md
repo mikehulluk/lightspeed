@@ -73,15 +73,15 @@ input (decided 2026-12-18), never a format-specific source.
 - **Tagged.** Every object that is one of several kinds has a `"kind"` field,
   as language-v2.md plans for limelight: `{"kind": "hdf5", ...}`. No form is
   recognised by which fields it happens to have.
-- **camelCase** field names, as limelight's: `sizeBytes`, `stepNom`.
+- **camelCase** field names, as limelight's: `sizeBytes`, `rowCount`.
 - **Optional means optional.** A reader treats a missing field and `null` the
   same (so `dhall-to-json` output reads), and `to_json()` writes only what was
   set, never a default it filled in.
 - **Paths** are relative to the folder of the file the JSON is in, or
   absolute, written with `/` on every system.
 - **`"seriessource": 1`** heads every document: the version of the forms.
-- **Exact numbers.** Times are whole numbers of nanoseconds or whole-number
-  fractions of a unit, never floats, where limelight already has them so.
+- **Exact times.** Moments are ISO 8601 text to the nanosecond, and steps a
+  whole number or fraction with a unit (`"1/3 s"`): never floats.
 - **Canonical form** for hashing: RFC 8785 (JSON Canonicalization Scheme),
   which fixes key order and number formatting across languages.
 
@@ -240,8 +240,7 @@ existing `isinstance(x, ArraySource)` checks keep passing.
                  {"code": 9, "meaning": "absent", "label": "dropped", "marker": "cross", "color": "red"}],
  "tables": [
    {"name": "fast",
-    "index": {"kind": "regularTime", "origin": {"kind": "absoluteUtc", "epochOffsetGs": 1, "epochOffsetS": 797590800, "epochOffsetNs": 0},
-              "stepNom": 1, "stepDenom": 1000, "unit": "s"},
+    "index": {"kind": "regularTime", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
     "columns": [{"name": "x", "dtype": "double", "unit": "mm"},
                 {"name": "force", "dtype": "double", "unit": "N", "label": "Force"}],
     "parts": [{"arrays": {"x": {"kind": "hdf5", "file": {"kind": "path", "path": "run.h5"}, "dataset": "/x"},
@@ -271,55 +270,73 @@ column to a level-1 spec of integer codes as long as it, `rowCount` (optional,
 written by a scan) and `index` (optional, section 7.3). A part whose columns
 come from several files is allowed: the arrays name their own files.
 
-### 7.2 Indexes
+### 7.2 Time: `start`, `step` and `column`
 
-limelight's `Index`, every variant, in the tagged form language-v2.md plans:
+Decided 2026-12-18. A table says when its rows are in one of two ways:
+
+1. **Evenly spaced:** a `start` and a `step`. Row n is at `start + n × step`.
+2. **Not evenly spaced:** a `column` of the table that holds each row's time.
 
 | `kind` | Fields | Row n is at |
 |---|---|---|
+| `regularTime` | `start`, `step` | start + n × step |
+| `irregularTime` | `column`; `unit` and `start` if the column holds numbers; optional `gapOver` | the column's value (a date-time), or start + the column's value in `unit` |
+| `regularCalendar` | `start` (a period), `step` (periods); optional `renderAnchor` | the period start + n × step |
+| `irregularCalendar` | `column`; `unit` if the column holds dates; optional `renderAnchor` | the period the column names |
+| `regularInt`, `regularFloat` | `start`, `step`; optional `unit` | start + n × step |
+| `irregularArray` | `column`; optional `unit` | the column's value |
 | `none` | | n |
-| `regularTime` | `origin`, `stepNom`, `stepDenom`, `unit` (`ns`, `us`, `ms`, `s`, `Gs`) | origin + n · stepNom/stepDenom unit |
-| `regularCalendar` | `calendar` (`prolepticGregorian`), `unit` (`day`, `week`, `month`, `quarter`, `year`), `startOrdinal`, `step`, `renderAnchor` (`periodStart`, `periodMidpoint`, `periodEnd`) | period startOrdinal + n · step |
-| `regularInt` | `origin`, `step`, optional `unit` | origin + n · step |
-| `regularFloat` | `origin`, `step`, optional `unit` | origin + n · step |
-| `irregularTime` | `coordColumn`, `origin`, `unit`, optional `gapOver` | origin + the coordinate column's value, in unit |
-| `irregularCalendar` | `coordColumn`, `calendar`, `unit`, `renderAnchor` | the period the coordinate column names |
-| `irregularArray` | `coordColumn`, optional `unit` | the coordinate column's value |
 
-- **`origin`** of a time index is `{"kind": "relative"}` (elapsed time, drawn
-  as plain numbers) or `{"kind": "absoluteUtc", "epochOffsetGs": ...,
-  "epochOffsetS": ..., "epochOffsetNs": ...}` (a UTC moment, exact to the
-  nanosecond, drawn on a UTC axis). Python: `ss.utc("2026-12-18T09:00:00Z")`.
-- **`coordColumn`** names a column of the same table; for `irregularTime` it may
-  be numeric (in `unit`) or `datetime`, which is absolute in itself: then
-  `origin` must be `absoluteUtc` epoch 0.
-- **`gapOver`** (irregularTime, from limelight's planned SES-C2): a step longer
-  than this many `unit`s is a gap, not a line.
-- **`shownFrom`** (optional, `regularTime` and `irregularTime` with an
-  `absoluteUtc` origin; decided 2026-12-18): a UTC moment, in the same form as
-  `origin`, that times are shown relative to. The rows stay where `origin`
-  puts them, exactly; only what "0 s" means changes, as after
-  timeseries.basis' `reanchor_timebase()`: data recorded from 09:00:00 shown
-  from a stimulus at 09:05:12. Readers that have no use for it ignore it. It
-  is not part of `dataSha256`, since no value depends on it.
-- Coordinates of an irregular index must not decrease, within a part or from
+```json
+{"kind": "regularTime",       "start": "2026-12-18T09:00:00Z", "step": "1 ms"}
+{"kind": "regularTime",       "start": "0 s",                  "step": "2500 us"}
+{"kind": "irregularTime",     "column": "time"}
+{"kind": "irregularTime",     "column": "seconds", "unit": "s", "start": "2026-12-18T09:00:00Z"}
+{"kind": "regularCalendar",   "start": "2024-01",              "step": "1 month"}
+{"kind": "irregularCalendar", "column": "day"}
+```
+
+- **`start`** of a time index is a moment (ISO 8601 in UTC, ending `Z`, with up
+  to nine decimal places of seconds) or an elapsed time (`"0 s"`). A moment
+  puts the data on a clock (drawn on a UTC axis); an elapsed time puts it on a
+  stopwatch (drawn as plain numbers). Python: `start="2026-12-18T09:00:00Z"`.
+- **`step`** is a whole number or a fraction and a unit: `"1 ms"`,
+  `"2500 us"`, `"1/3 s"`; units `ns`, `us`, `ms`, `s`. It is kept exactly, never
+  as a float.
+- **A time `column`** is a column of the same table: `datetime` (each value a
+  moment; no `start` or `unit`), or numbers in `unit`, counted from `start`
+  (default `"0 s"`). A column of Unix times is numbers in `s` with
+  `start: "1970-01-01T00:00:00Z"`.
+- **Calendar** indexes are for readings that stand for a whole period: daily,
+  weekly, monthly, quarterly or yearly. `start` is written as the period:
+  `"2024-01-15"` (day), `"2024-W03"` (week), `"2024-01"` (month), `"2024-Q1"`,
+  `"2024"`; `step` as `"1 day"`, `"1 month"` and so on. A calendar column holds
+  `calendarPeriod` values written the same way, or `date`s with a `unit`.
+  `renderAnchor` (`periodStart`, the default, `periodMidpoint` or `periodEnd`)
+  says where in its period a reading is drawn.
+- **`gapOver`** (irregularTime, from limelight's planned SES-C2): a duration
+  (`"5 s"`); a longer step between rows is drawn as a gap, not a line.
+- Values of a time or calendar column must not decrease, within a part or from
   one part to the next; reading raises where they do.
 
 ### 7.3 Parts and time
 
-Rows have a **position**: their number counting through the table's parts in
-order, from 0. Positions are only for saying how far a read has got
-(`after`, section 10). **Times come only from indexes**, never from
-positions:
+A part's rows follow on from the previous part's, as if the parts were one
+array: with `regularTime`, the first row of part 2 is one `step` after the
+last row of part 1.
 
-- A part with no `index` continues the previous part: its first row is the
-  table index's next row, as if the parts were one array.
-- A part with an `index` starts its own run: its rows are placed by that index
-  from its own row 0. This is how a recording restarts, or a second file starts
-  at its own moment, or a pause is a gap (limelight's planned piecewise-regular
-  index, SES-Q3, is a table of such parts). The part's index must be the
-  table's kind, with the same `unit` (and for irregular kinds the same
-  `coordColumn`).
+A part may give **its own `start`**: its rows then begin again from there,
+with the table's step or unit. That is how a recording restarts, a second
+file begins at its own moment, or a pause becomes a gap:
+
+```json
+"parts": [{"arrays": {...}},
+          {"start": "2026-12-18T10:06:40Z", "arrays": {...}}]
+```
+
+Rows also have a **position**: their number counting through the parts from
+0. Positions say only how far a read has got (`after`, section 10); they never
+say when a row happened.
 
 ### 7.4 Reading one
 
@@ -515,13 +532,13 @@ left until a measurement shows the need (review, 2026-12-18).
 
 - `Recording.open(spec)` (a `RecordingSpec`, or its JSON file) makes one
   channel per column; each run of parts (section 7.3) is a segment, its
-  `TimeBase` from the part's index: `regularTime` with an `absoluteUtc` origin
+  `TimeBase` from the table's time: `regularTime` with a moment as `start`
   gives a `RegularGrid` on a `TimeAnchor` at that moment; `irregularTime` an
-  `IrregularGrid`. With `shownFrom`, the grid's offsets stay measured from
-  `origin` and the `TimeBase` is anchored at `shownFrom`, which is what
-  `reanchor_timebase()` makes, so a reanchored series is written and read back
-  exactly. Other index kinds raise, saying timeseries.basis analyses
-  time. A `relative` origin needs an anchor from the caller.
+  `IrregularGrid`. Reanchoring (`reanchor_timebase()`) is a way of viewing
+  times, not data: a reanchored series is saved from its real start, and
+  reanchored again after it is read (decided 2026-12-18). Other index kinds raise, saying timeseries.basis analyses
+  time. A `start` that is an elapsed time (`"0 s"`) needs an anchor from the
+  caller.
 - Its own HDF5 files still open: reading one makes a `RecordingSpec` of `hdf5`
   arrays. `open_dataset()` is replaced by a one-part spec.
 - It reads rows in any order (`sosfiltfilt` reads the end first;
@@ -566,7 +583,7 @@ All proposed API; none of it runs yet.
 
 ```python
 spec = ss.RecordingSpec.one_column("force", ss.Hdf5("/data/run.h5", "/force"),
-                                   index=ss.RegularTime(origin=ss.relative(), step=(1, 1000), unit="s"))
+                                   index=ss.RegularTime(start="0 s", step="1 ms"))
 lightspeed.plot_series(ax, spec, column="force")
 ```
 
@@ -576,7 +593,7 @@ lightspeed.plot_series(ax, spec, column="force")
 log = "trial-07.csv"
 spec = ss.RecordingSpec(id="trial-07", tables=[ss.Table(
     "t",
-    index=ss.IrregularTime(coord_column="time", origin=ss.utc("2026-12-18T09:00:00Z"), unit="s"),
+    index=ss.IrregularTime(column="time", unit="s", start="2026-12-18T09:00:00Z"),
     columns=[ss.Column("time", "double", unit="s"), ss.Column("x", "double", unit="mm"),
              ss.Column("force", "double", unit="N"), ss.Column("state", "category")],
     parts=[ss.Part(arrays={"time": ss.CsvColumn(log, "Time (s)"), "x": ss.CsvColumn(log, "Position (mm)"),
@@ -593,19 +610,18 @@ spec.checked().save("trial-07.recording.json")     # freeze it, with block check
 ```json
 {"seriessource": 1, "id": "hours",
  "tables": [{"name": "t",
-   "index": {"kind": "regularTime", "origin": {"kind": "absoluteUtc", "epochOffsetGs": 1, "epochOffsetS": 797590800, "epochOffsetNs": 0},
-             "stepNom": 1, "stepDenom": 1000, "unit": "s"},
+   "index": {"kind": "regularTime", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
    "columns": [{"name": "x", "dtype": "double", "unit": "mm"}],
    "parts": [
      {"arrays": {"x": {"kind": "hdf5", "file": {"kind": "path", "path": "hour-09.h5"}, "dataset": "/x"}}},
-     {"index": {"kind": "regularTime", "origin": {"kind": "absoluteUtc", "epochOffsetGs": 1, "epochOffsetS": 797594800, "epochOffsetNs": 0},
-                "stepNom": 1, "stepDenom": 1000, "unit": "s"},
+     {"start": "2026-12-18T10:06:40Z",
       "arrays": {"x": {"kind": "hdf5", "file": {"kind": "path", "path": "hour-10.h5"}, "dataset": "/x"}}}]}]}
 ```
 
 The first file starts at 09:00:00 and holds an hour; the second starts at
 10:06:40, so 400 s between them are a gap. Positions run on (3,600,000 is the
-second file's first row) but play no part in time.
+second file's first row) but play no part in time: the second part's own
+`start` places it.
 
 **4. Interleaved raw binary.**
 
@@ -630,7 +646,7 @@ recording's `statusCodes` saying what its codes mean.
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("/data/rig/run.csv"), updates="append", id="rig",
     tables=[ss.Table("t",
-        index=ss.RegularTime(origin=ss.utc("2026-12-18T09:00:00Z"), step=(1, 1000), unit="s"),
+        index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
         columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")],
         part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)"),
                              "force": ss.CsvColumn(ss.FILE, "Force (N)")}))],
@@ -661,7 +677,7 @@ and blocks extended:
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("/data/rig/run-*.csv"), updates="append", drop="oldest", id="rig",
     tables=[ss.Table("t",
-        index=ss.IrregularTime(coord_column="time", origin=ss.utc_epoch(), unit="s"),   # the column holds Unix time
+        index=ss.IrregularTime(column="time", unit="s", start="1970-01-01T00:00:00Z"),   # the column holds Unix time
         columns=[ss.Column("time", "double", unit="s"), ss.Column("force", "double", unit="N")],
         part=ss.Part(arrays={"time": ss.CsvColumn(ss.FILE, "Unix time (s)"),
                              "force": ss.CsvColumn(ss.FILE, "Force (N)")}))],
@@ -725,7 +741,7 @@ internals may change completely, and its examples are updated with it.
 | `Manifest.sources : List Source` | `datasets : List SS.RecordingSpec` (the name language-v2.md planned) |
 | `Source = < csv | hdf >`, `IndexedTableFromCsv`, `IndexedTableFromHdf5` | one `RecordingSpec`: one table, one part, whose arrays are `csv` or `hdf5` |
 | `ArraySchema`, `DataType` | a table's `columns`, the same fields |
-| `Index` (untagged, prefixed fields) | the tagged index of section 7.2 (language-v2.md's plan) |
+| `Index` (untagged, prefixed fields) | the tagged index of section 7.2: `timeOrigin` + `EpochOffset` become `start` (a moment, or `"0 <unit>"` for relative), `timeStepNom`/`timeStepDenom`/`timeStepUnit` become `step` (`"1/1000 s"`), `startOrdinal` becomes a period (`"2024-01"`), `*CoordArray` becomes `column` |
 | `HdfArrayBinding`, `HdfStatusBinding` | `hdf5` arrays in `arrays` and `status` |
 | `StatusCode`, `StatusMeaning`, `StatusMarker` | `statusCodes`, unchanged fields |
 | `path` + `local : Optional LocalFile` + `remote : Optional RemoteFile` | `file`: `path` (bundled: inside the package; local: outside it) or `url` |
@@ -772,7 +788,8 @@ language still open: the reader turns a v1 `Source` into a `RecordingSpec`.
 
 Every field in limelight-v1-00 to -03 has a place above: `DataType` (5.3),
 `ArraySchema` (7.1), every `Index` variant, `TimeOrigin`, `EpochOffset`,
-`StepUnit`, calendars and render anchors (7.2), status codes with markers and
+`StepUnit` (`Gs` written as `"1000000000 s"`), calendars and render anchors
+(7.2), status codes with markers and
 colours and the 30-absent limit (7.1, 7.4), 2-D `column` (5.2), local, remote
 and bundled files (5.1, 15.2), provenance and signatures (7.5),
 `largeSeriesChunkSize` (13.2). Planned features gained on the way: CSV status
@@ -836,7 +853,7 @@ lightspeed/
    `RecordingWriter` that writes arrays to HDF5 (or `.npy`) and returns a
    checked `RecordingSpec`, stored inside the HDF5 file as an attribute (and
    optionally beside it as JSON), so one file describes itself. timeseries.basis
-   `save()` (with `shownFrom` for reanchored series), lightspeed's
+   `save()`, lightspeed's
    `write_series` and limelight's captured large plots would all use it, and
    `RollingWriter` is its growing form.
 2. **Calendar indexes.** Kept (2026-12-18): saying "these are daily readings"
@@ -844,8 +861,8 @@ lightspeed/
    `calendarPeriod` is the type of an irregular calendar index's column, so
    language-v2.md's question whether to drop it is answered: no. Downstream
    libraries that cannot use them yet raise a clear error. Proposed, not yet
-   agreed: `start` as a date (`"2024-01-01"`, `"2024-01"`) in place of
-   limelight's `startOrdinal`, and an optional `timeZone` (IANA name) saying
-   which zone a day is in, needed to place a period on a UTC axis.
+   agreed: an optional `timeZone` (IANA name) saying which zone a day is in,
+   needed to place a period on a UTC axis; and weeks starting on Monday, as
+   ISO weeks do. (`start` written as a period is in section 7.2.)
 3. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
    not covered; `"append"` covers CSV and raw files only.
