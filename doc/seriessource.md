@@ -91,7 +91,7 @@ input (decided 2026-12-18), never a format-specific source.
 - **Exact numbers.** Moments are ISO 8601 text to the nanosecond; steps and
   durations are a whole number, a fraction or a decimal with a unit (`"1 ms"`,
   `"1/3 s"`, `"0.001 s"`), read as exact fractions, never floats. Integers
-  (codes, counts, offsets) are JSON integers, and one beyond ±2^53 is a
+  (codes, counts, offsets) are JSON integers, and one beyond ±(2^53 − 1) is a
   `SpecError`, since not every JSON reader holds it exactly (decided
   2026-12-18). A spec holds no JSON floats: `regularFloat`'s `start` and
   `step` are decimal strings.
@@ -269,12 +269,14 @@ always has the same blocks, however it was read or scanned.
 - **`header`** (CSV): SHA-256 of the bytes before the first record.
 - **Shared checks.** CSV columns of one part that come from the same file,
   format and range share their blocks: the first carries the check and the
-  others say `"check": {"kind": "sameAs", "column": "x"}`, naming a data
-  column of the same part whose array carries a blocks check (no chains; a
-  different file, format or range is a `SpecError`). Allowed in `arrays` and
-  `status`; a level-2 form only, resolved to that column's check when read.
-  `to_json` always writes `sameAs` for the later columns of such a group
-  (data columns in column order, then status arrays in column order),
+  others say `"check": {"kind": "sameAs", "column": "x"}`, naming the
+  array of a column of the same part that carries the group's blocks check,
+  or `{"kind": "sameAs", "status": "x"}` naming a status array, for a file
+  of status codes alone (no chains; a different file, format or range is a
+  `SpecError`). Allowed in `arrays` and `status`; a level-2 form only,
+  resolved to that array's check when read. The first array of a group, in
+  the order data columns in column order, then status arrays in column
+  order, carries the check; `to_json` always writes `sameAs` for the rest,
   formats compared resolved, and reading refuses a check that repeats an
   earlier one; a group mixing checked and unchecked arrays is a `SpecError`
   (decided 2026-12-18, after review).
@@ -341,9 +343,9 @@ with force.open() as text:           # a StringSource: the cells as written
     text.read_strings(0, 10)
 ```
 
-A binary array opens as what its file holds. A CSV column holds text, so it
-opens as strings unless given its type (section 5.3), as level 2 gives it its
-column's `dtype` and `nullable`.
+An array opens as what its file holds (a CSV column as strings), or, given
+a column type, `spec.open(dtype, nullable=)`, as section 7.1's "Column
+types" says a column of that type gives it; level 2 opens each array so.
 
 `ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) is
 defined here as lightspeed defines it, so either protocol accepts the other's
@@ -352,7 +354,8 @@ seriessource imports h5py only to read HDF5 (an extra). A column of strings
 is a `StringSource` (`length`, `read_strings`, `close`). `StatusMap` stays
 lightspeed's, since it is how lightspeed's pyramids record missing kinds;
 lightspeed builds it from a spec's `statusCodes`, and from step 5 raises on a
-code not declared, where today it draws it as `UNKNOWN_KIND` (section 7.6). `identity()` returns `dataSha256` as hex (section 7.5); until
+code not declared, where today it draws it as `UNKNOWN_KIND` (section 7.6). A reader's `identity()` is its array's identity as hex (section 7.5), and a
+recording's is its `dataSha256`; until
 lightspeed takes specs (step 5) its `SourceIdentity` and memo key stay.
 Identity is a separate protocol, `IdentifiedArray` (`identity()`), so
 existing `isinstance(x, ArraySource)` checks keep passing.
@@ -448,8 +451,8 @@ the conversion: `spec.open(dtype, nullable=)` for every kind of file.
 With `nullable`, a column may have rows with no value: `double` gives NaN,
 as it always may, so `nullable` changes nothing for it and is left out of
 its identity; `integer`, `natural`, `boolean` and categories held as codes
-give float64 with NaN, stored in binary files as float64 (each value checked
-to be whole, or 0 or 1, and within ±2^53); `date` and `datetime` give NaT,
+give float64 with NaN, stored in binary files as float32 or float64 (each
+value checked to be whole, or 0 or 1, and within ±2^53); `date` and `datetime` give NaT,
 stored as the integer type's minimum; columns of strings (`text`,
 `calendarPeriod`, a CSV `category` without `categories`) give `None`. In
 HDF5 an empty string is `None` only in a nullable column, so a nullable HDF5
@@ -531,9 +534,11 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
   or `natural` with `unit`; for `irregularCalendar`, `calendarPeriod`, or
   `date` with `unit`; for `irregularArray`, any. Anything else is a
   `SpecError`.
-- Values of a time or calendar column must not decrease, within a part or from
-  one part to the next; equal values are allowed (two readings at one
-  moment). Reading checks this within each block, at each block's start
+- The times of an irregular index must not decrease, within a part or from
+  one part to the next; equal times are allowed (two readings at one
+  moment). Times, not values: over a number column a time is the part's
+  `start` + value × `unit`, so trials each counting from 0 with their own
+  `start` are in order. Reading checks this within each block, at each block's start
   against the block before (read for it if need be), and at each part's
   start against the part before, skipping empty parts; any decrease raises
   `SourceChangedError`. Where an increment begins, `after()` checks its
@@ -653,8 +658,7 @@ Its kept blocks count once against the 32 MB (section 6.2).
 Two digests over RFC 8785 canonical JSON:
 
 - **`dataSha256`**: everything values depend on, in a normalised form
-  (defaults filled in, durations as reduced fractions of a second, moments as
-  nanoseconds, each part's time as the exact time of its first row, so
+  (defaults filled in, durations and moments as exact seconds (below), each part's time as the exact time of its first row, so
   09:00:01 with `startRow` 0 and 09:00:00 with `startRow` 1000 at 1 ms are the
   same): each table's index, column
   names, dtypes and `nullable`, category codes and their labels (the label is
@@ -694,7 +698,8 @@ Two digests over RFC 8785 canonical JSON:
   sign in front if negative (`"1/3"`, `"5"`, `"-1/2"`). A part's `first` is
   `{"moment": "<seconds since 1970-01-01T00:00:00Z>"}`,
   `{"elapsed": "<seconds>"}`, `{"value": "<p/q>"}` (`regularInt`,
-  `regularFloat`), `{"period": "2024-01"}`, or `{"position": n}` (`none`).
+  `regularFloat`), or `{"period": "2024-01"}`; for `none` it is `null`, so
+  `firstPosition` and the row counts of earlier parts stay out of it.
   For `irregularTime` over a number column it is the part's `start`, which
   every time in the part depends on; for the other irregular indexes it is
   `null`. The index has every field but `start`, defaults filled in:
@@ -903,7 +908,7 @@ new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous
   resolved (relative or absolute alike) and CSV formats resolved, ignoring
   the last part's `rowCount`.
 - **The order of times** where the increment begins: an irregular index's
-  first new row is checked against `previous`'s last row (7.2), reading at
+  first new row's time is checked against `previous`'s last row's time (7.2), reading at
   most one more block; a decrease raises `SourceChangedError`. `previous`'s last, short block may have grown, so `after` re-hashes
   that block's rows as `previous` had them, from the file (one block).
   Otherwise it raises `SourceRewrittenError`.

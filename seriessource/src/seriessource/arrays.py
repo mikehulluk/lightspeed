@@ -359,7 +359,9 @@ class ArraySpec:
         if dtype == "category":
             dtype = "integer"
         obj: dict[str, Any] = {"dtype": dtype}
-        if nullable and dtype in ("integer", "natural", "boolean"):
+        # nullable changes values for these (NaN for integers and booleans,
+        # None for an HDF5 empty string); never for double.
+        if nullable and dtype in ("integer", "natural", "boolean", "text", "calendarPeriod"):
             obj["nullable"] = True
         return obj
 
@@ -614,6 +616,13 @@ class _Core:
     def _where(self) -> str:
         return self.path
 
+    @property
+    def _file_dtype(self) -> np.dtype:
+        """The type values are read from the file as, before any column type:
+        native byte order, booleans as uint8."""
+        stored = self.stored_dtype
+        return np.dtype(np.uint8) if stored.kind == "b" else stored.newbyteorder("=")
+
     # -- column types (section 7.1), for binary files
 
     def set_type(self, dtype: str, nullable: bool) -> None:
@@ -684,8 +693,10 @@ class _Core:
             if values.size and values.dtype.kind in "iuf":
                 if dtype == "natural" and (values < 0).any():
                     raise bad(values < 0, "a whole number from 0")
-                if self._out == np.float64 and (np.abs(values.astype(np.float64)) > 2**53).any():
-                    raise bad(np.abs(values.astype(np.float64)) > 2**53, "a whole number a nullable column holds exactly")
+                if self._out == np.float64 and values.dtype.kind in "iu" and values.dtype.itemsize == 8:
+                    big = (values > 2**53) if values.dtype.kind == "u" else ((values > 2**53) | (values < -2**53))
+                    if big.any():
+                        raise bad(big, "a whole number a nullable column holds exactly")
                 if self._out == np.int64 and values.dtype == np.uint64 and (values > np.iinfo(np.int64).max).any():
                     raise bad(values > np.iinfo(np.int64).max, "a whole number that fits in 64 signed bits")
             return values.astype(self._out)
@@ -1060,7 +1071,7 @@ class _Hdf5Core(_Core):
     def _read_file(self, start: int, end: int) -> np.ndarray:
         end = min(end, int(self._dataset.shape[0]))
         if end <= start:
-            return np.empty(0, dtype=self.dtype)
+            return np.empty(0, dtype=object if self.strings else self._file_dtype)
         spec = self.spec
         if spec.field is not None:
             values = np.asarray(self._dataset.fields(spec.field)[start:end])
@@ -1071,7 +1082,7 @@ class _Hdf5Core(_Core):
         if not self.strings:
             if values.dtype.kind == "b":
                 return np.ascontiguousarray(values).view(np.uint8)
-            return values.astype(self.dtype, copy=False)
+            return values.astype(self._file_dtype, copy=False)
         texts = []
         for value in values.tolist():
             if isinstance(value, bytes):

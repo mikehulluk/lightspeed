@@ -102,3 +102,47 @@ def test_unchecked_identity_does_not_open_the_file(tmp_path, monkeypatch):
     before = spec.identity("double")
     monkeypatch.setattr(type(spec), "_make_core", lambda *a: (_ for _ in ()).throw(AssertionError("opened")))
     assert spec.identity("double") == before
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_typed_hdf5_reads(tmp_path, checked):
+    """Found in review: typed HDF5 reads converted before hashing and typing."""
+    path = tmp_path / "t.h5"
+    with h5py.File(path, "w") as f:
+        f["i"] = np.array([1, -2], dtype=">i2")
+        f["f"] = np.array([0.5, np.nan], dtype=np.float32)
+        f["u"] = np.array([2**63 + 5], dtype=np.uint64)
+        f["t"] = np.array([0, 10**18], dtype=np.int64)
+        f["d"] = np.array([1, np.iinfo(np.int32).min], dtype=np.int32)
+        f["b"] = np.array([True, False])
+
+    def spec(name):
+        s = ss.Hdf5(path, name)
+        return s.checked() if checked else s
+
+    assert _read(spec("i"), "integer").tolist() == [1, -2]
+    assert _read(spec("f"), "double").dtype == np.float64
+    with pytest.raises(ss.SourceChangedError, match="whole number"):
+        _read(spec("f"), "integer", nullable=True)
+    with pytest.raises(ss.SourceChangedError, match="64 signed bits"):
+        _read(spec("u"), "integer")
+    assert str(_read(spec("t"), "datetime")[1]) == "2001-09-09T01:46:40.000000000"
+    days = _read(spec("d"), "date", nullable=True)
+    assert str(days[0]) == "1970-01-02" and np.isnat(days[1])
+    assert _read(spec("b"), "boolean").tolist() == [1, 0]
+    with spec("i").open("integer") as reader:
+        assert reader.identity() == spec("i").identity("integer")
+
+
+def test_nullable_text_has_its_own_identity(tmp_path):
+    path = tmp_path / "s.h5"
+    with h5py.File(path, "w") as f:
+        f["t"] = np.array(["a", ""], dtype=h5py.string_dtype())
+    spec = ss.Hdf5(path, "/t").checked()
+    assert spec.identity("text") != spec.identity("text", nullable=True)
+
+
+def test_nullable_integer_beyond_2_53_raises(tmp_path):
+    spec = _npy(tmp_path, np.array([2**53 + 1], dtype=np.int64))
+    with pytest.raises(ss.SourceChangedError, match="exactly"):
+        _read(spec, "integer", nullable=True)
