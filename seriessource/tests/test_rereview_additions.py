@@ -252,6 +252,85 @@ def test_bundle_of_a_writers_own_file(tmp_path):
     np.testing.assert_array_equal(_values(ss.load(tmp_path / "out" / "w.ssrec"))[("w", 0, "x")], np.arange(5.0))
 
 
+# --------------------------------------------------------------- index_values
+
+
+def _index_values(index, parts, columns=(("v", "double"),)):
+    """index_values of every part of a one-table spec."""
+    table = ss.Table("t", index, [ss.Column(n, d) for n, d in columns], parts)
+    with ss.RecordingSpec("i", [table]).open() as recording:
+        return [part.index_values() for part in recording.table("t").parts()], recording
+
+
+def test_index_values_of_regular_indexes(tmp_path):
+    a, b = _npys(tmp_path, 4, 3)
+    (first, second), _ = _index_values(ss.NoIndex(), [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)})])
+    assert first.dtype == np.int64 and first.tolist() == [0, 1, 2, 3] and second.tolist() == [4, 5, 6]
+    (ints,), _ = _index_values(ss.RegularInt(start=-5, step=3), [ss.Part({"v": ss.Npy(a)})])
+    assert ints.dtype == np.int64 and ints.tolist() == [-5, -2, 1, 4]
+    (floats,), _ = _index_values(ss.RegularFloat(start="0.1", step="1/3"), [ss.Part({"v": ss.Npy(a)})])
+    assert floats.tolist() == [float(Fraction(1, 10) + n * Fraction(1, 3)) for n in range(4)]
+    (moments,), _ = _index_values(ss.RegularTime(start="2026-12-18T09:00:00Z", step="1/3 s"),
+                                  [ss.Part({"v": ss.Npy(a)})])
+    assert moments.dtype == np.dtype("datetime64[ns]")
+    assert moments.tolist() == np.array(["2026-12-18T09:00:00", "2026-12-18T09:00:00.333333333",
+                                         "2026-12-18T09:00:00.666666667", "2026-12-18T09:00:01"],
+                                        dtype="datetime64[ns]").tolist()
+    (elapsed,), _ = _index_values(ss.RegularTime(start="-2 ms", step="250 us"), [ss.Part({"v": ss.Npy(a)})])
+    assert elapsed.dtype == np.dtype("timedelta64[ns]")
+    assert elapsed.astype(np.int64).tolist() == [-2_000_000, -1_750_000, -1_500_000, -1_250_000]
+
+
+def test_index_values_of_a_part_by_start_row_and_a_range(tmp_path):
+    a, b = _npys(tmp_path, 4, 5)
+    parts = [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)}, start_row=10)]
+    table = ss.Table("t", ss.RegularTime(start="2026-01-01T00:00:00Z", step="1 s"), [ss.Column("v", "double")], parts)
+    with ss.RecordingSpec("i", [table]).open() as recording:
+        second = list(recording.table("t").parts())[1]
+        values = second.index_values(1, 3)
+        assert values.tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
+                                           dtype="datetime64[ns]").tolist()
+        assert second.index_values(5).size == 0
+        with pytest.raises(IndexError):
+            second.index_values(2, 6)
+        with pytest.raises(IndexError):
+            second.index_values(3, 2)
+
+
+@pytest.mark.parametrize(("start", "step"), [("2019-12-30", "3 day"), ("2020-W51", "1 week"), ("2015-W52", "2 week"),
+                                             ("1999-11", "5 month"), ("2023-Q3", "1 quarter"), ("0998", "1 year")])
+def test_index_values_of_a_calendar_are_its_periods(tmp_path, start, step):
+    (path,) = _npys(tmp_path, 120)
+    (values,), _ = _index_values(ss.RegularCalendar(start=start, step=step), [ss.Part({"v": ss.Npy(path)})])
+    first = parse_period(start, "start")
+    count = int(step.split()[0])
+    assert values.dtype == object
+    assert values.tolist() == [str(Period(first.kind, first.ordinal + row * count)) for row in range(120)]
+
+
+def test_index_values_of_an_irregular_index_are_its_column(tmp_path):
+    path = tmp_path / "t.csv"
+    path.write_text("time,v\n2026-01-01T00:00:00Z,1\n2026-01-01T00:00:01.5Z,2\n")
+    spec = ss.from_csv(path, time="time")
+    with spec.open() as recording:
+        (part,) = recording.table(spec.tables[0].name).parts()
+        values = part.index_values()
+        assert values.dtype == np.dtype("datetime64[ns]")
+        assert values.tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:01.5"],
+                                           dtype="datetime64[ns]").tolist()
+    path.write_text("t,v\n0,1\n2.5,2\n")
+    spec = ss.from_csv(path, time="t", unit="ms")
+    with spec.open() as recording:
+        (part,) = recording.table(spec.tables[0].name).parts()
+        assert part.index_values().tolist() == [0.0, 2.5]
+
+
+def test_index_values_of_a_moment_beyond_datetime64_raises(tmp_path):
+    (path,) = _npys(tmp_path, 3)
+    with pytest.raises(ss.Error, match="1678 to 2262"):
+        _index_values(ss.RegularTime(start="2262-04-11T23:47:16Z", step="1 s"), [ss.Part({"v": ss.Npy(path)})])
+
+
 # --------------------------------------------------------------- error.array
 
 

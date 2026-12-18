@@ -14,6 +14,7 @@ system's limit on open files, and values never change silently.
 
 from __future__ import annotations
 
+import math
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from typing import Any, Callable, Iterator, Mapping
 
 import numpy as np
 
+from .arrays import _plain_int
 from .csvarrays import CsvColumn, CsvShare
 from .errors import Error, SourceChangedError
 from .hashing import BLOCK_ROWS
@@ -149,6 +151,7 @@ class PartReader:
     def __init__(self, table: "TableReader", number: int, positions: tuple[int, int], index: PartIndex,
                  joins_previous: bool) -> None:
         part = table.table.parts[number]
+        self._table = table
         self.number = number
         self.positions = positions
         self.index = index
@@ -167,6 +170,58 @@ class PartReader:
     @property
     def row_count(self) -> int:
         return self.positions[1] - self.positions[0]
+
+    def index_values(self, start: int = 0, stop: int | None = None) -> np.ndarray:
+        """The index of the part's rows `start` to `stop` (default: to its
+        end), counted from its first row, one value a row:
+
+        - `none`: positions, int64 (the table's, so `positions[0]` first);
+        - `regularInt`: int64, exactly;
+        - `regularFloat`: float64, each the float nearest the exact
+          start + row × step;
+        - `regularTime`: datetime64[ns] for moments (UTC), timedelta64[ns]
+          for elapsed times: exact when the time is a whole number of
+          nanoseconds, else the nearest (a "1/3 s" step), half up; a moment
+          outside the years 1678 to 2262 raises;
+        - `regularCalendar`: the periods as text, an object array, as a
+          `calendarPeriod` column holds them ("2024-01", "2024-W03");
+        - an irregular index (`irregularTime`, `irregularCalendar`,
+          `irregularArray`): its column's values as the column gives them,
+          read and checked (`arrays[index.column]`). Over numbers (an
+          `irregularTime` with a unit), a row's time is `index.start` +
+          value × unit.
+        """
+        count = self.row_count
+        stop = count if stop is None else stop
+        if not (_plain_int(start) and _plain_int(stop) and 0 <= start <= stop <= count):
+            raise IndexError(f"rows {start} to {stop} are not within the part's {count}")
+        start, stop = int(start), int(stop)
+        at = self.index
+        if at.column is not None:
+            return self.arrays[at.column].read_range(start, stop)
+        rows = np.arange(start, stop, dtype=np.int64)
+        if at.kind == "none":
+            return at.first + rows
+        if at.kind == "regularCalendar":
+            return _periods(parse_period(at.first, "a period"), at.step, rows)
+        if at.kind == "regularInt":
+            numbers, _ = _numerators(at.first, at.step, start, stop)
+            if numbers.dtype != np.int64:
+                raise Error(f"table {self._table.name!r}, part {self.number}: its index passes ±2^62, beyond what "
+                            "int64 holds here")
+            return numbers
+        if at.kind == "regularFloat":
+            numbers, denominator = _numerators(at.first, at.step, start, stop)
+            if numbers.dtype == np.int64 and np.abs(numbers).max(initial=0) <= 2**53 and denominator <= 2**53:
+                return numbers.astype(np.float64) / np.float64(denominator)  # one rounding: exact
+            return np.array([n / denominator for n in numbers.tolist()], dtype=np.float64)
+        # regularTime
+        numbers, denominator = _numerators(at.first * 10**9, at.step * 10**9, start, stop)
+        nanoseconds = _round_div(numbers, denominator)
+        if nanoseconds.dtype != np.int64:
+            raise Error(f"table {self._table.name!r}, part {self.number}: its times pass what datetime64[ns] holds "
+                        "(the years 1678 to 2262)")
+        return nanoseconds.view("datetime64[ns]" if at.clock else "timedelta64[ns]")
 
     def __repr__(self) -> str:
         return f"<PartReader {self.number}: positions {self.positions}, {self.index.kind}>"
@@ -390,6 +445,65 @@ class TableReader:
                 source = self._source(previous, "arrays", name)
                 return self._exact(previous, self._keys(previous, source._raw(count - 1, count), where, count - 1)[0])
         return None
+
+
+# --- index values (PartReader.index_values) ----------------------------------
+
+_INT64_SAFE = 2**62
+
+
+def _numerators(first: Fraction, step: Fraction, start: int, stop: int) -> tuple[np.ndarray, int]:
+    """(first + row × step for rows `start` to `stop`, as numerators over
+    one denominator; that denominator). int64 while every value and
+    product stays within ±2^62, else an object array of Python ints."""
+    first, step = Fraction(first), Fraction(step)
+    denominator = math.lcm(first.denominator, step.denominator)
+    a, b = int(first * denominator), int(step * denominator)
+    ends = (a, b, a + start * b, a + max(stop - 1, start) * b)
+    if all(abs(value) < _INT64_SAFE for value in ends):
+        return a + np.arange(start, stop, dtype=np.int64) * b, denominator
+    return a + np.arange(start, stop, dtype=np.int64).astype(object) * b, denominator
+
+
+def _round_div(numbers: np.ndarray, denominator: int) -> np.ndarray:
+    """numbers / denominator, rounded half up to whole numbers: int64, or
+    an object array if one does not fit."""
+    if denominator == 1:
+        result = numbers
+    elif numbers.dtype == np.int64 and denominator < _INT64_SAFE:
+        whole, rest = np.divmod(numbers, denominator)
+        return whole + (rest >= denominator - rest)
+    else:
+        result = np.array([(2 * n + denominator) // (2 * denominator) for n in numbers.tolist()], dtype=object)
+    if result.dtype == object:
+        if all(-2**63 < n < 2**63 for n in result.tolist()):
+            return result.astype(np.int64)
+    return result
+
+
+def _periods(first: Any, step: int, rows: np.ndarray) -> np.ndarray:
+    """The text of the periods `first` + row × `step`, as Period gives it."""
+    ordinals = first.ordinal + rows * step
+    kind = first.kind
+    if kind == "day":
+        text = np.datetime_as_string((ordinals - _EPOCH_ORDINAL).astype("datetime64[D]"), unit="D")
+    elif kind == "month":
+        text = np.datetime_as_string((ordinals - 1970 * 12).astype("datetime64[M]"), unit="M")
+    elif kind == "year":
+        text = np.datetime_as_string((ordinals - 1970).astype("datetime64[Y]"), unit="Y")
+    elif kind == "quarter":
+        years = np.datetime_as_string((ordinals // 4 - 1970).astype("datetime64[Y]"), unit="Y")
+        text = np.char.add(np.char.add(years, "-Q"), (ordinals % 4 + 1).astype(str))
+    else:  # week: its Monday's ordinal is ordinal × 7 + 1; its ISO year is its Thursday's
+        thursdays = (ordinals * 7 + 4 - _EPOCH_ORDINAL).astype("datetime64[D]")
+        years = thursdays.astype("datetime64[Y]")
+        weeks = (thursdays - years.astype("datetime64[D]")).astype(np.int64) // 7 + 1
+        text = np.char.add(np.char.add(np.datetime_as_string(years, unit="Y"), "-W"),
+                           np.char.zfill(weeks.astype(str), 2))
+    return np.asarray(text, dtype=object)
+
+
+_EPOCH_ORDINAL = 719163  # date(1970, 1, 1).toordinal()
 
 
 def _finite(where: str) -> _SourceCheck:
