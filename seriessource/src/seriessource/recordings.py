@@ -388,6 +388,22 @@ class Table:
                                 "overlap, and are listed in time order")
             last = self.index.last(first, count)
 
+    def array_identity(self, part: int, kind: str, name: str) -> str:
+        """The identity (section 7.5) of one of its arrays, read as level 2
+        reads it: `kind` "arrays" at its column's type, or "status" as
+        "integer" codes; as `Part.all_arrays()` names them. `part` is the
+        part's number. An unknown part, kind or name raises (IndexError,
+        SpecError, KeyError)."""
+        if not _plain_int(part) or not 0 <= part < len(self.parts):
+            raise IndexError(f"table {self.name!r} has {len(self.parts)} parts; no part {part!r}")
+        if kind not in ("arrays", "status"):
+            raise SpecError(f"an array's kind is \"arrays\" or \"status\", not {kind!r}")
+        arrays = getattr(self.parts[part], kind) or {}
+        if name not in arrays:
+            raise KeyError(f"table {self.name!r}, part {part} has no {kind}[{name!r}]")
+        dtype, nullable = _open_type(self, name, kind)
+        return arrays[name].identity(dtype, nullable=nullable)
+
     def to_json(self, *, base: Any = None, self_path: Any = None) -> dict[str, Any]:
         obj: dict[str, Any] = {"name": self.name, "index": self.index.to_json(),
                                "columns": [c.to_json() for c in self.columns],
@@ -675,15 +691,12 @@ class RecordingSpec:
         tables = []
         for table in sorted(self.tables, key=lambda t: t.name):
             parts = []
-            for part in table.parts:
-                arrays = {}
-                for name, spec in part.arrays.items():
-                    dtype, nullable = _open_type(table, name, "arrays")
-                    arrays[name] = spec.identity(dtype, nullable=nullable)
+            for number, part in enumerate(table.parts):
+                arrays = {name: table.array_identity(number, "arrays", name) for name in part.arrays}
                 entry: dict[str, Any] = {"first": table.index.first_json(part.start, part.start_row),
                                          "arrays": arrays}
                 if part.status:
-                    entry["status"] = {name: spec.identity("integer") for name, spec in part.status.items()}
+                    entry["status"] = {name: table.array_identity(number, "status", name) for name in part.status}
                 parts.append(entry)
             tables.append({"name": table.name, "index": table.index.identity_json(),
                            "columns": [c.identity_json() for c in table.columns], "parts": parts})

@@ -123,6 +123,32 @@ def test_a_check_of_values_carries_its_array(tmp_path):
         assert caught.value.array == spec.tables[0].parts[0].status["v"]
 
 
+# --------------------------------------------------------------- array_identity
+
+
+def test_array_identity_is_the_identity_level_2_reads(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("v,c,s\n1,2,0\n2,3,1\n")
+    spec = ss.from_csv(path, step="1 s", types={"c": "category"}, categories={"c": {2: "two", 3: "three"}},
+                       status={"v": "s"}, codes=ss.VALID_INVALID).checked()
+    table = spec.tables[0]
+    parts = spec.identity_json()["tables"][0]["parts"][0]
+    assert table.array_identity(0, "arrays", "v") == parts["arrays"]["v"]
+    assert table.array_identity(0, "arrays", "c") == table.parts[0].arrays["c"].identity("integer")
+    assert table.array_identity(0, "status", "v") == parts["status"]["v"]
+    assert table.array_identity(0, "status", "v") == table.parts[0].status["v"].identity("integer")
+    with pytest.raises(KeyError):
+        table.array_identity(0, "arrays", "nothing")
+    with pytest.raises(KeyError):
+        table.array_identity(0, "status", "c")
+    with pytest.raises(ss.SpecError):
+        table.array_identity(0, "columns", "v")
+    with pytest.raises(IndexError):
+        table.array_identity(1, "arrays", "v")
+    with pytest.raises(IndexError):
+        table.array_identity(-1, "arrays", "v")
+
+
 # --------------------------------------------------------------- write_json_atomic
 
 
