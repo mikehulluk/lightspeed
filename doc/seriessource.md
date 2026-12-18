@@ -16,8 +16,9 @@ Three projects read recorded data, and each has its own idea of a source:
 | Growing data | in memory only (rolling-series.md) | not at all | not at all |
 
 **seriessource** replaces all three with **one specification**: a JSON form
-(primary, decided 2026-12-18), with Dhall types that mirror it field for field
-so limelight's manifests stay Dhall (decided 2026-12-18). It is a superset of
+(decided 2026-12-18), kept in `.ssrec` files that limelight's Dhall manifests
+name by path (section 15.1; this replaced Dhall types mirroring the JSON). It
+is a superset of
 everything each project could say (decided 2026-12-18), and it reads data
 **from the files as they are, with no intermediate write** (requirement 1).
 
@@ -47,10 +48,8 @@ everything each project could say (decided 2026-12-18), and it reads data
    whole, or for only what is new; reading in increments, however they fall,
    gives the same rows as reading once.
 6. **One form per object.** Every object has exactly one JSON form, read back
-   to an equal object, and one Dhall type whose value, evaluated by limelight's
-   evaluator, is that form. (`dhall-to-json` cannot write `kind` tags, as
-   language-v2.md found, so the Dhall side waits on its step 0.) Tests check
-   both.
+   to an equal object. Tests check it. (There is no Dhall form: manifests
+   name `.ssrec` files, section 15.1.)
 7. **Identity.** Every array and every spec can say what it is, so caches
    built from it (lightspeed pyramids, timeseries.basis stored results,
    limelight's packages) are found again and thrown away when stale.
@@ -83,10 +82,20 @@ input (decided 2026-12-18), never a format-specific source.
 - **Optional means optional.** A reader treats a missing field and `null` the
   same, and `to_json()` writes only what was set, never a default it filled
   in.
-- **Paths** are relative to the folder of the document the spec is in (for a
-  spec in a limelight package, the package's root), or absolute, written with
-  `/` on every system. A spec stored inside a data file names that file as
-  `{"kind": "self"}`, so the file can be renamed or moved.
+- **Paths** are relative to the folder of the document the spec is in, always
+  (a `.ssrec` inside a package included: there is no package-root rule), or
+  absolute, written with `/` on every system. A spec stored inside a data
+  file names that file as `{"kind": "self"}`, so the file can be renamed or
+  moved.
+- **Confinement** (decided 2026-12-18, after the cross-project review). `ss.load(path, confine=True)` refuses, with
+  `SpecError` when loaded, an absolute path, a path with `..` that leaves the
+  document's folder, and a network path (`//host`, `\\host`, any `scheme:`);
+  and when an array is opened, a path that leads outside through a link
+  (resolved), or that is not a regular file. With `confine="checked"`, a
+  path outside is allowed only for an array with block checks. Packages, GUI
+  tools and anything reading a document it did not write use `confine`; a
+  script's own documents need not. A zip is never read in place: it is
+  extracted whole, keeping its layout, and the spec read from there.
 - **`"seriessource": 1`** heads every document: the version of the forms.
 - **Exact numbers.** Moments are ISO 8601 text to the nanosecond; steps and
   durations are a whole number, a fraction or a decimal with a unit (`"1 ms"`,
@@ -134,7 +143,8 @@ system can link each kind to a tool:
 | `.ssfollow` | a follower's state (section 11.1) | `"followerState"` |
 
 One extension, not `.ssrec.json`: systems choose a file's program by its last
-extension. `save` refuses any other name, `follow` a state path not ending in
+extension. Inside a limelight package each recording is an `.ssrec` beside
+its files: packages add no format for data (section 15.2). `save` refuses any other name, `follow` a state path not ending in
 `.ssfollow`, and `ss.load` a name that is not one of these, or a document
 whose `kind` is not the one its name says. Level 1 has no saved document of
 its own yet: an `ArraySpec` is saved within a recording.
@@ -151,17 +161,12 @@ Every level-1 spec names a file:
 | `ss.Url("https://...", sha256=..., size_bytes=...)` | `{"kind": "url", "url": "https://...", "sha256": "...", "sizeBytes": 1048576}` | downloaded when needed; `sha256` and `sizeBytes` required |
 | `ss.SELF` | `{"kind": "self"}` | the file the spec is stored in (section 12.1) |
 
-- A URL must be `https`, with a host and no user name or password. A download
-  is kept only if it is exactly the declared bytes, verified as it arrives,
-  in the reader's own download folder, which nothing else writes. Whose hosts
-  are trusted is the reader's setting (limelight keeps its Allowed and Blocked
-  hosts, section 15.3). A file not downloaded raises `SourceMissingError`,
-  which a viewer shows as "not downloaded". A file already in the download
-  folder is hashed once per process before it is used, and downloaded again
-  if it is not the declared bytes.
+- A URL must be `https`, with a host and no user name or password.
+  seriessource downloads it (section 5.5), for every tool: limelight keeps
+  only its windows.
 - A local file is checked by blocks (section 6), never by a whole-file hash,
   which would mean reading the whole file at every open.
-- limelight's three locations are all `path` or `url` (section 15.2).
+- limelight's bundled and remote files are `path` or `url` (section 15.2).
 
 ### 5.2 Kinds
 
@@ -236,6 +241,63 @@ header), `header` (default `true`), `skipAfterHeader` (lines after it, such as
 a row of units), and `missing` (the text that means no value, default empty).
 A UTF-8 byte-order mark is skipped. A header with a name twice raises if that
 name is asked for. A record with fewer fields than the header raises.
+
+### 5.5 Downloads
+
+Decided 2026-12-18 by the owner: seriessource fetches every `url` file, and
+limelight keeps only its windows. The rest (decided 2026-12-18, after the cross-project review):
+
+- **One folder.** `$SERIESSOURCE_DOWNLOADS`, else the user's cache folder
+  `seriessource/downloads/`, as `<sha256>` (no extension), with
+  `<sha256>.part` and `<sha256>.lock` while one is in progress, shared by
+  every tool on the computer. `ss.delete_downloads()` empties it of what
+  seriessource put there.
+- **Trust.** A download is kept only if it is exactly the declared size and
+  SHA-256, hashed as it arrives. A kept copy is then trusted by its size; its
+  values are checked block by block as read (section 6), never hashed whole
+  again. A `url` array without block checks is hashed whole once per process
+  before use.
+- **Hosts** are allowed, blocked or undecided. Decisions persist in the
+  user's config folder (`seriessource/hosts.json`), read only from there,
+  and are changed with `ss.downloads.decide(host, "allow" | "block" | None)`.
+  A blocked host is never contacted. `https` only, no user name or password,
+  every redirect `https`, never to a blocked host.
+- **Modes**, for the process (`ss.downloads(mode=)`): `"auto"` (default:
+  scripts just work) fetches from an allowed or undecided host when an array
+  is opened; `"allowed"` only from allowed hosts; `"never"` fetches nothing
+  while reading and raises `NotDownloaded`. GUIs use `"never"`, so reading
+  never blocks or prompts.
+- **Fetching on purpose.** `ss.fetch(urls, *, progress=None, cancelled=None,
+  on_wait=None)` downloads in the calling thread (a GUI calls it from a
+  worker): `progress(url, done, total)`; `cancelled()` polled between 1 MB
+  chunks; `on_wait(url, seconds, attempt)` on `429`/`503` with
+  `Retry-After` (at most 120 s each, 3 tries). `spec.urls()` lists a spec's
+  `url` files with sizes and hosts, for a consent dialog.
+- **Errors**, all `SourceMissingError` unless said: `NotDownloaded(url,
+  size_bytes, host)`, the "not downloaded" state; `DownloadRefused(url,
+  reason)` for a blocked or undecided host; `NeedsSignIn(url, plan)`;
+  `NoAccess(url, status)` for 403 or 404; `RetryLater(url, seconds)`;
+  `DownloadCancelled`; and `SourceChangedError` for wrong bytes or `409`.
+- **Sign-in** (the extra `seriessource[signin]`: `keyring`,
+  `publicsuffixlist`), moved from limelight's `remote_auth.py` with its rules
+  unchanged: a `401` with a Bearer challenge from the file's own origin
+  (never a redirect target); protected-resource metadata (RFC 9728) from that
+  origin; an authorization server on the resource's registrable domain; the
+  device flow (RFC 8628) for that resource only (RFC 8707); a token sent only
+  to URLs its resource covers, as an unredirected header, again only on
+  same-origin redirects; renewal on `invalid_token`; revocation on sign-out
+  (RFC 7009). `ss.signin.start(plan)` gives the code and verification URL,
+  `ss.signin.poll(device, cancelled=)` a token, and `ss.signin.store()` the
+  token store (the keychain when remembered, else memory; never a file).
+  `$SERIESSOURCE_BEARER_TOKEN` and `$SERIESSOURCE_BEARER_RESOURCE` give a
+  token to scripts. Without the extra, `NeedsSignIn` says to install it.
+  seriessource has no GUI and calls nothing interactive: a GUI catches
+  `NeedsSignIn`, shows its own dialog around `start` and `poll`, and fetches
+  again.
+- **Signatures and verify.** Every `url` array in a signed spec has block
+  checks (7.5), so a signature is checked without downloading. `LL verify`
+  reports a `url` file not downloaded as `UNCHECKED <url>: not downloaded`;
+  `LL verify --download` fetches it and runs `spec.verify()`.
 
 ## 6. Checks
 
@@ -374,9 +436,9 @@ lightspeed's, since it is how lightspeed's pyramids record missing kinds;
 lightspeed builds it from a spec's `statusCodes`, and from step 5 raises on a
 code not declared, where today it draws it as `UNKNOWN_KIND` (section 7.6). A reader's `identity()` is its array's identity as hex (section 7.5), and a
 recording's is its `dataSha256`; until
-lightspeed takes specs (step 5) its `SourceIdentity` and memo key stay.
-Identity is a separate protocol, `IdentifiedArray` (`identity()`), so
-existing `isinstance(x, ArraySource)` checks keep passing.
+lightspeed takes specs (step 5), when its `SourceIdentity` and memo go.
+Identity is a separate protocol, `IdentifiedArray` (`identity()`), because
+arrays held in memory have no identity.
 
 ## 7. Level 2: `RecordingSpec`
 
@@ -403,7 +465,7 @@ existing `isinstance(x, ArraySource)` checks keep passing.
 
 | Field | Meaning | From |
 |---|---|---|
-| `id` | the recording's name; limelight references are `id['column']` | limelight |
+| `id` | the recording's name; limelight references are `id['column']`. It matches `[A-Za-z0-9][A-Za-z0-9._-]*` and is not `.` or `..`, so `<id>.ssrec` is never a path (decided 2026-12-18) | limelight |
 | `title`, `provenance`, `signatures` | optional; as limelight's | limelight |
 | `statusCodes` | what status codes mean, for every column of every table | limelight |
 | `tables` | at least one | both |
@@ -620,6 +682,14 @@ far a read has got (`after`, section 10), never when a row happened. A scan
 that drops rows (`drop: "oldest"`) raises `firstPosition` by as many rows,
 so the remaining rows keep their positions.
 
+**Joins** (decided 2026-12-18, after the cross-project review). `PartReader.joins_previous` says whether a part continues the
+one before it: for a regular index, when its first time is exactly the
+previous part's last time plus the step; for `irregularTime` over a number
+column, when its `start` equals the previous part's; for every other
+irregular index and `none`, always; for a table's first part, false. Every
+library draws a break where it is false, and with `gapOver` also between
+neighbouring points further apart than it, part boundaries included.
+
 ### 7.4 Reading one
 
 ```python
@@ -740,19 +810,23 @@ Two digests over RFC 8785 canonical JSON:
   caches); a `url` without block checks is its `sha256` and its extent,
   never downloaded for it; an unchecked file is its selection and its
   stat, never opened for it.
-- **`contentSha256`**: the spec as saved (`save`, or `to_json(base=)` with
-  paths relative to its folder), so moving a spec with its files keeps it.
-  `spec.content_sha256(base=None)` uses `base`, else the folder the spec
-  was loaded from, else raises.
+- **`contentSha256`** (decided 2026-12-18, after the cross-project review): the canonical JSON of the spec as saved with
+  every array's `file` removed (checks, extents and selections kept): its
+  data, and everything said about it (id, title, provenance, labels, units,
+  status codes), but not where its files are. So moving it, bundling it, or a
+  `url` becoming a `path` keeps it.
 
-**Signatures** (limelight's Ed25519 `DocumentSignature`, its digest field
-renamed `dataSha256`) sign `dataSha256`. seriessource carries them and
-gives `dataSha256`; limelight verifies them, so seriessource needs no
-cryptography library (decided 2026-12-18). A spec can be signed only if every
-array, `url`s included, has block checks, so a signature covers the data
-without the signer re-reading it, a reader verifies it without downloading
-anything, and copying a remote file into a package (`LL bundle`) keeps the
-identity it signs.
+**Signatures** (limelight's Ed25519 `DocumentSignature`) sign SHA-256 of
+`"seriessource-signature-v1\0"` followed by `contentSha256` (decided 2026-12-18, after the cross-project review): a signed
+recording's units, labels and provenance are covered as well as its data,
+and the prefix keeps a signature from being replayed as one of another
+kind. seriessource carries signatures and gives the digest to sign
+(`spec.signing_digest()`); limelight verifies them, so seriessource needs no
+cryptography library. A spec can be signed only if every array, `url`s
+included, has block checks, so a signature covers the data without the
+signer re-reading it, a reader verifies it without downloading anything, and
+`LL bundle` keeps it. `spec.verify(progress=)` reads and checks every block,
+for anyone who wants an edited file found before it is read.
 limelight v1 signatures, which sign a file's SHA-256, do not carry over.
 
 ### 7.6 Status: valid and invalid rows
@@ -763,7 +837,10 @@ The recording lists its codes once in `statusCodes`, each with a `meaning`:
 - `valid`: a good row;
 - `skip`: ignore the row, without marking it missing;
 - `absent`: missing. Each `absent` code may have its own `label`, `marker`
-  and `color` ("sensor dropout", "saturated"); at most 30.
+  and `color` ("sensor dropout", "saturated"); at most 30. `marker` is one of
+  `cross`, `circle`, `square`, `triangle`, `diamond`, `none`; `color` is
+  `#rrggbb`, `#rrggbbaa` or a CSS colour name; either on a `valid` or `skip`
+  code is a `SpecError` (decided 2026-12-18, after the cross-project review), so a file valid here draws in every library.
 
 A part's `status` maps a column to an integer array of codes as long as it,
 read and checked like any other array (opened as `integer`, not nullable,
@@ -1104,8 +1181,7 @@ The same specification is the output format (decided 2026-12-18): a writer
 writes arrays to files and gives back the checked `RecordingSpec` that reads
 them. timeseries.basis `save()`, limelight's captured datasets and large
 plots, and recordings made from Python all use it. lightspeed's
-`write_series` does not: it is frozen with `SourceSpec`, and deleted with it
-(13.2).
+`write_series` is deleted in step 5.
 
 ### 12.1 Using it
 
@@ -1191,7 +1267,10 @@ under the header (`unitsRow=True`, read back as `skipAfterHeader: 1`).
 
 A category column with `categories` is written as its codes, which is what
 section 7.1 reads; without, as its numbers or text. There is no option to
-round: output is always exact.
+round: output is always exact. A `datetime` without a time zone is refused
+("give a time zone, or use `date`"), never taken as UTC (decided 2026-12-18, after the cross-project review); whether a
+column is `nullable` is said by its `ss.Column`, never inferred from the
+values.
 
 ### 12.5 Rollover
 
@@ -1268,38 +1347,43 @@ left until a measurement shows the need (review, 2026-12-18).
 ### 13.2 lightspeed
 
 Decided 2026-12-18, from a design review of step 5 against lightspeed as it
-is; every recommendation accepted by the owner.
+is, then a review across lightspeed, limelight and its packages; every
+recommendation accepted by the owner, who also decided that no interface
+need stay compatible.
 
-**New entry points take a `RecordingSpec`; the old ones are frozen.**
-`SourceSpec`, `build_or_get_cache(SourceSpec)`, `SeriesView(handle, spec)`,
-`ZoomSync`, `write_series` and memo version 1 stay exactly as they are,
-documented as legacy, until their last users move (limelight in step 6,
-timeseries.basis in step 8); then they are deleted. Rewriting them as
-wrappers would change what they draw (undeclared codes, float `x0`/`dx`,
-HDF5 types and links) and rebuild every cache. Both kinds share the query
-and view code through one internal series protocol.
+**lightspeed takes only `RecordingSpec`s.** Deleted in step 5: `SourceSpec`,
+`build_or_get_cache(SourceSpec)`, `SeriesView(handle, spec)`, `ZoomSync`
+(replaced by `SeriesPlot`), `write_series`, `memo.py` and `memo.json`, cache
+schema 3, `UNKNOWN_KIND` and `SourceIdentity`. `SeriesPiece` and
+`pyramid_in_memory` stay public: a piece is a (part, column) series with its
+placement (`x0`, `dx`, or x values), and arrays in memory are plotted
+without a spec (timeseries.basis places pieces this way). Projects pin the
+lightspeed they were written for, so none breaks between steps.
 
-- `lightspeed.plot_series(ax, spec, column=None, **options)` and
-  `lightspeed.RecordingView(spec, column)`. `column` may be left out when the
-  spec has one column that is not an index column; otherwise, or for a name
-  not there, `ValueError` naming the columns. y columns are `double`,
+- `lightspeed.plot_series(ax, spec, column=None, **options)` returns a
+  `lightspeed.mpl.SeriesPlot`: `.view` (the `RecordingView`, which has no
+  matplotlib), `.lines`, `.fill`, `.badge` (the matplotlib `Text`, or None)
+  and `.message` (its text, or None). The Axes keeps the plot alive, so a
+  result not kept still follows zoom. It is closed by `close()`, a `with`,
+  or its figure closing, never by garbage collection; after `close()` its
+  artists stay as last drawn and no longer follow zoom, and its readers and
+  cache handles are closed. `lightspeed.RecordingView(spec, column)` is the
+  matplotlib-free part, closed the same way. `column` may be left out when
+  the spec has one column that is not an index column; otherwise, or for a
+  name not there, `ValueError` naming the columns. y columns are `double`,
   `integer`, `natural`, `boolean`, or `category` (drawn as codes); any other
-  type raises. `plot_series` returns the view, which owns an open
-  `Recording` and its caches' handles, and closes them on `close()` (also in
-  a `with`, and when garbage-collected). The `__lightspeed_plot_series__`
-  hook is called as `hook(spec, column=column, **options)`.
+  type raises. The `__lightspeed_plot_series__` hook is called as
+  `hook(spec, column=column, **options)`.
 - **Each (part, column) is one series**: an adapter over the `PartReader`
-  giving what queries already ask of a `SourceSpec` (y, x, status readers,
+  giving the y, x and status readers queries need (
   kept open; coordinates; `irregular_x`; status bits). A recording's plot is
   a `PiecewiseView` of these, whole. The `series-pieces` branch is merged
   first, extended so a piece may be irregular with x from its source, uses
   status, and summarises a whole piece from its top pyramid level, never a
   raw read.
-- **Joins.** Parts that run straight on (a regular index whose next part's
-  first time is the last time plus the step) are joined without a break;
-  otherwise there is a break. With `gapOver` (7.2), a break is also drawn
-  between neighbouring points (buckets or raw samples) further apart than
-  it; a gap inside one bucket widens that bucket.
+- **Joins** follow 7.3's `joins_previous`; with `gapOver`, a break is also
+  drawn between neighbouring points (buckets or raw samples) further apart
+  than it, and a gap inside one bucket widens that bucket.
 - **Empty** columns draw nothing and leave the axis range alone.
   `progress(done, total)` counts rows over every part being built, `total`
   from the `rowCount`s scanned and checked specs carry.
@@ -1336,10 +1420,12 @@ content hash meant reading the file, and an identity does not. Building, or
 opening a reader for raw samples, checks the reader's `identity()` equals
 the key's, or `SourceChangedError`. The build lock is
 `locks/build-<key[:16]>.lock`. Cache files are schema 4: an attribute `key`,
-equal to the file's stem, replaces `content_hash`; all else is schema 3.
-`memo.json` and schema 3 stay for `SourceSpec`. The chunk size is
-lightspeed's setting, not the spec's; limelight's `largeSeriesChunkSize`
-goes (section 15.1).
+equal to the file's stem, replaces `content_hash`; all else is as schema 3
+was. The chunk size is lightspeed's setting, not the spec's; limelight's
+`largeSeriesChunkSize` goes (section 15.1). **The cache folder is capped**
+(default 10 GB, `lightspeed.cache_limit()`): the least recently opened
+pyramids are removed when a build finishes, under the build lock. limelight
+uses lightspeed's default folder, so a script and the app share pyramids.
 
 **Status.** `StatusMap.from_meanings` over the spec's codes in listed order;
 the map's fingerprint is in the key, since two specs listing the same codes
@@ -1347,9 +1433,9 @@ in another order share `dataSha256` but not mask bits. Each absent code's
 style defaults to `MissingStyle(label=c.label, marker=c.marker or "cross",
 color=c.color or MISSING_MARK_COLOR)`; a caller's `missing_styles` overrides
 it. A status code's `marker` is one of `cross`, `circle`, `square`,
-`triangle`, `diamond`, `none`, or a `SpecError` (seriessource). An
-undeclared code raises when read, so `UNKNOWN_KIND` is used only by the
-frozen `SourceSpec` path.
+`triangle`, `diamond`, `none`, and its `color` a `#rrggbb`, `#rrggbbaa` or
+CSS colour name, or a `SpecError` (seriessource, 7.6). An undeclared code
+raises when read; `UNKNOWN_KIND` goes.
 
 **Open files.** A plot keeps one `Recording` open for its life. A
 `Recording` keeps at most 64 readers open, closing the least recently used;
@@ -1360,10 +1446,16 @@ change silently. (A folder of a few hundred files would otherwise pass
 macOS's limit of 256.)
 
 **Errors while drawing.** A `SourceChangedError` or `SourceMissingError` in
-a redraw blanks that series, sets its badge to "<file> changed on disk: plot
-it again", and is raised into matplotlib's callback handler, which prints
-it; the series draws nothing more. Errors while building are raised from
-`plot_series`.
+a redraw blanks that series, sets its badge, and is raised into
+matplotlib's callback handler, which prints it; the series draws nothing
+more. The badge says what will fix it: unchecked, "<file> changed on disk:
+plot it again"; checked, "<file> is not the data this spec was checked
+against (block k): restore the file, or make the spec again"; a `url` not
+downloaded, "not downloaded (<size> from <host>)". On a cache hit
+`plot_series` opens every array (existence, size, extent; no hashing), so a
+file missing or too short raises at once; an edit in place is found when
+its block is first read, or up front by `spec.verify()`. Errors while
+building are raised from `plot_series`.
 
 **Cost**, measured: an HDF5 build through seriessource is as fast as today
 or faster, since keying by identity removes lightspeed's hashing pass. CSV
@@ -1540,16 +1632,14 @@ spec.open().table_of("force")...                           # raises SourceChange
 **11. A limelight project using a spec (section 15).**
 
 ```dhall
-let SS = ./seriessource-v1.dhall
-
-in  Limelight.Manifest::{
-    , datasets = [ SS.RecordingSpec::{ id = "rig", tables = [ ... ] } ]
-    , ...
-    }
+Limelight.Manifest::{
+, datasets = [ "datasets/trial-07.ssrec" ]      -- the recording's id, "trial-07", is its name
+, ...
+}
 ```
 
 ```python
-project.add_dataset(ss.load("trial-07.ssrec"))
+project.add_dataset(ss.load("trial-07.ssrec"))      # written into the package as datasets/trial-07.ssrec
 fig.line(x="trial-07['time']", y="trial-07['force']")
 ```
 
@@ -1562,7 +1652,7 @@ internals may change completely, and its examples are updated with it.
 
 | limelight v1 | Becomes |
 |---|---|
-| `Manifest.sources : List Source` | `datasets : List SS.RecordingSpec` (the name language-v2.md planned) |
+| `Manifest.sources : List Source` | `datasets : List Text`: paths of `.ssrec` files inside the package (the name language-v2.md planned). Each recording's `id` is its reference name; two with one `id` are an error |
 | `Source = < csv | hdf >`, `IndexedTableFromCsv`, `IndexedTableFromHdf5` | one `RecordingSpec`: one table, one part, whose arrays are `csv` or `hdf5` |
 | `ArraySchema`, `DataType` | a table's `columns`, the same fields |
 | `Index` (untagged, prefixed fields) | the tagged index of section 7.2: `timeOrigin` + `EpochOffset` become `start` (a moment, or `"0 <step unit>"` for relative, so it is drawn in the same unit), `timeStepNom`/`timeStepDenom`/`timeStepUnit` become `step` (`"1/1000 s"`), `startOrdinal` becomes a period (`"2024-01"`), `*CoordArray` becomes `column`; `Calendar` (only `prolepticGregorian`) goes |
@@ -1572,51 +1662,94 @@ internals may change completely, and its examples are updated with it.
 | `fileFingerprints` (`sha256Prefix8`, never checked) | block checks, verified on every read; `sha256` for `url` files |
 | `header : Bool` (ignored by the app) | `format.header`, honoured |
 | `largeSeriesChunkSize` | goes: lightspeed's setting (section 13.2) |
-| `SourceProvenance`, `DocumentSignature` | `provenance`, `signatures` (signing `dataSha256`; old signatures do not carry over) |
+| `SourceProvenance`, `DocumentSignature` | `provenance`, `signatures` (signing `contentSha256`, 7.5; old signatures do not carry over) |
 | `remote.path` (where a download is bundled) | the bundled `path` `LL bundle` writes |
 | CSV `schema : Optional` | `columns`, required |
 | `TableViewSpec.data : Text` | a `DataReference` (as language-v2.md plans) |
 
-Bindings (`id['column']`), artists, maps and table views are otherwise
-unchanged. `seriessource-v1.dhall` is imported by limelight's language
-reference, and limelight's evaluator (language-v2.md step 0) must read it.
+Bindings (`id['column']`), maps and table views are otherwise unchanged.
+**Specs are never written in Dhall** (decided 2026-12-18, after the cross-project review): a manifest names `.ssrec` files,
+so datasets do not wait on language-v2.md's step 0, and `LL bundle` rewrites
+`.ssrec` files, never Dhall text.
+
+**Artists** say how a column is drawn; a dataset has no CSV or HDF5 kind.
+line, scatter and stem read their columns whole, and raise above 1,000,000
+rows ("use a timeSeries artist"), also when a script is captured. A line
+breaks where 7.3's `joins_previous` is false. Columns paired in one artist
+(x, y, sizeBy, colorBy) are in one table of one recording, or `verify`
+fails. limelight's own axes use lightspeed's axis kind for each index
+(13.2), so a limelight line and a lightspeed series on one Axes agree.
+
 Packages written by the old language are refused with a message saying to
 rebuild them, as language-v2.md plans: there is no migration (decided
 2026-12-18).
 
 ### 15.2 Packages and files
 
-- **Bundled** files are `path`s inside the package; **local** files are `path`s
-  outside it, allowed only in a package opened under a `.local` name, never a
-  network path, only a regular file, and always with block checks
-  (limelight's local-path rules, applied by limelight when it reads a spec);
-  **remote** files are `url`s. `LL bundle`, saving a figure and writing a
-  dataset package copy the files a spec names, as today. **Every array must
-  already be in a file** (decided 2026-12-18): one still in memory raises,
-  saying to write it with `RecordingWriter` (section 12) first. seriessource
-  has no bundling of its own.
-- Paths in a package are relative to the package's root (section 4.1), for
-  `.local` packages too, where v1 made local paths relative to the folder
-  holding the package.
-- Dataset packages (`.llds`, `.lldsf`, `.lldsf.local`) hold one `RecordingSpec`
-  and its files; their `contentSha256` and `dataSha256` are the spec's
-  (section 7.5), which differ from v1's: `dataSha256` leaves out the dataset's
-  `id`, and `contentSha256` covers the spec, whose checks cover the files. CSV datasets may now be `.lldsf.local` too: a CSV is a file
-  like any other.
+Decided 2026-12-18, after the cross-project review.
+
+- **Each recording is an `.ssrec` beside its files**, in project packages
+  (`.limelight`) and figure packages (`.pfig`, `.pfigf`) alike;
+  `project.add_dataset(spec)` writes `datasets/<id>.ssrec`. Paths are
+  relative to the `.ssrec` (4.1). Packages add no format for data: dataset
+  packages (`.llds`, `.lldsf`, `.lldsf.local`) are retired, a shared dataset
+  being an `.ssrec` with its files.
+- **Every array has block checks**, `url`s included, or the package is
+  refused (`SpecError`), whether its files are bundled, outside it or
+  remote: an unchecked array's identity is a stat on one computer, so a
+  package extracted to a new folder would get new identities, and new
+  pyramids, at every open. A remote file is downloaded once to be checked
+  and signed (`spec.checked()`, through `ss.fetch`).
+- **Confinement replaces the `.local` names.** limelight loads every `.ssrec`
+  with `confine=True`; a package folder that names files outside it (a
+  build's working folder) loads with `confine="checked"`; a zip may name only
+  files inside it, and is extracted whole. `LL bundle` makes a folder
+  self-contained. The `.local` forms (`.llf.local`, `.pfigf.local`), which
+  all end in `.local` against 4.3's one-extension rule, go. limelight's
+  `local_files.py` rules become seriessource's `confine`.
+- **No whole-file hashes.** Block checks cover the files, so
+  `Container.verified_file` and `checked_local_file` go; a figure package's
+  manifest gives each dataset's full `dataSha256` (no `dataSha256Prefix8`).
+  Both package `FORMAT_VERSION`s go to 2; version 1 is refused with
+  "rebuild".
+- **Growing data.** Bundling copies a file a spec names only up to its
+  extent's end, so the copy holds exactly the blocks the spec checks. A
+  package holds scanned `RecordingSpec`s, never a template or a follower's
+  state (`templateSha256` never meets the other identities).
+- **Every array must already be in a file**: a spec names files. The writer
+  API (`csv_dataset`) writes its file first.
 
 ### 15.3 Reader and writer
 
-- The writer API (`csv_dataset`, `hdf_dataset`, `array`, `hdf_array`, `Index`
-  constructors, `EpochOffset`) becomes a thin layer that makes a
-  `RecordingSpec`; captured datasets and large-plot HDF5 files are written by
-  `RecordingWriter` (section 12), CSV still losslessly.
-- `verify` checks every block and every downloaded file's digest, every status code, every binding, and
-  that a CSV's columns are in its header and parse as their dtypes (none of
-  which v1 checks for CSV).
-- Downloads, trusted hosts, sign-in and the download cache are unchanged; they
-  serve `url` files.
-- The large-series bridge disappears into lightspeed's `plot_series(spec, ...)`
-  (section 13.2).
+- **Capture writes with `RecordingWriter`** (section 12): dates as a
+  `datetime` column (int64 ns) or `regularTime` with an exact `"N ns"` step;
+  numbers as `regularFloat` only when every step is exactly equal, else
+  `irregularArray` over the x column. The lightspeed hook records the
+  `RecordingSpec` it is given as the figure's dataset; `largeseries_bridge`,
+  `_source_from_spec` and their warnings go. The writer API (`csv_dataset`,
+  `hdf_dataset`, `array`, `hdf_array`, `Index` constructors) becomes a thin
+  layer over `RecordingWriter`; `hdf_array` without `dtype` takes the
+  dataset's type.
+- **The reader** gives columns as 7.1's types; a cell that does not parse
+  raises, where v1 dropped the point. `rows_for_source` stays as an adapter
+  over those columns.
+- **`verify`** runs `spec.verify()` (every block), checks every status code,
+  binding and artist rule, and reports a `url` not downloaded as
+  `UNCHECKED`.
+- **Downloads are seriessource's** (5.5). limelight deletes
+  `remote_files.py`, `remote_auth.py`, its host settings (moved once to
+  seriessource's `hosts.json`), `LIMELIGHT_DOWNLOAD_DIR`,
+  `LIMELIGHT_BEARER_*` and its download folder, and keeps `qt_downloads.py`'s
+  windows (consent, sign-in, the remote-data bar, settings), driven by
+  `spec.urls()`, `ss.fetch`, `ss.signin` and `ss.downloads.decide`. The app
+  reads with `mode="never"`: a series raising `NotDownloaded` is blanked with
+  a Download action, and on a cache hit its overview draws without the file.
+- **Errors.** limelight catches `ss.Error` wherever it catches
+  `LimelightError` (`LL verify` today lets a `SourceChangedError` through as
+  a traceback). Every spec is built when a package opens (`SpecError`: the
+  package is invalid); values are read lazily, and an error while drawing
+  shows in that figure's place, prefixed with the dataset id.
+- limelight's own pyramid folder goes: it uses lightspeed's (13.2).
 
 ### 15.4 Every v1 feature, and where it goes
 
@@ -1635,21 +1768,29 @@ full digests checked on read, and `header` honoured.
 
 | Example | Data today | Change |
 |---|---|---|
-| example00_simple_physicalmeasurements | hand-written Dhall: CSV, `header`, fingerprints, `noIndex` and `regularCalendar` (day), `date`, provenance | rewrite its `project.dhall` to `datasets` with `SS.RecordingSpec`; fingerprints become block checks (computed by the build script) |
+| example00_simple_physicalmeasurements | hand-written Dhall: CSV, `header`, fingerprints, `noIndex` and `regularCalendar` (day), `date`, provenance | its build script writes `.ssrec` files (checked) and its `project.dhall` names them in `datasets` |
 | example01_lotka_volterra | CSV dataset packages, `irregular_index_array("time")`, a `category` summary table, provenance | none in the scripts if the writer API keeps its names; packages rebuilt |
 | example02_signal_filters | CSV, `regular_time(2500 us)` relative, `noIndex` | as 01 |
 | example03_story_images | no datasets | none |
 | example10_ukhprhp_timeseries | CSV, `irregular_index_array` over integer columns, nullable, descriptions | as 01 |
 | example11_ai_stock_prices | CSV, date / natural / text / double, `irregular_index_array("calendar-day")` | as 01 |
 | example20_wiki | CSV `noIndex` with `category`; map scatter; `Figure(datasets=[path])` | as 01 |
-| example30_largedataset | HDF5 `local_path`, `.lldsf.local`, `regular_time(1 ms)`, 50M points, `ax.series(pkg.source, "y")` | `ax.series` takes the dataset and column; the local file becomes a `path` with block checks |
+| example30_largedataset | HDF5 `local_path`, `.lldsf.local`, `regular_time(1 ms)`, 50M points, `ax.series(pkg.source, "y")` | `ax.series` takes the dataset and column; the file outside the package is a checked `path`, loaded with `confine="checked"`; runs only where `bigseries.h5` exists |
 | example31_style_gallery | CSV `irregular_index_array`, `noIndex` with category, `regular_calendar` month | as 01 |
 | example40_incremental | HDF5 `local_path`, two 1-D datasets, `regular_time(60 s)`, `ax.series` on two panels | as 30 (its uncommitted one-line change is the owner's, left alone) |
 | example90_performance_test | many CSV `noIndex` datasets | as 01 |
 
-`tests/test_examples_build.py` builds every example and must pass, and each
-example's report must show the same figures as before (compared with
-`mpl_compare`).
+`tests/test_examples_build.py` builds every example and must pass. **Before
+and after** (decided 2026-12-18, after the cross-project review): before step 6 every example is built and its PDFs kept as a
+baseline; after it, each PDF's text must be identical and each page at 40
+dpi match pixel for pixel, as language-v2.md's Order does, any difference
+fixed or explained in the commit. Each example is also opened in the app,
+since forms, popouts, table views and maps are not in the PDF. The tests
+that pin v1 shapes are rewritten (`test_hdf_column_binding`,
+`test_local_files`, `test_remote_writer`, `test_signing`,
+`test_status_samples`, `test_dataset_package*`,
+`test_time_index_axis_coordinates`, `test_csv_values`,
+`test_mpl_capture_large`).
 
 ## 16. Where it lives, and steps
 
@@ -1657,7 +1798,6 @@ example's report must show the same figures as before (compared with
 lightspeed/
   python/          lightspeed-series: depends on seriessource
   seriessource/    seriessource: numpy, filelock; h5py as an extra
-    src/seriessource/seriessource-v1.dhall    the Dhall types
   haskell/
   doc/seriessource-format.md                  the JSON forms, specified
 ```
@@ -1666,8 +1806,7 @@ lightspeed/
    reviews): files, `hdf5` / `npy` / `raw`, block checks, extents, the
    stat-at-open rule, `url` downloads, JSON forms with round-trip tests,
    canonical JSON. lightspeed is not changed yet: it would have to depend on
-   an unpublished package. The Dhall types follow limelight's evaluator
-   (step 6).
+   an unpublished package.
 2. **Level 1, CSV** (built 2026-12-18): parsing in place, formats, dtypes,
    blocks as the row index. Tested against numpy reading each column alone,
    and against Python's `csv` module on random quoted text, with quoted line
@@ -1685,21 +1824,39 @@ lightspeed/
    and with a file grown in random cuts (mid-header, mid-record, across
    blocks): the spec equals one scan at the end, block for block. Examples in
    `seriessource/examples/l3`, written first as the interface to build to.
-5. **lightspeed** (section 13.2): seriessource's reader cap, shared CSV
-   handle and marker names first; `series-pieces` merged and extended;
-   `plot_series(ax, spec)` and `RecordingView`, one series per part and
-   column, x per index kind, pyramids named by key (schema 4, no memo),
-   status styles from the spec. `SourceSpec`, `write_series` and memo
-   version 1 frozen, not rewritten. Growing files are plotted again
-   (13.3). Examples in `python/examples/seriessource`, written first.
-6. **limelight:** the language, the reader, the writer layer, packages,
-   `verify`, then every example, compared figure by figure.
-7. **Writing:** `RecordingWriter` for HDF5 and CSV, values written to read
-   back exactly (property-tested on random float64 and float32 values, NaN and
-   infinities, empty text, and datetimes to the nanosecond), gzip, rollover and
-   `out.template`. Before steps 5, 6 and 8 use it.
-8. **timeseries.basis:** `Recording.open(spec)`, segments across parts, its
-   files as specs, `save()` through the writer, `large_plots.py`.
+The order from here (decided 2026-12-18, after the cross-project review). Projects pin the lightspeed they were written
+for (timeseries.basis `lightspeed-series<0.1` now; limelight already pins
+`<0.1`), so each step leaves every project working, and no old interface is
+kept alongside a new one.
+
+- **Step 0. The doc** brought in line with the cross-project review (this).
+- **Step 4b. seriessource fixes:** the full review's bugs; confinement (4.1); the
+  `id` rule (7.1); marker and colour names (7.6); `joins_previous` (7.3);
+  `spec.verify()`; `contentSha256` without file locations, and the signing
+  digest (7.5).
+- **Step 7. Writing:** `RecordingWriter` for HDF5 (its spec inside) and CSV, values
+  written to read back exactly (property-tested on random float64 and
+  float32 values, NaN and infinities, empty text, and datetimes to the
+  nanosecond), naive datetimes refused, gzip, rollover, `out.template`,
+  `partsFromFiles`. Alongside D.
+- **Step D. Downloads** (5.5): one folder, hosts, modes, `ss.fetch`, sign-in moved
+  from limelight. Alongside 7.
+- **Step P. seriessource 0.1 published** to PyPI.
+- **Step 5. lightspeed 0.1** (section 13.2): seriessource's reader cap and shared
+  CSV handle first; `series-pieces` merged and extended; `plot_series(ax,
+  spec)`, `SeriesPlot`, `RecordingView`, one series per part and column, x
+  per index kind, pyramids named by key (schema 4), a capped cache, status
+  styles from the spec; `SeriesPiece` and `pyramid_in_memory` public; every
+  `SourceSpec` item deleted. Growing files are plotted again (13.3).
+  Examples in `python/examples/seriessource`, written first. Published.
+- **Step 6. limelight**, in one step, on a branch released when every example
+  builds and compares (15.5): datasets as `.ssrec` paths, packages version
+  2, capture through the writer and the new hook, downloads through
+  seriessource, `verify`; the bridge, `remote_*`, `local_files` rules and
+  whole-file hashing deleted. Pins `lightspeed-series>=0.1,<0.2`.
+- **Step 8. timeseries.basis:** `Recording.open(spec)`, segments across parts, its
+  files as specs, `save()` through the writer, `large_plots.py` through
+  `SeriesPiece` and spec pyramids. Pins lightspeed `>=0.1`.
 
 ### 16.1 Settled for step 1
 
@@ -1708,7 +1865,8 @@ lightspeed/
   relative to the folder the JSON goes in, and absolute where that is not
   possible (another drive). `{"kind": "self"}` is resolved to the file a spec
   was read from.
-- **Downloads.** Opening an array on a `url` downloads it if the reader allows
+- **Downloads** (as built in step 1; step D replaces this with 5.5).
+  Opening an array on a `url` downloads it if the reader allows
   downloads (`ss.downloads("auto")`, the default, or `"never"`, which raises
   `SourceMissingError`), into `$SERIESSOURCE_DOWNLOADS` (default: the user's
   cache folder, `seriessource/downloads/<sha256>`). A download goes to
@@ -1868,6 +2026,7 @@ for one array.
 From a design review of sections 13.2 and 13.3 against lightspeed as it is
 (2026-12-18), the owner accepted every recommendation: no memo version 2,
 pyramids named by a key of identities; `SourceSpec` frozen, then deleted
+(superseded by 16.7: deleted in step 5)
 after steps 6 and 8; `series-pieces` merged and extended; a series that
 fails while drawing is blanked and its error printed; at most 64 readers
 open per `Recording` (seriessource); marker names checked (seriessource); no
@@ -1875,6 +2034,25 @@ open per `Recording` (seriessource); marker names checked (seriessource); no
 between points; growing files later (13.3); several CSV columns in one pass
 later; calendar indexes plotted; seriessource on PyPI before step 5 is
 released.
+
+### 16.7 Settled across the projects
+
+From a review across seriessource, lightspeed, limelight and its packages
+(2026-12-18). The owner decided that no interface need stay compatible, and
+that seriessource fetches remote files; and accepted every recommendation:
+paths relative to their document and confinement (4.1); downloads (5.5);
+the `id` rule (7.1); joins (7.3); `contentSha256` without file locations,
+signed with a prefix (7.5); marker and colour names (7.6); naive datetimes
+refused (12.4); lightspeed taking only specs, `SeriesPlot`, badges, a capped
+cache, `SeriesPiece` public (13.2); datasets as `.ssrec` files named by
+Dhall manifests, not Dhall types (15.1); artists and their row limit (15.1);
+packages: `.ssrec` beside files, all arrays checked, `.llds` and the
+`.local` forms retired, no whole-file hashes, version 2 (15.2); capture
+through the writer, downloads and errors (15.3); before-and-after examples
+(15.5); the order of steps, with version pins (16). From the full review of
+levels 1 to 3: earlier HDF5 and `.npy` files are checked for growth; a
+headerless CSV's cell count comes from its first record; floats and invalid
+Unicode are refused at load; `after()` requires the same raw layout.
 
 ## 17. Open questions
 
