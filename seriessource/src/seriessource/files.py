@@ -6,7 +6,7 @@ import json
 import os
 import pathlib
 import re
-import tempfile
+import secrets
 from dataclasses import dataclass
 from typing import Any, Union
 from urllib.parse import urlsplit
@@ -107,11 +107,24 @@ def require_extension(path: str, kind: str, what: str) -> None:
         raise SpecError(f"{what} is saved with a name ending in {EXTENSIONS[kind]}, not {os.path.basename(path)!r}")
 
 
+def create_temporary(folder: str, name: str) -> tuple[int, str]:
+    """A new file in `folder` named after `name` (hidden, ending `.part`),
+    opened for writing: (descriptor, path). Made as `open()` makes a file,
+    so its permissions are 0o666 less the umask, not 0o600."""
+    while True:
+        temporary = os.path.join(folder, f".{name}.{secrets.token_hex(6)}.part")
+        try:
+            return os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666), temporary
+        except FileExistsError:
+            continue
+
+
 def write_json_atomic(path: str, obj: Any) -> None:
     """Writes `obj` as JSON to `path` in one step: to a temporary file in the
-    same folder, flushed to disk, then renamed over `path`."""
+    same folder, flushed to disk, then renamed over `path`. The file gets
+    the permissions `open()` would give it (0o666 less the umask)."""
     folder = os.path.dirname(path)
-    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
+    handle, temporary = create_temporary(folder, os.path.basename(path))
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             out.write(json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
