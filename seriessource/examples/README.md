@@ -33,7 +33,7 @@ skips them until `ss.RecordingSpec` exists.
 
 | Example | Shows |
 |---|---|
-| `01_from_files.py` | `ss.from_hdf5`, `from_npy`, `from_raw`; opening, pieces, `piece.index` |
+| `01_from_files.py` | `ss.from_hdf5`, `from_npy`, `from_raw`; opening, `PartReader`s, `part.index` |
 | `02_csv.py` | `ss.from_csv` with a time column, categories, status; `renamed`; one pass per file |
 | `03_by_hand.py` | `RecordingSpec`, `Table`, `Column`, `Part`; two rates, parts with `start_row` and `start` |
 | `04_status_and_categories.py` | status codes and what they mean; category labels |

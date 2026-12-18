@@ -38,9 +38,9 @@ with tempfile.TemporaryDirectory() as folder:
     # Reading: opening opens no file; an array opens when it is first used.
     with spec.open() as recording:
         table = recording.table_of("force")
-        for piece in table.pieces():
-            print(piece.positions)                     # (0, 10000): rows counted through the table
-            print(piece.index.kind, piece.index.first, piece.index.step)
+        for part in table.parts():
+            print(part.positions)                     # (0, 10000): rows counted through the table
+            print(part.index.kind, part.index.first, part.index.step)
             # -> regularTime Fraction(1797584400, 1) Fraction(1, 1000)   (seconds since 1970; seconds)
-            force = piece.arrays["force"]              # an ArraySource of the column's type
+            force = part.arrays["force"]              # an ArraySource of the column's type
             print(force.dtype, force.read_range(0, 3))  # float64, whatever the file stores

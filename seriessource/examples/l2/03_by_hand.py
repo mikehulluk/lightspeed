@@ -46,8 +46,8 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Column names are unique across the recording, so a column is found by name.
     with spec.open() as recording:
-        for piece in recording.table_of("force").pieces():
-            print(piece.positions, piece.index.first)
+        for part in recording.table_of("force").parts():
+            print(part.positions, part.index.first)
         # (0, 3600)     1797584400          09:00:00
         # (3600, 7200)  8987922018/5        09:00:03.6: start + 3600 × 1 ms, exact
         # (7200, 8200)  1797585000          09:10:00

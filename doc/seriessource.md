@@ -590,7 +590,7 @@ not a rounded moment.
   same period kind); parts are listed in time order. For regular indexes
   each part's first time is strictly after the last time of the part before
   (compared exactly, once both counts are known: 7.4); for irregular ones,
-  not before it (when read). A part may have no rows, and gives no piece; a
+  not before it (when read). A part may have no rows, and gives no `PartReader`; a
   table may have no parts.
 - **Row 0 of a part is the first row of its arrays' extents**, never a row
   number taken from a file: so a CSV check that starts after its file's first
@@ -607,11 +607,11 @@ so the remaining rows keep their positions.
 ```python
 with spec.open() as recording:            # opens no file yet
     table = recording.table_of("force")
-    for piece in table.pieces():
-        piece.positions                   # (first, end)
-        piece.index                       # where these rows are in time: below
-        piece.arrays["force"]             # an ArraySource of the column's type, opened when first used
-        piece.status.get("force")         # an ArraySource of codes, or None
+    for part in table.parts():            # a PartReader for each part with rows
+        part.positions                    # (first, end)
+        part.index                        # where these rows are in time: below
+        part.arrays["force"]              # an ArraySource of the column's type, opened when first used
+        part.status.get("force")          # an ArraySource of codes, or None
 ```
 
 **What is checked when** (decided 2026-12-18, after review: opening is lazy,
@@ -627,7 +627,7 @@ so a followed folder of a thousand files does not open them all):
   `rows` extent; else the length of its first column's array, opened when
   the count is first needed (for positions, or for the overlap check).
   `checked()` and scans always write `rowCount`, so positions need no file.
-- **When an array is first used** (`piece.arrays[name]`, and the same for
+- **When an array is first used** (`part.arrays[name]`, and the same for
   status), it is opened (`SourceChangedError`): its file, its type (7.1,
   "Column types"), and that it has the part's row count. Overlapping
   regular parts are found once their counts are known: a `SpecError` if the
@@ -637,7 +637,12 @@ so a followed folder of a thousand files does not open them all):
 
 `recording` closes every reader it opened when closed.
 
-**`piece.index`** says exactly where a piece's rows are: its kind and
+**A `PartReader`** is a part opened for reading (decided 2026-12-18, named
+as `ArrayReader` is for an `ArraySpec`): the part's rows' `positions`, its
+exact `index`, and readers of its `arrays` and `status`. It holds open
+files, so the recording that gave it closes it.
+
+**`part.index`** says exactly where a part's rows are: its kind and
 `first`, the exact place of its first row, in the forms of 7.5 (a `Fraction`
 of a second since 1970 for a moment, of a second for an elapsed time, a
 `Fraction` for `regularInt` and `regularFloat`, a period string for a
@@ -934,8 +939,8 @@ it.
 with template.follow(state="results/peaks.state.json") as new:   # a path, required
     if new.from_scratch:
         peaks.clear()
-    for piece in new.spec.open().table_of("force").pieces():
-        peaks.extend(find_peaks(piece.arrays["force"], first=piece.positions[0]))
+    for part in new.spec.open().table_of("force").parts():
+        peaks.extend(find_peaks(part.arrays["force"], first=part.positions[0]))
     peaks.save("results/peaks.csv")
 # the state is saved here, only if the block did not raise
 ```
@@ -967,7 +972,7 @@ at `path`, to a temporary name and renamed.
   state.
 - If the block raises, nothing is saved; the same rows come next time. A crash
   after the output is saved but before the state is gives the same rows again;
-  each piece carries its positions, so output that records its last position
+  each `PartReader` carries its positions, so output that records its last position
   skips them.
 
 **Without a state file:** a caller that holds its own spec reads
@@ -1176,7 +1181,7 @@ left until a measurement shows the need (review, 2026-12-18).
 
 ### 13.3 lightspeed, files that grow
 
-A follower gives new pieces; finished blocks get ordinary pyramids, and a
+A follower gives new parts; finished blocks get ordinary pyramids, and a
 growing part's pyramid is rebuilt from its new blocks (cache schema 4, with
 rolling-series.md section 8). A `RollingSeries` takes regular times only, so a
 live plot of an irregular CSV draws per-part pyramids rather than appending to
@@ -1573,7 +1578,7 @@ and how nullable values are stored (7.1); categories hold codes only with
 `categories` (7.1); HDF5 enums deferred; `timeZone` kept as decided; index
 columns not nullable, never NaN, order checked at block, part and increment
 boundaries, `irregularArray` unordered (7.2); exact part rules (7.3); lazy
-opening, `rowCount`, an exact `piece.index`, one shared reader per CSV file
+opening, `rowCount`, an exact `part.index`, one shared reader per CSV file
 (7.4); the exact `dataSha256` object, array identities that carry the type
 read, `contentSha256` as saved (7.5); signatures verified by limelight;
 `sameAs` rules (6.1); integers beyond 2^53 refused (4.1); helpers named
@@ -1587,7 +1592,7 @@ stored; `None` only in nullable string columns, an HDF5 empty string being
 `None` only when nullable; row counts from `rowCount`, a `rows` extent or
 the first column, opened lazily; `after()` checks the order of times where
 an increment begins; `nullable` on `double` left out of identity. Also: one
-exact number form in `dataSha256` and `piece.index`, the part `start` of an
+exact number form in `dataSha256` and `part.index`, the part `start` of an
 `irregularTime` number column in it, index column types, strict order of
 regular parts, `after()`'s requirements, status arrays opened as `integer`,
 unchecked identities from a file's stat. Level 1 now opens every kind as a

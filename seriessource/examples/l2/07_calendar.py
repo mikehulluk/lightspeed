@@ -22,8 +22,8 @@ with tempfile.TemporaryDirectory() as folder:
     # ...or evenly spaced periods, with a time zone saying where a day begins.
     daily = ss.from_csv(folder / "daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
     with daily.open() as recording:
-        piece = next(recording.table_of("value").pieces())
-        print(piece.index.first, piece.index.step)       # 2024-03-30 1 day
+        part = next(recording.table_of("value").parts())
+        print(part.index.first, part.index.step)       # 2024-03-30 1 day
         # 2024-03-31 is 23 hours long in London (clocks go forward).
 
     # Without a time zone, dates are only dates: drawing on a UTC axis raises,

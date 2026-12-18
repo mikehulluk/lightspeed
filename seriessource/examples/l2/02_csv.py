@@ -31,18 +31,18 @@ with tempfile.TemporaryDirectory() as folder:
     print(table.columns["state"].categories)           # {0: 'idle', 3: 'running', 7: 'fault'}
 
     with spec.open() as recording:
-        piece = next(recording.table_of("force").pieces())
-        print(piece.arrays["time"].read_range(0, 4))   # [0.    0.01  0.025 0.03 ]
-        print(piece.arrays["force"].read_range(0, 4))  # [1.5 1.7 nan 2.1]
-        print(piece.arrays["state"].read_range(0, 4))  # [0 3 3 7]: codes; labels are the column's
-        print(piece.status["force"].read_range(0, 4))  # [0 0 1 0]
+        part = next(recording.table_of("force").parts())
+        print(part.arrays["time"].read_range(0, 4))   # [0.    0.01  0.025 0.03 ]
+        print(part.arrays["force"].read_range(0, 4))  # [1.5 1.7 nan 2.1]
+        print(part.arrays["state"].read_range(0, 4))  # [0 3 3 7]: codes; labels are the column's
+        print(part.status["force"].read_range(0, 4))  # [0 0 1 0]
         # The CSV is read and split once for all four columns.
 
     # Types are never guessed: a cell that does not parse raises, naming its line.
     (folder / "bad.csv").write_text("t,v\n0,1\n1,oops\n")
     with ss.from_csv(folder / "bad.csv", time="t", unit="s").open() as recording:
-        piece = next(recording.table_of("v").pieces())
+        part = next(recording.table_of("v").parts())
         try:
-            piece.arrays["v"].read_range(0, 2)
+            part.arrays["v"].read_range(0, 2)
         except ss.SourceChangedError as error:
             print("raised:", error)                    # ... bad.csv, line 3, column 'v': 'oops' is not a double

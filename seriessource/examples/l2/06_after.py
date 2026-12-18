@@ -2,7 +2,7 @@
 
 PLANNED INTERFACE (step 3, doc/seriessource.md section 10): not built yet.
 Level 3 (templates, `follow`) does this for a folder or a growing file;
-`after` is the piece of it level 2 gives.
+`after` is what level 2 gives towards it.
 
 Run: uv run --with h5py python examples/l2/06_after.py
 """
@@ -25,10 +25,10 @@ with tempfile.TemporaryDirectory() as folder:
 
     new = today.after(yesterday)       # raises unless yesterday's rows are still there, unchanged
     with new.open() as recording:
-        piece = next(recording.table_of("log").pieces())
-        print(piece.positions)                         # (100000, 150000): positions carry on
-        print(piece.index.first)                       # 100 (seconds, elapsed): 100,000 × 1 ms after "0 s", as in today
-        print(piece.arrays["log"].read_range(0, 3))    # [100000. 100001. 100002.]
+        part = next(recording.table_of("log").parts())
+        print(part.positions)                         # (100000, 150000): positions carry on
+        print(part.index.first)                       # 100 (seconds, elapsed): 100,000 × 1 ms after "0 s", as in today
+        print(part.arrays["log"].read_range(0, 3))    # [100000. 100001. 100002.]
 
     # If earlier rows were rewritten, after() says so rather than skip them.
     data = np.arange(150_000, dtype=np.float64)
