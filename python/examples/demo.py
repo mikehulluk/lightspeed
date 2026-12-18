@@ -50,8 +50,8 @@ def main() -> None:
     print("Building or reusing the pyramid...")
     fig, ax = plt.subplots(figsize=(10, 4))
     sync = lightspeed.plot_series(ax, spec, cache_dir=CACHE_DIR)
-    handle = sync.view.pieces[0].handle
-    print(f"key={handle.key} n_levels={handle.n_levels}")
+    pyramid = sync.view.pieces[0].pyramid
+    print(f"pyramid={pyramid.path.name} n_levels={pyramid.n_levels}")
     ax.set_title("lightspeed demo: min/max envelope with live re-leveling")
 
     print("Simulating pan/zoom...")

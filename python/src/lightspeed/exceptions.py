@@ -11,8 +11,4 @@ class NonMonotonicXError(InvalidSeriesError):
 
 
 class CacheCorruptError(LightspeedError):
-    """Raised when an on-disk cache file fails its sanity check."""
-
-
-class UnsupportedQueryError(LightspeedError):
-    """Raised when a query cannot be answered (e.g. invalid range)."""
+    """A pyramid file is not one this lightspeed reads: it is built again."""

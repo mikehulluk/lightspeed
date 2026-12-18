@@ -1,6 +1,6 @@
 """What to draw for a series, for any plotting library.
 
-`query_range` answers "what is in this x range, at about this many
+`SeriesPiece.query` answers "what is in this x range, at about this many
 buckets". Drawing it well takes a few decisions more, the same whatever
 draws it: how many buckets a view of a given pixel width needs, when the
 view has not changed and need not be drawn again, when to stop drawing an
@@ -66,18 +66,13 @@ def missing_styles(styles: dict[int, MissingStyle] | None = None) -> dict[int, M
     return {**DEFAULT_MISSING_STYLES, **(styles or {})}
 
 
-def missing_sample_marks(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Where to draw the marks for the NaNs in `y`: their x, at the last good y.
+def missing_kind_marks(x: np.ndarray, y: np.ndarray, is_kind: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Where to draw the marks for the samples `is_kind` picks out (which
+    are NaN in `y`): their x, at the last good y.
 
     A missing sample before any good one takes the first good value after it
     instead; with no good samples at all there is nothing to place them on.
     """
-    y = np.asarray(y, dtype=np.float64)
-    return missing_kind_marks(x, y, np.isnan(y))
-
-
-def missing_kind_marks(x: np.ndarray, y: np.ndarray, is_kind: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """As `missing_sample_marks`, for the samples `is_kind` picks out (which are NaN in `y`)."""
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
     is_kind = np.asarray(is_kind, dtype=bool)
@@ -93,7 +88,7 @@ def missing_kind_marks(x: np.ndarray, y: np.ndarray, is_kind: np.ndarray) -> tup
 
 def kinds_present(result: QueryResult) -> list[int]:
     """Every kind of missing in a query's points: for a query over a whole series, the series'."""
-    if result.missing is None or not len(result.missing):
+    if not len(result.missing):
         return []
     return kinds_in_mask(int(np.bitwise_or.reduce(result.missing)))
 
@@ -102,7 +97,7 @@ def indicator_label(result: QueryResult) -> str:
     """Short description of what the view shows: raw samples or an envelope."""
     if result.raw:
         return f"raw · {result.sample_count:,} samples"
-    points = int(result.x.shape[0])
+    points = int(np.count_nonzero(np.isfinite(result.x_lo)))  # not the breaks
     per_bucket = result.sample_count / points if points else 0.0
     return f"min/max · ~{per_bucket:,.0f} samples/bucket"
 
@@ -151,7 +146,7 @@ class Frame:
     def of(cls, result: QueryResult) -> "Frame":
         marks: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         rug: dict[int, np.ndarray] = {}
-        if result.missing is not None and len(result.x):
+        if len(result.x):
             for kind in kinds_present(result):
                 has_kind = (result.missing >> kind & 1).astype(bool)
                 if result.raw:

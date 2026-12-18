@@ -48,12 +48,21 @@ def irregular_spec(folder: Path, x: np.ndarray, y: np.ndarray) -> ss.RecordingSp
 
 
 @pytest.fixture
-def view_of(tmp_path: Path):
-    """Opens a RecordingView over a spec, closed after the test."""
+def chunk_size(monkeypatch: pytest.MonkeyPatch):
+    """Sets the rows per level-0 bucket, for this test: chunk_size(8)."""
+    return lambda rows: monkeypatch.setattr("lightspeed.constants._CHUNK_SIZE", rows)
+
+
+@pytest.fixture
+def view_of(tmp_path: Path, chunk_size):
+    """Opens a RecordingView over a spec, closed after the test; `chunk_size=`
+    sets the rows per level-0 bucket first."""
     views = []
 
     def make(spec: ss.RecordingSpec, column: str | None = None, **options) -> lightspeed.RecordingView:
         options.setdefault("cache_dir", tmp_path / "cache")
+        if "chunk_size" in options:
+            chunk_size(options.pop("chunk_size"))
         view = lightspeed.RecordingView(spec, column, **options)
         views.append(view)
         return view

@@ -2,7 +2,7 @@
 
 This is the contract between the Python and Haskell implementations. A cache
 directory written by one must be read, extended and shared by the other, while
-both are running. It describes **schema version 4**, what the Python package
+both are running. It describes **schema version 5**, what the Python package
 writes as of `lightspeed-series` 0.1.0.
 
 Anything here that the Python code does differently is a bug in one or the
@@ -74,10 +74,11 @@ a cache only if they are pointed at the same directory.
 
 The directory is capped, by default at 10 GB of `*.h5` files (Python:
 `lightspeed.cache_limit()`). Opening a cache file sets its modification time
-to now. After writing a cache file, the writer removes the `*.h5` files with
-the oldest modification times, never the one it has just written, until the
-files fit. A file another process has open may fail to be removed on
-Windows; it is skipped.
+to now. Once a view of a series has opened its parts' cache files, building
+any that were not there, it removes the `*.h5` files with the oldest
+modification times, never one the view uses, until the files fit: once per
+view, not once per file built. A file another process has open may fail to
+be removed on Windows; it is skipped.
 
 ## 3. The cache file
 
@@ -88,14 +89,14 @@ lower-case hex digits, and `.h5`.
 
 | Attribute | HDF5 type | Value |
 |---|---|---|
-| `schema_version` | 64-bit signed integer | `4` |
+| `schema_version` | 64-bit signed integer | `5` |
 | `key` | variable-length string | the key; must equal the file name's stem |
 | `source_length` | 64-bit signed integer | `N`, the number of samples |
 | `chunk_size` | 64-bit signed integer | samples per level-0 bucket; a power of two |
 | `irregular_x` | 8-bit unsigned integer | `1` for an irregular series, `0` for a uniform one |
 | `dtype` | variable-length string | the type y is read as, as a numpy dtype string (below) |
 | `x_dtype` | variable-length string | the type x is stored as (section 1.1), likewise; present only when `irregular_x` is 1 |
-| `n_levels` | 64-bit signed integer | the number of levels, at least 1 |
+| `level_starts` | 1-D array of 64-bit signed integers | `n_levels + 1` numbers: level `L`'s buckets are rows `level_starts[L]` up to `level_starts[L + 1]` of the datasets below. Starts at 0; there is at least one level |
 | `source_path_hint` | variable-length string | the y file's name (or URL) when the cache was built. Informative only |
 | `dataset_path_hint` | variable-length string | which table, part and column, as `table 't', part 0, column 'force'`. Informative only |
 | `built_at` | variable-length string | when the cache was built, ISO 8601 with a UTC offset (`2026-11-15T21:24:43.622841+00:00`). Informative only |
@@ -111,25 +112,30 @@ source, not the cache file's own datasets, whose types are fixed below.
 
 ### 3.2 Levels
 
-For each level `L` from `0` to `n_levels - 1`, a group `/levels/<L>`, holding
-1-D datasets of one common length, the level's bucket count `B_L`:
+Every level's buckets are in one dataset, level 0 first, then level 1, and
+so on (`level_starts` says where each begins), so that a reader opens a
+small pyramid in one read, or two with x:
 
 | Dataset | Element type | Present |
 |---|---|---|
-| `y_min` | 64-bit IEEE float | always |
-| `y_max` | 64-bit IEEE float | always |
-| `missing` | 32-bit unsigned integer | always |
-| `x_min` | the x dataset's element type (as `x_dtype`) | irregular series only |
-| `x_max` | the x dataset's element type (as `x_dtype`) | irregular series only |
+| `/buckets` | compound: `y_min` 64-bit IEEE float, `y_max` 64-bit IEEE float, `missing` 32-bit unsigned integer | always |
+| `/x` | compound: `x_min`, `x_max`, each the x dataset's element type (as `x_dtype`) | irregular series only |
 
-Byte order is the writer's (HDF5 records it, and readers convert). Each
-dataset is chunked, with a chunk shape the writer chooses, and compressed
-with the **LZF** filter (HDF5 filter id 32000) - see section 8, issue 1.
+Both are 1-D, `level_starts[n_levels]` long. Byte order is the writer's
+(HDF5 records it, and readers convert). Each dataset is chunked, with a
+chunk shape the writer chooses, and compressed with the **LZF** filter (HDF5
+filter id 32000) - see section 8, issue 1.
 
-A reader must treat the file as corrupt (and so rebuild it, section 7) if the
-`key` attribute does not match the file name, if `schema_version` is
-not one it reads, or if any level is missing `y_min`, `y_max` or `missing`, or
-for an irregular series `x_min` or `x_max`.
+A reader must treat the file as corrupt (and so rebuild it, section 7) if
+the `key` attribute does not match the file name, if `schema_version` is
+not one it reads, if an attribute or dataset is missing, or if a dataset is
+not as long as `level_starts` says. Other errors opening the file (it is not
+there: a miss; no permission, too many files open: an error, raised, never
+a rebuild) are not the file's.
+
+A reader may keep levels in memory and read others from the file as needed
+(Python reads every level of at most 2^20 buckets, and level 0's x always,
+and closes the file; it keeps at most 16 files open for larger levels).
 
 ### 3.3 Bucket contents
 
@@ -193,23 +199,30 @@ canonical JSON, doc/seriessource.md) of this object:
 
 ```json
 {
-  "lightspeedCache": 4,
-  "chunkSize": 1024,
+  "lightspeedCache": 5,
+  "chunkSize": 512,
   "y": "<identity of the y array, read as the column's type>",
   "x": "<identity of the index column's array, read as its type> | null",
-  "xFrom": {"from": "values | ns | calendar",
-            "index": "<the index's identity JSON>",
-            "first": "<the part's first position JSON>"} ,
+  "xFrom": {"from": "values | ns | calendar", ...} | null,
   "status": "<identity of the status array, read as integer> | null",
   "statusMap": "<the status map's fingerprint (section 5.2)> | null"
 }
 ```
 
 - `x` is null when the index has no column; `xFrom` is null for a uniform
-  series (section 1.1), and otherwise says how x is made: `values` (the
-  column's values), `ns` (date-times as nanoseconds) or `calendar` (periods as
-  day numbers). Its `index` and `first` are seriessource's
-  `index.identity_json()` and `index.first_json(part.start, part.startRow)`.
+  series (section 1.1), and otherwise holds only what shapes the stored
+  coordinates, so that what only places them (a part's `start`, a
+  `timeZone`, `gapOver`, the column's name) shares a cache:
+  - `{"from": "values"}`: the column's values (`irregularArray`, and
+    `irregularTime` with a `unit`);
+  - `{"from": "ns"}`: date-times as nanoseconds (`irregularTime` without one);
+  - `{"from": "calendar", "renderAnchor": a}` for an `irregularCalendar`,
+    with `"unit": u` too when it has a `unit` and the anchor is not
+    `periodStart` (where a period ends depends on its kind);
+  - `{"from": "calendar", "renderAnchor": a, "step": n, "first": p}` for a
+    `regularCalendar`: the number of periods per row and the part's first
+    period, as text (`"2024-01"`).
+  `renderAnchor` is `periodStart` when the spec leaves it out.
 - `status` and `statusMap` are null for a series with no status array.
 
 Before reading, an implementation checks each array it opens has the
@@ -298,8 +311,9 @@ To show coordinates `[c0, c1]` with about `T` buckets:
    `floor(i0 / (chunk_size * 2^L))` up to `ceil(i1 / (chunk_size * 2^L))`.
    Otherwise read the source itself: the raw samples if there are at most `T`,
    or else buckets of `ceil((i1 - i0) / T)` samples reduced as level 0 is.
-3. Place each bucket at the midpoint of its `x_min` and `x_max` (irregular),
-   or at `(bucket index + 0.5) * bucket width` (uniform).
+3. Place each bucket at the midpoint of its first and last sample's
+   coordinate: of its `x_min` and `x_max` (irregular), or of its first and
+   last row (uniform), spanning from the one to the other.
 4. Leave out every bucket whose `y_min` is NaN and whose `missing` is 0: it
    holds only skipped samples, and the line joins across it.
 
@@ -308,7 +322,7 @@ one open while another process writes a new cache for the same source.
 
 ## 8. Open issues
 
-Things in schema version 4 that work for Python alone and get in the way of a
+Things in schema version 5 that work for Python alone and get in the way of a
 second implementation. Each is a candidate for schema version 5. (Schema 3's
 issues of the content hash - chunk size, block size and element type not in
 it - went with it: the key holds all three.)

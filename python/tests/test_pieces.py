@@ -1,4 +1,4 @@
-"""lightspeed.pieces, and query_range over some rows: checked against the samples themselves."""
+"""lightspeed.pieces, and SeriesPiece.query over some rows: checked against the samples themselves."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from conftest import npy_spec
 
-from lightspeed import PiecewiseView, SeriesPiece, pyramid_in_memory, query_range
+from lightspeed import PiecewiseView, SeriesPiece, pyramid_in_memory
 from lightspeed.exceptions import InvalidSeriesError
 from lightspeed.mpl import SeriesPlot, plot_pieces
 from lightspeed.pieces import MemoryArraySource
@@ -22,13 +22,18 @@ def values() -> np.ndarray:
     return np.random.default_rng(0).normal(size=N)
 
 
+@pytest.fixture(autouse=True)
+def _chunks_of_8(chunk_size) -> None:
+    chunk_size(8)
+
+
 @pytest.fixture(params=["file", "memory"])
 def series(request, tmp_path: Path, values: np.ndarray, view_of):
-    """(handle, source) of `values`: a spec's pyramid in a file, or one in memory."""
+    """(pyramid, source) of `values`: a spec's pyramid in a file, or one in memory."""
     if request.param == "memory":
-        return pyramid_in_memory(values, chunk_size=8)
-    piece = view_of(npy_spec(tmp_path, values), chunk_size=8).pieces[0]
-    return piece.handle, piece.source
+        return pyramid_in_memory(values)
+    piece = view_of(npy_spec(tmp_path, values)).pieces[0]
+    return piece.pyramid, piece.source
 
 
 def test_rows_never_show_samples_outside_them(series, values) -> None:
@@ -37,7 +42,7 @@ def test_rows_never_show_samples_outside_them(series, values) -> None:
     for _ in range(300):
         start, stop = sorted(rng.choice(N + 1, 2, replace=False).tolist())
         piece = SeriesPiece(*series, rows=(start, stop), x0=float(start))
-        result = query_range(piece.handle, piece, 0, N, int(rng.integers(1, 60)), rows=piece.rows)
+        result = piece.query(0, N, int(rng.integers(1, 60)))
         levels.add(result.level)
         # The extremes are those of exactly these rows, and every point is inside them.
         assert result.y_min.min() == values[start:stop].min()
@@ -50,20 +55,12 @@ def test_rows_never_show_samples_outside_them(series, values) -> None:
 
 def test_every_bucket_matches_its_samples(series, values) -> None:
     piece = SeriesPiece(*series, rows=(13, 2901), x0=13.0)
-    result = query_range(piece.handle, piece, 0, N, 40, rows=piece.rows)
+    result = piece.query(0, N, 40)
     width = 8 << result.level
     edges = [13, *range(width * (13 // width + 1), 2901, width), 2901]
     assert len(result.x) == len(edges) - 1
     for low, high, a, b in zip(result.y_min, result.y_max, edges[:-1], edges[1:], strict=True):
         assert (low, high) == (values[a:b].min(), values[a:b].max())
-
-
-def test_a_query_without_rows_is_unchanged(series, values) -> None:
-    piece = SeriesPiece(*series, rows=(0, N))
-    whole = query_range(piece.handle, piece, 0, N, 30)
-    limited = query_range(piece.handle, piece, 0, N, 30, rows=(0, N))
-    np.testing.assert_array_equal(whole.y_min, limited.y_min)
-    np.testing.assert_array_equal(whole.x[:-1], limited.x[:-1])
 
 
 def test_pieces_are_placed_on_their_own(series, values) -> None:
@@ -126,8 +123,8 @@ def test_a_single_sample_beside_a_band(series) -> None:
 def test_missing_samples() -> None:
     values = np.arange(200.0)
     values[[20, 21, 150]] = np.nan
-    handle, source = pyramid_in_memory(values, chunk_size=8)
-    view = PiecewiseView([SeriesPiece(handle, source, rows=(0, 100)), SeriesPiece(handle, source, rows=(160, 200), x0=160.0)])
+    pyramid, source = pyramid_in_memory(values)
+    view = PiecewiseView([SeriesPiece(pyramid, source, rows=(0, 100)), SeriesPiece(pyramid, source, rows=(160, 200), x0=160.0)])
     near = view.frame(0, 200, width_px=1000)
     ((kind, (mark_x, _)),) = near.marks.items()
     assert mark_x.tolist() == [20, 21]
@@ -141,13 +138,13 @@ def test_an_empty_part_of_the_axis(series) -> None:
 
 
 def test_bad_pieces(series, tmp_path) -> None:
-    handle, source = series
+    pyramid, source = series
     for options in ({"rows": (5, 5)}, {"rows": (0, N + 1)}, {"rows": (-1, 5)}, {"rows": (0, 5), "dx": 0.0},
                     {"rows": (0, 5), "x": np.arange(4.0)}):
         with pytest.raises(InvalidSeriesError):
-            SeriesPiece(handle, source, **options)
+            SeriesPiece(pyramid, source, **options)
     with pytest.raises(InvalidSeriesError, match="samples but"):
-        SeriesPiece(handle, MemoryArraySource(np.arange(5.0)), rows=(0, 5))
+        SeriesPiece(pyramid, MemoryArraySource(np.arange(5.0)), rows=(0, 5))
     assert PiecewiseView([]).full_x_range() is None
     assert len(PiecewiseView([]).frame(0, 1).x) == 0
 
@@ -173,6 +170,6 @@ def test_plot_pieces_follows_the_zoom_with_one_set_of_artists(series, values) ->
 
 
 def test_a_bool_series() -> None:
-    handle, source = pyramid_in_memory(np.arange(100) % 50 == 0, chunk_size=8)
-    frame = PiecewiseView([SeriesPiece(handle, source, rows=(1, 100))]).frame(0, 100, width_px=4)
+    pyramid, source = pyramid_in_memory(np.arange(100) % 50 == 0)
+    frame = PiecewiseView([SeriesPiece(pyramid, source, rows=(1, 100))]).frame(0, 100, width_px=4)
     assert frame.y_max.max() == 1.0 and frame.y_min.min() == 0.0

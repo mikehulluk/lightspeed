@@ -17,10 +17,11 @@ from matplotlib.collections import PolyCollection
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 
-from .constants import DEFAULT_CHUNK_SIZE, PLOT_SERIES_HOOK
+from .axis import axis_kind
+from .constants import PLOT_SERIES_HOOK
 from .pieces import PiecewiseView, SeriesPiece
-from .query import QueryResult
-from .recording import RecordingView, axis_kind, choose_column, message_for
+from .query import empty_result
+from .recording import RecordingView, choose_column, message_for
 from .timing import TimingProbeLike
 from .view import (
     MISSING_MARK_COLOR,
@@ -30,20 +31,7 @@ from .view import (
     missing_styles,
 )
 
-__all__ = [
-    "INDICATOR_GID",
-    "MARK_SHAPES",
-    "MISSING_GID",
-    "MissingMarks",
-    "SeriesPlot",
-    "add_indicator",
-    "check_axis_kind",
-    "plot_envelope",
-    "plot_pieces",
-    "plot_series",
-    "series_x_union",
-    "update_envelope_artists",
-]
+__all__ = ["SeriesPlot", "plot_pieces", "plot_series"]
 
 INDICATOR_GID = "lightspeed-envelope-indicator"
 MISSING_GID = "lightspeed-missing"
@@ -124,9 +112,7 @@ class MissingMarks:
             self.points[kind] = points
             self.rugs[kind] = rug
 
-    def update(self, frame: Frame | QueryResult) -> None:
-        if isinstance(frame, QueryResult):
-            frame = Frame.of(frame)
+    def update(self, frame: Frame) -> None:
         for kind in self.points:
             mx, my = frame.marks.get(kind, (_EMPTY, _EMPTY))
             self.points[kind].set_data(mx, my)
@@ -142,13 +128,11 @@ class MissingMarks:
 
 def plot_envelope(
     ax: Axes,
-    result: QueryResult | Frame,
+    frame: Frame,
     *,
     color: str | None = None,
     fill_color: str | None = None,
     fill_alpha: float | None = None,
-    line_kwargs: dict | None = None,
-    fill_kwargs: dict | None = None,
     show_missing: bool = True,
     missing_styles: dict[int, MissingStyle] | None = None,
     label: str | None = None,
@@ -163,26 +147,14 @@ def plot_envelope(
     `label` names the series in a legend: one entry, on the min line, which
     is the one shown at every zoom.
     """
-    frame = result if isinstance(result, Frame) else Frame.of(result)
-    line_kwargs = dict(line_kwargs or {})
-    fill_kwargs = dict(fill_kwargs or {})
     if color is None:
-        color = line_kwargs.get("color") or ax._get_lines.get_next_color()
-    line_kwargs["color"] = color
-    fill_kwargs["color"] = fill_color if fill_color is not None else color
-    if fill_alpha is not None:
-        fill_kwargs["alpha"] = fill_alpha
-
-    line_kwargs.setdefault("linewidth", 0.8)
-    fill_kwargs.setdefault("alpha", DEFAULT_FILL_ALPHA)
-    fill_kwargs.setdefault("linewidth", 0.0)
-
-    line_label = line_kwargs.pop("label", None) if label is None else label
-    line_kwargs.pop("label", None)
-    fill_kwargs.pop("label", None)
-    (line_min,) = ax.plot(frame.x, frame.y_min, label="_nolegend_" if line_label is None else line_label, **line_kwargs)
-    (line_max,) = ax.plot(frame.x, frame.y_max, label="_nolegend_", **line_kwargs)
-    fill = ax.fill_between(frame.x, frame.y_min, frame.y_max, label="_nolegend_", **fill_kwargs)
+        color = ax._get_lines.get_next_color()
+    line = {"color": color, "linewidth": 0.8}
+    (line_min,) = ax.plot(frame.x, frame.y_min, label="_nolegend_" if label is None else label, **line)
+    (line_max,) = ax.plot(frame.x, frame.y_max, label="_nolegend_", **line)
+    fill = ax.fill_between(frame.x, frame.y_min, frame.y_max, label="_nolegend_", linewidth=0.0,
+                           color=fill_color if fill_color is not None else color,
+                           alpha=fill_alpha if fill_alpha is not None else DEFAULT_FILL_ALPHA)
     marks = MissingMarks(
         ax, kinds_present=kinds_present(frame.result), styles=missing_styles, enabled=show_missing
     )
@@ -195,10 +167,9 @@ def update_envelope_artists(
     line_min: Line2D,
     line_max: Line2D,
     fill: PolyCollection,
-    result: QueryResult | Frame,
+    frame: Frame,
     marks: MissingMarks | None = None,
 ) -> None:
-    frame = result if isinstance(result, Frame) else Frame.of(result)
     line_min.set_data(frame.x, frame.y_min)
     line_max.set_data(frame.x, frame.y_max)
     # fill is a FillBetweenPolyCollection; set_data() (not set_verts()) is required
@@ -308,7 +279,6 @@ class SeriesPlot:
         ax: Axes,
         view: RecordingView | PiecewiseView,
         *,
-        kind: str | None = None,
         label: str | None = None,
         color: str | None = None,
         fill_color: str | None = None,
@@ -317,17 +287,15 @@ class SeriesPlot:
         missing_styles: dict[int, MissingStyle] | None = None,
         indicator: bool = True,
         indicator_font: Any | None = None,
-        on_query: Callable[[QueryResult], None] | None = None,
         timing: TimingProbeLike | None = None,
     ) -> None:
         if getattr(ax, PLOT_SERIES_HOOK, None) is not None:
             raise TypeError(f"{type(ax).__name__} draws large series itself: plot this one with "
                             "lightspeed.plot_series(ax, spec, ...), which hands it over")
-        if kind is not None:
-            _claim_axis_kind(ax, kind)
+        if isinstance(view, RecordingView):
+            _claim_axis_kind(ax, view.axis_kind)
         self.ax = ax
         self.view = view
-        self.on_query = on_query
         self.timing = timing
         self.badge: Text | None = None
         self.message: str | None = None
@@ -352,8 +320,6 @@ class SeriesPlot:
             self.badge.set_text(frame.label)
         ax.relim()
         ax.autoscale_view(scalex=False, scaley=True)
-        if on_query is not None:
-            on_query(frame.result)
 
         plots = getattr(ax, _PLOTS, None)
         if plots is None:
@@ -397,8 +363,6 @@ class SeriesPlot:
             self.badge.set_text(frame.label)
         ax.relim()
         ax.autoscale_view(scalex=False, scaley=True)
-        if self.on_query is not None:
-            self.on_query(frame.result)
         ax.figure.canvas.draw_idle()
         if self.timing is not None and redraw_start is not None:
             self.timing.log("lightspeed.redraw", redraw_start,
@@ -407,8 +371,7 @@ class SeriesPlot:
 
     def _failed(self, error: BaseException) -> None:
         """Blanks the series and says in its badge what will fix it."""
-        empty = Frame.of(QueryResult(x=np.array([]), y_min=np.array([]), y_max=np.array([]), level=-1,
-                                     from_cache=False, missing=np.array([], dtype=np.uint32)))
+        empty = Frame.of(empty_result())
         update_envelope_artists(self._line_min, self._line_max, self._fill, empty, self._marks)
         self.message = message_for(error)
         if self.badge is None:
@@ -458,15 +421,13 @@ def plot_series(
     indicator: bool = True,
     indicator_font: Any | None = None,
     cache_dir: Any = None,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
     timing: TimingProbeLike | None = None,
     progress: Callable[[int, int], None] | None = None,
-    on_query: Callable[[QueryResult], None] | None = None,
 ) -> Any:
     """Plots `column` of the recording `spec` on `ax`, kept in step with its
     zoom, and returns the `SeriesPlot`.
 
-    Builds the pyramid of each part that has none (`cache_dir`, `chunk_size`;
+    Builds the pyramid of each part that has none (`cache_dir`;
     `progress(done, total)` counts their rows) and raises what a build
     raises. `column` may be left out when the spec has one column that is
     not an index column. Status codes are drawn as the spec says;
@@ -482,8 +443,7 @@ def plot_series(
     options = dict(
         label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha, target_buckets=target_buckets,
         show_missing=show_missing, missing_styles=missing_styles, indicator=indicator,
-        indicator_font=indicator_font, cache_dir=cache_dir, chunk_size=chunk_size, timing=timing,
-        progress=progress, on_query=on_query,
+        indicator_font=indicator_font, cache_dir=cache_dir, timing=timing, progress=progress,
     )
     hook = getattr(ax, PLOT_SERIES_HOOK, None)
     if hook is not None:
@@ -493,13 +453,13 @@ def plot_series(
     column = choose_column(spec, column)
     kind = axis_kind(spec.table_of(column).index)
     check_axis_kind(ax, kind)  # before anything is built
-    view = RecordingView(spec, column, cache_dir=cache_dir, chunk_size=chunk_size, target_buckets=target_buckets,
-                         progress=progress, timing=timing)
+    view = RecordingView(spec, column, cache_dir=cache_dir, target_buckets=target_buckets, progress=progress,
+                         timing=timing)
     try:
         return SeriesPlot(
-            ax, view, kind=kind, label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha,
+            ax, view, label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha,
             show_missing=show_missing, missing_styles=view.missing_styles(missing_styles), indicator=indicator,
-            indicator_font=indicator_font, on_query=on_query, timing=timing)
+            indicator_font=indicator_font, timing=timing)
     except BaseException:
         view.close()
         raise

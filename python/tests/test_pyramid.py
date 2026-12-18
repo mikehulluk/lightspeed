@@ -10,6 +10,10 @@ from lightspeed.pyramid import (
 )
 
 
+def _bits(y: np.ndarray) -> np.ndarray:
+    return np.zeros(len(y), np.uint32)
+
+
 def test_reduce_block_exact_multiple() -> None:
     y = np.array([3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0], dtype=np.float64)
     y_min, y_max, x_min, x_max = reduce_block_to_buckets(y, None, chunk_size=4)
@@ -32,13 +36,13 @@ def test_level_zero_builder_carry_across_block_boundaries() -> None:
     y = np.arange(18, dtype=np.float64)
 
     one_shot = LevelZeroBuilder(chunk_size=4, irregular_x=False)
-    one_shot.feed(y)
+    one_shot.feed(y, None, _bits(y))
     expected = one_shot.finish()
 
     streamed = LevelZeroBuilder(chunk_size=4, irregular_x=False)
-    streamed.feed(y[:5])
-    streamed.feed(y[5:12])
-    streamed.feed(y[12:18])
+    streamed.feed(y[:5], None, _bits(y[:5]))
+    streamed.feed(y[5:12], None, _bits(y[5:12]))
+    streamed.feed(y[12:18], None, _bits(y[12:18]))
     actual = streamed.finish()
 
     np.testing.assert_array_equal(actual.y_min, expected.y_min)
@@ -50,8 +54,8 @@ def test_level_zero_builder_irregular_x() -> None:
     x = np.array([0.0, 1.5, 2.0, 5.0, 5.5], dtype=np.float64)
 
     builder = LevelZeroBuilder(chunk_size=2, irregular_x=True)
-    builder.feed(y[:3], x[:3])
-    builder.feed(y[3:], x[3:])
+    builder.feed(y[:3], x[:3], _bits(y[:3]))
+    builder.feed(y[3:], x[3:], _bits(y[3:]))
     level0 = builder.finish()
 
     np.testing.assert_array_equal(level0.y_min, [2.0, 1.0, 9.0])
@@ -62,7 +66,7 @@ def test_level_zero_builder_irregular_x() -> None:
 
 def test_cascade_levels_odd_bucket_count_self_pairs_trailing_bucket() -> None:
     builder = LevelZeroBuilder(chunk_size=1, irregular_x=False)
-    builder.feed(np.array([1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float64))
+    builder.feed(np.array([1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float64), None, np.zeros(5, np.uint32))
     level0 = builder.finish()
     assert level0.y_min.shape[0] == 5
 
@@ -75,7 +79,7 @@ def test_cascade_levels_odd_bucket_count_self_pairs_trailing_bucket() -> None:
 
 def test_cascade_levels_stops_at_min_level_buckets() -> None:
     builder = LevelZeroBuilder(chunk_size=1, irregular_x=False)
-    builder.feed(np.arange(100, dtype=np.float64))
+    builder.feed(np.arange(100, dtype=np.float64), None, np.zeros(100, np.uint32))
     level0 = builder.finish()
 
     levels = cascade_levels(level0, min_level_buckets=8)
@@ -90,7 +94,7 @@ def test_cascade_top_level_matches_global_min_max() -> None:
     values = rng.normal(size=1000)
 
     builder = LevelZeroBuilder(chunk_size=4, irregular_x=False)
-    builder.feed(values)
+    builder.feed(values, None, _bits(values))
     level0 = builder.finish()
 
     levels = cascade_levels(level0, min_level_buckets=1)
@@ -116,6 +120,7 @@ def test_cascade_levels_nan_bucket_is_ignored_when_paired() -> None:
         y_max=np.array([3.0, np.nan, np.nan, np.nan, 6.0, 9.0], dtype=np.float64),
         x_min=None,
         x_max=None,
+        missing=np.zeros(6, np.uint32),
     )
     levels = cascade_levels(level0, min_level_buckets=1)
 

@@ -35,7 +35,7 @@ def _rows_drawn(plot) -> np.ndarray:
 # --- keys ---------------------------------------------------------------------------
 
 
-def test_a_key_is_worked_out_without_opening_a_file(tmp_path: Path, monkeypatch) -> None:
+def test_a_key_is_worked_out_without_opening_a_file(tmp_path: Path, monkeypatch, chunk_size) -> None:
     np.save(tmp_path / "y.npy", np.arange(100.0))
     unchecked = ss.from_npy(tmp_path / "y.npy", step="1 ms")
     checked = unchecked.checked()
@@ -45,11 +45,12 @@ def test_a_key_is_worked_out_without_opening_a_file(tmp_path: Path, monkeypatch)
 
     monkeypatch.setattr(ss.arrays._Core, "__init__", refuse)
     monkeypatch.setattr(np, "load", refuse)
-    keys = {lightspeed.pyramid_keys(spec, chunk_size=8)[0] for spec in (unchecked, checked)}
+    keys = {lightspeed.pyramid_keys(spec)[0] for spec in (unchecked, checked)}
     assert len(keys) == 2 and all(len(key) == 32 for key in keys)
     # Asked again, the same.
-    assert lightspeed.pyramid_keys(checked, chunk_size=8) == lightspeed.pyramid_keys(checked, chunk_size=8)
-    assert lightspeed.pyramid_keys(checked, chunk_size=16) != lightspeed.pyramid_keys(checked, chunk_size=8)
+    assert lightspeed.pyramid_keys(checked) == lightspeed.pyramid_keys(checked)
+    chunk_size(16)
+    assert lightspeed.pyramid_keys(checked)[0] not in keys
 
 
 def test_a_moved_checked_file_keeps_its_pyramid(tmp_path: Path) -> None:

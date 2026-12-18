@@ -121,23 +121,24 @@ SVG file this way, with no plotting library at all.
 
 | Module | Needs | What it does |
 |---|---|---|
-| `lightspeed.recording` | numpy, h5py, seriessource | `RecordingView`: a spec's column, its pyramids and placing; `axis_kind`, `pyramid_keys` |
-| `lightspeed.pieces` | numpy, h5py | `SeriesPiece` and `PiecewiseView`: parts of series, followed as one; `pyramid_in_memory` |
-| `lightspeed.cache`, `lightspeed.query` | numpy, h5py | Pyramid files (`doc/cache-format.md`, schema 4); `query_range` returns the buckets (or raw samples) for an x range |
+| `lightspeed.recording` | numpy, h5py, seriessource | `RecordingView`: a spec's column, its pyramids and placing; `pyramid_keys` |
+| `lightspeed.axis` | numpy, seriessource | `axis_kind`, and `axis_x`: a part's rows' x, exactly as plots place them |
+| `lightspeed.pieces` | numpy, h5py | `SeriesPiece` (`query`, `summarise`) and `PiecewiseView`: parts of series, followed as one; `pyramid_in_memory` |
+| `lightspeed.cache`, `lightspeed.pyramid`, `lightspeed.query` | numpy, h5py | Pyramid files (`doc/cache-format.md`, schema 5) and `Pyramid`, read by a piece's query |
 | `lightspeed.view` | numpy | `Frame`, `MissingStyle`: what to draw |
-| `lightspeed.mpl` | matplotlib (`[mpl]`) | `plot_series`, `SeriesPlot`, `plot_pieces`, `plot_envelope` |
+| `lightspeed.mpl` | matplotlib (`[mpl]`) | `plot_series`, `SeriesPlot`, `plot_pieces` |
 
 `import lightspeed` does not import matplotlib. `lightspeed.plot_series` (and
-`SeriesPlot`, `plot_pieces`, `plot_envelope`, `update_envelope_artists`) can
-still be named from there, and load `lightspeed.mpl` when first used.
+`SeriesPlot`, `plot_pieces`) can still be named from there, and load
+`lightspeed.mpl` when first used.
 
 ## Cache folder
 
 `cache_dir=...` if given; otherwise `$LIGHTSPEED_CACHE_DIR`, then
 `%LOCALAPPDATA%\Lightspeed\Cache` on Windows, `$XDG_CACHE_HOME/lightspeed`, or
 `~/.cache/lightspeed`. It holds at most 10 GB of pyramids
-(`lightspeed.cache_limit(bytes)` changes that for the process); after a build,
-those opened least recently are removed.
+(`lightspeed.cache_limit(bytes)` changes that for the process); once a view
+has built what it needs, those opened least recently are removed.
 
 ## Licence
 

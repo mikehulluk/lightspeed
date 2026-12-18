@@ -11,9 +11,9 @@ import numpy as np
 import seriessource as ss
 from conftest import npy_spec
 
-from lightspeed import Frame, query_range
+from lightspeed import Frame
 from lightspeed.status import FIRST_DECLARED_KIND, NAN_KIND
-from lightspeed.view import DEFAULT_TARGET_BUCKETS, missing_sample_marks
+from lightspeed.view import DEFAULT_TARGET_BUCKETS, missing_kind_marks
 
 CODES = [ss.StatusCode(0, "valid", label="ok"), ss.StatusCode(1, "skip", label="skip"),
          ss.StatusCode(2, "absent", label="gone")]
@@ -78,7 +78,7 @@ def test_missing_samples_are_marks_zoomed_in_and_rug_zoomed_out(tmp_path: Path, 
 def test_frame_of_a_result_matches_the_view(tmp_path: Path, view_of) -> None:
     view = _uniform(tmp_path, view_of, np.cos(np.linspace(0, 9, 2048)))
     piece = view.pieces[0]
-    frame = Frame.of(query_range(piece.handle, piece, 0, 2047, 40))
+    frame = Frame.of(piece.query(0, 2047, 40))
     viewed = view.frame(0, 2047, width_px=40)
     assert viewed is not None
     np.testing.assert_array_equal(frame.x, viewed.x)
@@ -86,7 +86,8 @@ def test_frame_of_a_result_matches_the_view(tmp_path: Path, view_of) -> None:
 
 
 def test_missing_sample_marks_before_the_first_good_sample() -> None:
-    mx, my = missing_sample_marks(np.arange(4.0), np.array([np.nan, 5.0, np.nan, 7.0]))
+    y = np.array([np.nan, 5.0, np.nan, 7.0])
+    mx, my = missing_kind_marks(np.arange(4.0), y, np.isnan(y))
     np.testing.assert_array_equal(mx, [0.0, 2.0])
     np.testing.assert_array_equal(my, [5.0, 5.0])
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -34,37 +35,28 @@ NAN_KIND = 0
 FIRST_DECLARED_KIND = 2
 MASK_DTYPE = np.uint32
 MAX_KINDS = 32
-MAX_DECLARED_MISSING = MAX_KINDS - FIRST_DECLARED_KIND
-
-MEANINGS = ("valid", "skip", "absent")
 
 
 @dataclass(frozen=True)
-class StatusMap:
-    """Status code -> VALID, SKIP or a missing kind's bit; any other code raises."""
+class _StatusMap:
+    """A spec's status codes, sorted, and each one's kind: VALID, SKIP or a
+    missing kind's bit. seriessource has checked the codes (none twice, at
+    most 30 absent) and checks each code read is one of them."""
 
     codes: tuple[int, ...]
     kinds: tuple[int, ...]
 
     @classmethod
-    def from_meanings(cls, entries: list[tuple[int, str]]) -> "StatusMap":
-        """From (code, meaning) pairs in declaration order; absent codes take bits in that order."""
+    def of(cls, status_codes: Any) -> "_StatusMap":
+        """From a spec's `StatusCode`s: absent codes take bits in the order they are listed."""
         pairs: dict[int, int] = {}
         next_kind = FIRST_DECLARED_KIND
-        for code, meaning in entries:
-            if code in pairs:
-                raise ValueError(f"status code {code} is declared twice")
-            if meaning == "valid":
-                pairs[code] = VALID
-            elif meaning == "skip":
-                pairs[code] = SKIP
-            elif meaning == "absent":
-                if next_kind >= MAX_KINDS:
-                    raise ValueError(f"at most {MAX_DECLARED_MISSING} status codes can mean absent")
-                pairs[code] = next_kind
+        for code in status_codes:
+            if code.meaning == "absent":
+                pairs[code.code] = next_kind
                 next_kind += 1
             else:
-                raise ValueError(f"status meaning must be one of {', '.join(MEANINGS)}, not {meaning!r}")
+                pairs[code.code] = VALID if code.meaning == "valid" else SKIP
         ordered = sorted(pairs)
         return cls(codes=tuple(ordered), kinds=tuple(pairs[code] for code in ordered))
 
@@ -72,19 +64,9 @@ class StatusMap:
         return self.kinds[self.codes.index(code)]
 
     def classify(self, status: np.ndarray) -> np.ndarray:
-        """Each code's kind (VALID, SKIP or a missing bit), as int8; ValueError
-        for a code the map does not name."""
-        status = np.asarray(status)
-        if status.size == 0:
-            return np.empty(status.shape, dtype=np.int8)
-        codes = np.asarray(self.codes, dtype=np.int64)
-        kinds = np.asarray(self.kinds, dtype=np.int8)
-        values = status.astype(np.int64, copy=False)
-        positions = np.clip(np.searchsorted(codes, values), 0, max(len(codes) - 1, 0))
-        known = codes[positions] == values if len(codes) else np.zeros(values.shape, dtype=bool)
-        if not known.all():
-            raise ValueError(f"status code {int(values[np.argmin(known)])} is not declared")
-        return kinds[positions]
+        """Each code's kind (VALID, SKIP or a missing bit), as int8."""
+        positions = np.searchsorted(np.asarray(self.codes, dtype=np.int64), np.asarray(status, dtype=np.int64))
+        return np.asarray(self.kinds, dtype=np.int8)[positions]
 
     def fingerprint(self) -> str:
         """Stable text naming this mapping, for cache identity."""
@@ -92,7 +74,7 @@ class StatusMap:
         return hashlib.sha256(text.encode("ascii")).hexdigest()[:16]
 
 
-def sample_kinds(y: np.ndarray, status: np.ndarray | None, status_map: StatusMap | None) -> np.ndarray:
+def sample_kinds(y: np.ndarray, status: np.ndarray | None, status_map: _StatusMap | None) -> np.ndarray:
     """Each sample's kind: from its status code where there is one, and a NaN under VALID is NAN_KIND."""
     y = np.asarray(y)
     if status is None or status_map is None:

@@ -5,42 +5,33 @@ from pathlib import Path
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
+import pytest
 import seriessource as ss
 from conftest import npy_spec
 
 import lightspeed
+from lightspeed import Frame
 from lightspeed.mpl import SeriesPlot, plot_envelope, plot_series, update_envelope_artists
-from lightspeed.query import query_range
-
-# The RecordingSpec each test piece was made from, for plot_series.
-_SPECS: dict[int, ss.RecordingSpec] = {}
 
 
-def _build_handle(tmp_path: Path, n: int = 4096, chunk_size: int = 8, values: np.ndarray | None = None, name="y"):
-    """(piece, handle) of a spec's one part; the piece places rows at x = row."""
+@pytest.fixture(autouse=True)
+def _chunks_of_8(chunk_size) -> None:
+    chunk_size(8)
+
+
+def _build(tmp_path: Path, n: int = 4096, values: np.ndarray | None = None, name="y"):
+    """(piece, spec) of a one-part spec, its view open; the piece places rows at x = row."""
     values = np.sin(np.linspace(0, 20, n)) if values is None else values
     spec = npy_spec(tmp_path, values, name=name)
-    view = lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache", chunk_size=chunk_size)
-    piece = view.pieces[0]
-    _SPECS[id(piece)] = spec
-    return piece, piece.handle
-
-
-def ZoomSync(ax, handle, spec, **options) -> SeriesPlot:  # noqa: N802 - as the tests named it
-    """plot_series of the spec the piece `spec` was made from."""
-    return plot_series(ax, _SPECS[id(spec)], cache_dir=Path(handle.path).parent, chunk_size=handle.chunk_size,
-                       **options)
-
-
-def close_cache(handle) -> None:
-    pass  # the views close their pyramids
+    view = lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache")
+    return view.pieces[0], spec
 
 
 def test_plot_envelope_creates_exactly_four_artists(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
     fig, ax = plt.subplots()
     try:
-        result = query_range(handle, spec, 0, handle.source_length - 1, target_buckets=50)
+        result = Frame.of(piece.query(0, piece.pyramid.source_length - 1, 50))
         artists = plot_envelope(ax, result)
         assert len(artists) == 4
         line_min, line_max, fill, marks = artists
@@ -51,17 +42,16 @@ def test_plot_envelope_creates_exactly_four_artists(tmp_path: Path) -> None:
         assert marks.points == {} and not marks.get_visible()
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_update_envelope_artists_mutates_same_objects(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
     fig, ax = plt.subplots()
     try:
-        result1 = query_range(handle, spec, 0, 1000, target_buckets=50)
+        result1 = Frame.of(piece.query(0, 1000, 50))
         line_min, line_max, fill, marks = plot_envelope(ax, result1)
 
-        result2 = query_range(handle, spec, 1000, 2000, target_buckets=50)
+        result2 = Frame.of(piece.query(1000, 2000, 50))
         update_envelope_artists(line_min, line_max, fill, result2, marks)
 
         assert line_min is ax.lines[0]
@@ -69,14 +59,13 @@ def test_update_envelope_artists_mutates_same_objects(tmp_path: Path) -> None:
         np.testing.assert_array_equal(line_min.get_ydata(), result2.y_min)
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_zoom_sync_creates_one_artist_set_and_updates_in_place(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path, n=8192, chunk_size=8)
+    piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50)
+        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50)
         assert len(ax.lines) == 2  # min, max; nothing missing, so no marks
         assert len(ax.collections) == 1
 
@@ -89,14 +78,13 @@ def test_zoom_sync_creates_one_artist_set_and_updates_in_place(tmp_path: Path) -
     finally:
         sync.close()
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_zoom_sync_disconnect_stops_updates(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path, n=8192, chunk_size=8)
+    piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50)
+        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50)
         sync.close()
 
         before_x = np.array(sync.lines[0].get_xdata())
@@ -106,57 +94,54 @@ def test_zoom_sync_disconnect_stops_updates(tmp_path: Path) -> None:
         np.testing.assert_array_equal(before_x, after_x)
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_plot_envelope_uses_one_opaque_colour_for_lines_and_fill(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
     fig, ax = plt.subplots()
     try:
-        result = query_range(handle, spec, 0, handle.source_length - 1, target_buckets=50)
+        result = Frame.of(piece.query(0, piece.pyramid.source_length - 1, 50))
         line_min, line_max, fill, _marks = plot_envelope(ax, result)
         colour = matplotlib.colors.to_rgb(line_min.get_color())
         assert matplotlib.colors.to_rgb(line_max.get_color()) == colour
         assert tuple(fill.get_facecolor()[0]) == colour + (1.0,)
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_plot_envelope_fill_colour_and_alpha_are_configurable(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
     fig, ax = plt.subplots()
     try:
-        result = query_range(handle, spec, 0, handle.source_length - 1, target_buckets=50)
+        result = Frame.of(piece.query(0, piece.pyramid.source_length - 1, 50))
         line_min, line_max, fill, _marks = plot_envelope(ax, result, color="red", fill_color="blue", fill_alpha=0.25)
         assert matplotlib.colors.to_rgb(line_min.get_color()) == (1.0, 0.0, 0.0)
         assert matplotlib.colors.to_rgb(line_max.get_color()) == (1.0, 0.0, 0.0)
         assert tuple(fill.get_facecolor()[0]) == (0.0, 0.0, 1.0, 0.25)
 
-        sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50, color="green", fill_alpha=0.5)
+        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50, color="green", fill_alpha=0.5)
         assert matplotlib.colors.to_rgb(sync.lines[0].get_color()) == matplotlib.colors.to_rgb("green")
         assert tuple(sync.fill.get_facecolor()[0]) == matplotlib.colors.to_rgb("green") + (0.5,)
         sync.close()
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_plot_envelope_shows_raw_line_only_when_fully_zoomed(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
     fig, ax = plt.subplots()
     try:
         # 20 samples into 50 buckets: every point is a raw sample.
-        raw = query_range(handle, spec, 0, 19, target_buckets=50)
-        assert raw.raw is True
+        raw = Frame.of(piece.query(0, 19, 50))
+        assert raw.result.raw is True
         line_min, line_max, fill, _marks = plot_envelope(ax, raw)
         assert line_min.get_visible()
         assert not line_max.get_visible()
         assert not fill.get_visible()
 
         # Zooming back out restores the envelope on the same artists.
-        wide = query_range(handle, spec, 0, handle.source_length - 1, target_buckets=50)
-        assert wide.raw is False
+        wide = Frame.of(piece.query(0, piece.pyramid.source_length - 1, 50))
+        assert wide.result.raw is False
         update_envelope_artists(line_min, line_max, fill, wide)
         assert line_max.get_visible()
         assert fill.get_visible()
@@ -166,14 +151,13 @@ def test_plot_envelope_shows_raw_line_only_when_fully_zoomed(tmp_path: Path) -> 
         assert not fill.get_visible()
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_zoom_sync_indicator_tracks_raw_vs_envelope(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path, n=8192, chunk_size=8)
+    piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50)
+        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50)
         assert sync.badge is not None
         assert sync.badge.get_text().startswith("min/max")
 
@@ -185,72 +169,70 @@ def test_zoom_sync_indicator_tracks_raw_vs_envelope(tmp_path: Path) -> None:
     finally:
         sync.close()
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_zoom_sync_indicator_can_be_disabled(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path, n=8192, chunk_size=8)
+    piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50, indicator=False)
+        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50, indicator=False)
         assert sync.badge is None
         assert len(ax.texts) == 0
     finally:
         sync.close()
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_target_buckets_caps_the_pixel_resolution(tmp_path: Path) -> None:
-    spec, handle = _build_handle(tmp_path, n=8192, chunk_size=8)
+    piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots(figsize=(8, 3), dpi=100)
     fig.canvas.draw()
     try:
         # Drawn: one bucket per pixel column of the axes.
-        sync = ZoomSync(ax=ax, handle=handle, spec=spec)
+        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache")
         assert sync.view.buckets_for(sync._width_px()) == int(ax.get_window_extent().width)
         sync.close()
         # A cap lower than the width wins; one higher does nothing.
-        assert ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50).view.buckets_for(sync._width_px()) == 50
-        assert ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=10_000).view.buckets_for(sync._width_px()) == int(
+        assert plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50).view.buckets_for(sync._width_px()) == 50
+        assert plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=10_000).view.buckets_for(sync._width_px()) == int(
             ax.get_window_extent().width
         )
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_missing_sample_marks_sit_at_the_last_good_value() -> None:
-    from lightspeed.view import missing_sample_marks
+    from lightspeed.view import missing_kind_marks
 
     x = np.arange(8, dtype=np.float64)
     y = np.array([np.nan, 1.0, 2.0, np.nan, np.nan, 5.0, np.nan, 7.0])
-    mx, my = missing_sample_marks(x, y)
+    mx, my = missing_kind_marks(x, y, np.isnan(y))
     np.testing.assert_array_equal(mx, [0.0, 3.0, 4.0, 6.0])
     # Before any good sample the first good value stands in; a run of misses
     # all sit at the level of the sample before the run.
     np.testing.assert_array_equal(my, [1.0, 2.0, 2.0, 5.0])
-    assert missing_sample_marks(x, np.full(8, np.nan))[0].size == 0
-    assert missing_sample_marks(x, np.ones(8))[0].size == 0
+    assert missing_kind_marks(x, np.full(8, np.nan), np.ones(8, bool))[0].size == 0
+    assert missing_kind_marks(x, np.ones(8), np.zeros(8, bool))[0].size == 0
 
 
-def test_missing_samples_are_ticked_zoomed_out_and_marked_zoomed_in(tmp_path: Path) -> None:
+def test_missing_samples_are_ticked_zoomed_out_and_marked_zoomed_in(tmp_path: Path, chunk_size) -> None:
     y = np.sin(np.arange(20_000) / 50.0)
     y[::30] = np.nan
-    spec, handle = _build_handle(tmp_path, chunk_size=1024, values=y)
+    chunk_size(1024)
+    piece, spec = _build(tmp_path, values=y)
     fig, ax = plt.subplots()
     try:
-        envelope = query_range(handle, spec, 0, 19_999, target_buckets=20)
+        envelope = Frame.of(piece.query(0, 19_999, 20))
         line_min, line_max, fill, marks = plot_envelope(ax, envelope)
         [points] = marks.points.values()
         [rug] = marks.rugs.values()
         # Zoomed out: every bucket holds a NaN, so every bucket gets a tick.
-        assert not envelope.raw and len(rug.get_xdata()) and not len(points.get_xdata())
+        assert not envelope.result.raw and len(rug.get_xdata()) and not len(points.get_xdata())
         np.testing.assert_array_equal(rug.get_xdata(), envelope.x)
 
-        raw = query_range(handle, spec, 0, 100, target_buckets=500)
+        raw = Frame.of(piece.query(0, 100, 500))
         update_envelope_artists(line_min, line_max, fill, raw, marks)
-        assert raw.raw and len(points.get_xdata()) and not len(rug.get_xdata())
+        assert raw.result.raw and len(points.get_xdata()) and not len(rug.get_xdata())
         np.testing.assert_array_equal(points.get_xdata(), [0.0, 30.0, 60.0, 90.0])
         # The first miss is sample 0: it takes the first good value after it.
         np.testing.assert_allclose(points.get_ydata()[0], y[1])
@@ -260,7 +242,6 @@ def test_missing_samples_are_ticked_zoomed_out_and_marked_zoomed_in(tmp_path: Pa
         assert marks2.points == {} and not marks2.get_visible()
     finally:
         plt.close(fig)
-        close_cache(handle)
 
 
 def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: Path, monkeypatch) -> None:
@@ -272,20 +253,20 @@ def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: P
     """
     from lightspeed import pieces as pieces_module
 
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
 
     queries = {"count": 0}
-    original = pieces_module.query_range
+    original = pieces_module.query
 
     def counting(*args, **kwargs):
         queries["count"] += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(pieces_module, "query_range", counting)
+    monkeypatch.setattr(pieces_module, "query", counting)
 
     figure = plt.figure()
     top, bottom = figure.subplots(2, 1, sharex=True)
-    syncs = [ZoomSync(ax=axes, handle=handle, spec=spec) for axes in (top, bottom) for _ in range(3)]
+    syncs = [plot_series(axes, spec, cache_dir=tmp_path / "cache") for axes in (top, bottom) for _ in range(3)]
     assert queries["count"] == len(syncs)
 
     # A real zoom still redraws every one of them, once.
@@ -300,7 +281,6 @@ def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: P
     assert queries["count"] == 0
 
     plt.close(figure)
-    close_cache(handle)
 
 
 def _recording(tmp_path: Path, name: str, x0: float) -> ss.RecordingSpec:
@@ -314,7 +294,7 @@ def test_several_series_on_one_axes_all_show(tmp_path: Path) -> None:
     specs = [_recording(tmp_path, f"rec{k}", x0) for k, x0 in enumerate([0.0, 900.0, 2400.0])]
     fig, ax = plt.subplots()
     try:
-        syncs = [plot_series(ax, s, indicator=False, chunk_size=64) for s in specs]
+        syncs = [plot_series(ax, s, indicator=False) for s in specs]
         assert ax.get_xlim() == (0.0, 2400.0 + 4_999 * 0.1)
         for sync, x0 in zip(syncs, [0.0, 900.0, 2400.0]):
             x = np.asarray(sync.lines[0].get_xdata())
@@ -327,8 +307,8 @@ def test_panels_sharing_x_open_on_every_series_in_them(tmp_path: Path) -> None:
     early, late = _recording(tmp_path, "early", 0.0), _recording(tmp_path, "late", 3_000.0)
     fig, (top, bottom) = plt.subplots(2, 1, sharex=True)
     try:
-        first = plot_series(top, early, indicator=False, chunk_size=64)
-        plot_series(bottom, late, indicator=False, chunk_size=64)
+        first = plot_series(top, early, indicator=False)
+        plot_series(bottom, late, indicator=False)
         assert top.get_xlim() == bottom.get_xlim() == (0.0, 3_000.0 + 4_999 * 0.1)
         assert len(first.lines[0].get_xdata())
     finally:
@@ -377,10 +357,8 @@ def test_plot_series_hands_the_series_to_an_axes_that_draws_it_itself(tmp_path: 
 
 
 def test_plot_pieces_refuses_an_axes_with_the_hook(tmp_path: Path) -> None:
-    import pytest
-
     from lightspeed.mpl import plot_pieces
 
-    spec, handle = _build_handle(tmp_path)
+    piece, spec = _build(tmp_path)
     with pytest.raises(TypeError, match="plot_series"):
-        plot_pieces(_Recording(), [spec])  # type: ignore[arg-type]
+        plot_pieces(_Recording(), [piece])  # type: ignore[arg-type]
