@@ -91,8 +91,10 @@ input (decided 2026-12-18), never a format-specific source.
 - **Exact numbers.** Moments are ISO 8601 text to the nanosecond; steps and
   durations are a whole number, a fraction or a decimal with a unit (`"1 ms"`,
   `"1/3 s"`, `"0.001 s"`), read as exact fractions, never floats. Integers
-  that can exceed 2^53 are written as strings. With that, a spec holds no JSON
-  floats: `regularFloat`'s `start` and `step` are decimal strings too.
+  (codes, counts, offsets) are JSON integers, and one beyond ±2^53 is a
+  `SpecError`, since not every JSON reader holds it exactly (decided
+  2026-12-18). A spec holds no JSON floats: `regularFloat`'s `start` and
+  `step` are decimal strings.
 - **Canonical form** for hashing: RFC 8785 (JSON Canonicalization Scheme),
   which fixes key order and number formatting across languages; with the rule
   above, every number in a spec is exact in it.
@@ -197,15 +199,12 @@ In a CSV, the column's `dtype` says how to parse the text:
 
 A cell that does not parse raises, naming the file, line and column.
 
-In binary files, values are stored as: `double` float64 or float32;
-`integer` and `natural` any integer type; `boolean` uint8 0 / 1; `datetime`
-int64 nanoseconds since 1970-01-01T00:00:00Z; `date` int32 days since
-1970-01-01; `category` any integer type (section 7.1); `text` and
-`calendarPeriod` UTF-8 strings (HDF5 only), periods written as in a CSV.
+In binary files, each type is stored as the table in section 7.1 says
+("Column types"), which also says what every column gives, whatever its file.
 
-An `ArraySource` gives numbers: a category column of integers gives its
-codes, and `labels()` the strings they stand for (section 7.1). Text,
-calendar-period, and category columns held as text are read as strings
+An `ArraySource` gives numbers: a category column with `categories` gives
+its codes, and the column (not the reader) holds their labels (section 7.1).
+Text, calendar-period, and category columns held as text are read as strings
 (`read_strings(i, j)`), never as codes, since codes numbered by first
 appearance would differ with what was read first.
 
@@ -265,13 +264,18 @@ always has the same blocks, however it was read or scanned.
   trailing NULs removed first. So compression, chunking, byte order and
   string storage do not change a check.
 - **`dtype`** (binary): the values' type, without byte order: `f4`, `f8`, `i1`…
-  `i8`, `u1`… `u8`, `b1` (boolean), `str` (any string). An enum is its base
-  integer type; its labels are checked against the column's `categories` at
-  every open (section 7.1). A file whose values now have another type raises.
+  `i8`, `u1`… `u8`, `b1` (boolean), `str` (any string). (HDF5 enums are not
+  supported yet, section 7.1.) A file whose values now have another type raises.
 - **`header`** (CSV): SHA-256 of the bytes before the first record.
-- **Shared checks.** CSV columns of one part that come from the same file and
-  range share their blocks: the first carries the check and the others say
-  `"check": {"kind": "sameAs", "column": "x"}`.
+- **Shared checks.** CSV columns of one part that come from the same file,
+  format and range share their blocks: the first carries the check and the
+  others say `"check": {"kind": "sameAs", "column": "x"}`, naming a data
+  column of the same part whose array carries a blocks check (no chains; a
+  different file, format or range is a `SpecError`). Allowed in `arrays` and
+  `status`; a level-2 form only, resolved to that column's check when read.
+  `to_json` always writes `sameAs` for the later columns of such a group, in
+  column order, and reading refuses a check that repeats an earlier one
+  (decided 2026-12-18, after review).
 - **Size:** about 100 bytes a block, 1.5 KB per million rows of a file.
 
 ### 6.2 When checks are verified
@@ -404,15 +408,44 @@ mean:
 - Codes need not be consecutive; the order listed is the order categories are
   shown in.
 - A code not listed raises when read, naming the code and the row.
-- Without `categories`, a category column of integers has one category per
-  distinct number, named by it (trial numbers). A category column held as
-  text (a CSV of words) is read as strings; with `categories`, every text must
-  be one of the labels, and gives that label's code.
-- An HDF5 enum dataset needs `categories`, which `ss.hdf5` fills in from the
-  enum. At every open the enum's mapping is compared with them, and any
-  difference raises, so relabelling an enum is caught. Without `categories`,
-  an enum dataset raises.
+- With `categories`, the column always holds codes: a CSV column is read as
+  whole numbers, never matched against the labels (decided 2026-12-18, after
+  review: one way, not two).
+- Without `categories`, a CSV category column is text, read as strings; a
+  binary one is integer codes, each named by its number (trial numbers). The
+  type never depends on what the cells hold.
+- Labels belong to the column (`table.columns["state"].categories`), not to
+  readers: nothing scans a column to find them.
+- HDF5 enum datasets are not supported yet (decided 2026-12-18): opening one
+  raises, saying to give `categories` over a plain integer dataset.
 - Status codes (section 7.6) are the same idea for whether a row is good.
+
+**Column types** (decided 2026-12-18, after review). What each column type
+gives, from each kind of file, and how the writer stores it. Level 1 gives
+values as the file holds them; level 2 converts each block to the column's
+type, so a column gives the same type and values whatever its file. A file
+holding a type not listed raises when opened; a value that breaks a rule
+raises when read.
+
+| `dtype` | Gives | From binary | From CSV |
+|---|---|---|---|
+| `double` | float64 (float32 stays float32) | float32 or float64 only; integers raise | a number; empty is NaN |
+| `integer` | int64 (or as stored) | any integer type | a whole number |
+| `natural` | as `integer` | any integer type; a negative raises | a whole number from 0 |
+| `boolean` | uint8 0 or 1 | bool or uint8; anything but 0 and 1 raises | `true` / `false` |
+| `datetime` | `datetime64[ns]` | int64 nanoseconds since 1970-01-01T00:00:00Z | ISO 8601 with a zone |
+| `date` | `datetime64[D]` | int32 days since 1970-01-01 | ISO 8601 date |
+| `category` with `categories` | its codes, as stored | any integer type; a code not listed raises | a whole number, listed |
+| `category` without | codes as stored, or strings | any integer type | text |
+| `text` | strings | HDF5 strings | text |
+| `calendarPeriod` | strings | HDF5 strings, each a period that exists | a period that exists |
+
+With `nullable`, a column may have rows with no value: `double` gives NaN
+(as it always may); `integer`, `natural` and `boolean` give float64 with NaN,
+stored in binary files as float64 (each value checked to be whole, or 0 or
+1); `date` and `datetime` give NaT, stored as the integer type's minimum;
+`text`, `category` and `calendarPeriod` give `None` (in HDF5, an empty
+string). Without `nullable`, a row with no value raises.
 
 **A part** is consecutive rows of every column of its table: `arrays` maps
 each column to a level-1 spec (every column must be given, and all must have
@@ -437,7 +470,7 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
 | `irregularCalendar` | `column`; `unit` if the column holds dates; optional `renderAnchor`, `timeZone` | the period the column names |
 | `regularInt`, `regularFloat` | `start`, `step`; optional `unit` | start + n × step |
 | `irregularArray` | `column`; optional `unit` | the column's value |
-| `none` | | n |
+| `none` | | the row's position (below) |
 
 ```json
 {"kind": "regularTime",       "start": "2026-12-18T09:00:00Z", "step": "1 ms"}
@@ -477,9 +510,22 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
   UTC.
 - **`gapOver`** (irregularTime, from limelight's planned SES-C2): a duration
   (`"5 s"`); a longer step between rows is drawn as a gap, not a line.
+- **An index column** (the `column` of an irregular index) is a column of
+  the table that may not be `nullable` or have a status; NaN, NaT and
+  infinities in it raise (decided 2026-12-18, after review).
 - Values of a time or calendar column must not decrease, within a part or from
-  one part to the next; reading raises where they do. Equal values are
-  allowed (two readings at one moment).
+  one part to the next; equal values are allowed (two readings at one
+  moment). Reading checks this within each block, at each block's start
+  against the block before (read for it if need be), at each part's start
+  against the part before, and, after `after()` or a scan, at the first new
+  row against the last row read before; any decrease raises.
+- **`irregularArray`** has no order rule and may be any type (limelight draws
+  categories and unsorted values on it).
+- **Steps** are greater than 0. A calendar `step`'s unit is its `start`'s
+  period (a month index steps in months: `"3 month"`; a day index may step
+  `"7 day"`); `regularTime` steps are durations, never `day` or `month`. An
+  `irregularCalendar` column of `date`s with a `unit` holds the first day of
+  each period, or raises; a `calendarPeriod` column holds one period kind.
 
 ### 7.3 Parts and time
 
@@ -514,6 +560,14 @@ not a rounded moment.
 - Other irregular indexes (`datetime`, calendar, `irregularArray`) take every
   time from their column: their parts have no `start` or `startRow`, and give
   them raises.
+- **Rules** (decided 2026-12-18, after review): `startRow` ≥ 0; a part's
+  `start` is the same kind as the table's (a moment, an elapsed time, or the
+  same period kind); parts are listed in time order, each part's first time
+  after the last time of the part before (compared exactly; for irregular
+  indexes, when read). A part may have no rows; a table may have no parts.
+- **Row 0 of a part is the first row of its arrays' extents**, never a row
+  number taken from a file: so a CSV check that starts after its file's first
+  block, whose row numbering is trusted (section 16.2), never moves a time.
 
 Rows also have a **position**: their number counting through the table's
 parts, from the table's `firstPosition` (default 0). Positions say only how
@@ -524,24 +578,46 @@ so the remaining rows keep their positions.
 ### 7.4 Reading one
 
 ```python
-recording = spec.open()                   # checks columns, counts, status codes; nothing written
-table = recording.table_of("force")
-for piece in table.pieces():
-    piece.positions                       # (first, end)
-    piece.index                           # the index that places these rows
-    piece.arrays["force"]                 # an ArraySource
-    piece.status.get("force")             # an ArraySource of codes, or None
+with spec.open() as recording:            # opens no file yet
+    table = recording.table_of("force")
+    for piece in table.pieces():
+        piece.positions                   # (first, end)
+        piece.index                       # where these rows are in time: below
+        piece.arrays["force"]             # an ArraySource of the column's type, opened when first used
+        piece.status.get("force")         # an ArraySource of codes, or None
 ```
 
-Opening checks what can be checked without reading values: every column has
-an array in every part; counts agree (from `rowCount`, shapes or blocks);
-status codes are unique, have labels, and at most 30 mean `absent`; status is
-given only for a recording with status codes; HDF5 datasets exist with the
-right shape. Values are checked as they are read: an undeclared status code,
-a decreasing coordinate, a cell that does not parse.
+**What is checked when** (decided 2026-12-18, after review: opening is lazy,
+so a followed folder of a thousand files does not open them all):
 
-All the CSV columns of a part that share a file, range and format are parsed
-in one pass (requirement 4).
+- **When the spec is made** (`SpecError`), all that needs no file: every
+  column has an array in every part, status codes are unique, have labels
+  and at most 30 mean `absent`, status is given only with status codes,
+  index rules (7.2, 7.3), `sameAs` (6.1).
+- **When a piece's arrays are first used** (`SourceChangedError`): each
+  array's file and type (7.1, "Column types"), and that every array of the
+  part has the part's row count: its `rowCount` if given, otherwise the
+  count found by opening its arrays. `checked()` and scans always write
+  `rowCount`, so positions need no file.
+- **As values are read**: cells that do not parse, values that break their
+  type's rules, undeclared status codes, decreasing times.
+
+`recording` closes every reader it opened when closed.
+
+**`piece.index`** says exactly where a piece's rows are: its kind; for a
+regular index, the exact time of its first row (a moment as whole
+nanoseconds since 1970 plus a `Fraction` of a nanosecond, an elapsed time as
+a `Fraction` of a second, or a period) and its `step` (a `Fraction` of a
+second, or periods); for an irregular one, its column, with `start` and
+`unit` when the column holds numbers. Floats are made from these by the
+libraries, never stored.
+
+**Several columns of one CSV in one pass** (requirement 4): the CSV arrays
+of a part that share a file, format, `bytes` and check share one reader,
+which reads, verifies and splits each block once and keeps its cells. Each
+column converts only its own cells, when it is read, so a bad cell in a
+column not read never raises. Status columns from the same file join it.
+Its kept blocks count once against the 32 MB (section 6.2).
 
 ### 7.5 Identity
 
@@ -570,10 +646,38 @@ Two digests over RFC 8785 canonical JSON:
   signatures (decided 2026-12-18): copying, moving or renaming a file, or
   correcting a unit, does not make a cache stale. The same data checked
   another way, or converted, is a new source (decided 2026-12-18).
-- **`contentSha256`**: the whole spec.
+  The exact object (decided 2026-12-18, after review), hashed as canonical
+  JSON:
+
+  ```text
+  {"statusCodes": [{"code", "meaning"}, ...]            sorted by code
+   "tables": [{"name",
+               "index": {every field, defaults filled in},
+               "columns": [{"name", "dtype", "nullable",
+                            "categories": [{"code", "label"}, ...] sorted by code}],
+               "parts": [{"first": <exact time of the part's first row>,
+                          "arrays": {column: <array identity, hex>},
+                          "status": {column: <array identity, hex>}}]}]}
+  ```
+
+  An exact time is `{"moment": "<p/q>"}` (seconds since
+  1970-01-01T00:00:00Z) or `{"elapsed": "<p/q>"}` (seconds), the fraction
+  reduced, `"/q"` left out when q is 1 (`"1/3"`, `"5"`); a period is
+  `{"period": "2024-01"}`; an irregular index's part has `"first": null`.
+  Durations in the index are reduced fractions of a second written the same
+  way. `rowCount`, `firstPosition`, the table's own `start` once every part
+  carries its first time, and how a time was written are left out. An array's
+  identity is `ArraySpec.identity(dtype, nullable)` with its column's type,
+  so the same file read as two types has two identities (7.4, lightspeed's
+  caches); a `url` without block checks is its `sha256` and its extent,
+  never downloaded for it.
+- **`contentSha256`**: the spec as saved (`save`, or `to_json(base=)` with
+  paths relative to its folder), so moving a spec with its files keeps it.
 
 **Signatures** (limelight's Ed25519 `DocumentSignature`, its digest field
-renamed `dataSha256`) sign `dataSha256`. A spec can be signed only if every
+renamed `dataSha256`) sign `dataSha256`. seriessource carries them and
+gives `dataSha256`; limelight verifies them, so seriessource needs no
+cryptography library (decided 2026-12-18). A spec can be signed only if every
 array, `url`s included, has block checks, so a signature covers the data
 without the signer re-reading it, a reader verifies it without downloading
 anything, and copying a remote file into a package (`LL bundle`) keeps the
@@ -591,7 +695,7 @@ The recording lists its codes once in `statusCodes`, each with a `meaning`:
   and `color` ("sensor dropout", "saturated"); at most 30.
 
 A part's `status` maps a column to an integer array of codes as long as it,
-read and checked like any other array. A NaN in a `valid` row of a `double`
+read and checked like any other array; an index column has no status. A NaN in a `valid` row of a `double`
 column is missing too. A code not in `statusCodes` raises when read.
 
 **Without codes given**, helpers and the writer use the pair
@@ -600,19 +704,20 @@ column is missing too. A code not in `statusCodes` raises when read.
 ### 7.7 Making specs: helpers
 
 One function per kind of file, each giving an ordinary `RecordingSpec`
-(decided 2026-12-18):
+(decided 2026-12-18; named `from_…` so they are not mistaken for the level-1
+`ss.Hdf5`, `ss.Npy`, `ss.Raw`, decided after review):
 
 ```python
 spec = ss.load("trial-07.recording.json")      # a saved spec (or template: whichever the file holds)
 spec = ss.load("run.h5")                       # a file holding its own spec (RecordingWriter output)
 
-spec = ss.hdf5("big.h5", "/y", step="1 ms")
-spec = ss.hdf5("run.h5", ["/x", "/force"], step="1 ms", start="2026-12-18T09:00:00Z",
+spec = ss.from_hdf5("big.h5", "/y", step="1 ms")
+spec = ss.from_hdf5("run.h5", ["/x", "/force"], step="1 ms", start="2026-12-18T09:00:00Z",
                status={"force": "/force_status"})
-spec = ss.npy("y.npy", step="1 ms")
-spec = ss.raw("dump.bin", dtype="<f4", step="20 us")
-spec = ss.csv("trial-07.csv", time="Time (s)", unit="s")
-spec = ss.csv("trial-07.csv", time="Time (s)", unit="s", columns=["Force (N)", "State"],
+spec = ss.from_npy("y.npy", step="1 ms")
+spec = ss.from_raw("dump.bin", dtype="<f4", step="20 us")
+spec = ss.from_csv("trial-07.csv", time="Time (s)", unit="s")
+spec = ss.from_csv("trial-07.csv", time="Time (s)", unit="s", columns=["Force (N)", "State"],
               types={"State": "category"}, status={"Force (N)": "Force OK"})
 spec = spec.renamed({"Force (N)": "force", "State": "state"})
 ```
@@ -636,9 +741,20 @@ spec = spec.renamed({"Force (N)": "force", "State": "state"})
   "category"}` alone names each category by its number, or reads text as
   strings.
 - **Status:** `status=` maps a column to the dataset or CSV column of its codes,
-  and `codes=` lists what they mean (default `ss.VALID_INVALID`).
+  and `codes=` lists what they mean (default `ss.VALID_INVALID`). A spec
+  without `status=` has no `statusCodes`.
+- **Types from HDF5** (`ss.from_hdf5`): floats are `double`, signed integers
+  `integer`, unsigned `natural`, booleans `boolean`, strings `text`; an enum
+  raises (7.1). `types=` overrides. A list of datasets may be a map,
+  `{"x": "/a/x", "y": "/b/x"}`; two datasets with one last name raise,
+  asking for a map.
+- **`ss.from_csv`** reads only the header: cells are parsed when read.
+- **`spec.renamed({...})`** renames columns everywhere: index column, status
+  keys, `sameAs`. An unknown name or two columns with one name raise.
 - Helpers describe files as they are and write nothing; `spec.checked()`
-  freezes a spec with block checks, and `spec.save(path)` writes its JSON.
+  freezes a spec with block checks, hashing each CSV file once and writing
+  `rowCount` and `sameAs`; `spec.save(path)` writes its JSON, replacing the
+  file in one step (a temporary file, then a rename).
 
 ## 8. Level 3: `RecordingSpecTemplate`
 
@@ -736,9 +852,12 @@ explicit (section 7.3). Tests check this (section 16, step 4).
 new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous, by position
 ```
 
-- By position, table by table. `previous` must be a prefix of `spec`: every
-  full block both hold must have the same hash, which is compared without
-  reading. `previous`'s last, short block may have grown, so `after` re-hashes
+- By position, table by table. `previous` must be a prefix of `spec`: its
+  parts equal `spec`'s parts over the same positions, its last part perhaps
+  a prefix of `spec`'s (the same files, format and selection, an extent that
+  ends no later), and every full block both hold must have the same hash,
+  which is compared without reading. The result's `firstPosition` is where
+  `previous` ends. `previous`'s last, short block may have grown, so `after` re-hashes
   that block's rows as `previous` had them, from the file (one block).
   Otherwise it raises `SourceRewrittenError`.
 - The result's parts keep their `start` and have `startRow` and extents moved
@@ -871,8 +990,8 @@ spec = out.spec                                             # checked; also stor
 - **Layout:** one 1-D dataset per column, `/<table>/<column>`, and its status
   codes at `/<table>/<column>.status`. A column is readable alone, by any
   HDF5 tool, and datasets grow as rows are written.
-- **Stored types:** as given (`float32` stays `float32`), and as section 5.3
-  for the other types. A category column is stored as its integer codes, with
+- **Stored types:** as given (`float32` stays `float32`), and as section 7.1
+  ("Column types") for the other types, nullable ones included. A category column is stored as its integer codes, with
   its `categories` in the spec stored in the file; writing strings to it needs
   `categories` declared on its `ss.Column`, and a string not among them
   raises. No HDF5 enums are written.
@@ -908,7 +1027,7 @@ under the header (`unitsRow=True`, read back as `skipAfterHeader: 1`).
 | `text`, `category` | as they are, quoted when they hold the delimiter, a quote or a line end, or are empty (`""`) | exactly |
 
 A category column with `categories` is written as its codes, which is what
-section 5.3 reads; without, as its numbers or text. There is no option to
+section 7.1 reads; without, as its numbers or text. There is no option to
 round: output is always exact.
 
 ### 12.5 Rollover
@@ -1024,7 +1143,7 @@ All proposed API; none of it runs yet.
 Already in a file:
 
 ```python
-lightspeed.plot_series(ax, ss.hdf5("big.h5", "/y", step="1 ms"))
+lightspeed.plot_series(ax, ss.from_hdf5("big.h5", "/y", step="1 ms"))
 ```
 
 In memory: write them, then plot.
@@ -1042,7 +1161,7 @@ on screen.
 **2. Several columns of a finished CSV, in one pass, nothing written.**
 
 ```python
-spec = ss.csv("trial-07.csv", time="Time (s)", unit="s", start="2026-12-18T09:00:00Z",
+spec = ss.from_csv("trial-07.csv", time="Time (s)", unit="s", start="2026-12-18T09:00:00Z",
               types={"State": "category"}, units={"Position (mm)": "mm", "Force (N)": "N"})
 spec = spec.renamed({"Time (s)": "time", "Position (mm)": "x", "Force (N)": "force", "State": "state"})
 with ts.Recording.open(spec) as rec:
@@ -1393,6 +1512,22 @@ lightspeed/
   `sameAs` checks (level 2), the append rule for a last record without its
   line end (templates, step 4), and a faster path for blocks with quotes
   (about 5 times slower than without).
+
+### 16.3 Settled before step 3
+
+From a review of section 7 against the built level 1 (2026-12-18), the
+owner accepted every recommendation: column types over every kind of file
+and how nullable values are stored (7.1); categories hold codes only with
+`categories` (7.1); HDF5 enums deferred; `timeZone` kept as decided; index
+columns not nullable, never NaN, order checked at block, part and increment
+boundaries, `irregularArray` unordered (7.2); exact part rules (7.3); lazy
+opening, `rowCount`, an exact `piece.index`, one shared reader per CSV file
+(7.4); the exact `dataSha256` object, array identities that carry the type
+read, `contentSha256` as saved (7.5); signatures verified by limelight;
+`sameAs` rules (6.1); integers beyond 2^53 refused (4.1); helpers named
+`from_…` (7.7); `after()` matching parts by position (10). Templates' file
+placeholders (`ss.FILE`, `"{dir}/{stem}"`) are the one place a path stays
+unresolved when a spec is made (16.1), until a scan fills it in.
 
 ## 17. Open questions
 
