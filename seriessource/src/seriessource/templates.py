@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping
 
 from .arrays import ArraySpec, _all_safe, _expect_object, _optional, _os_error, _required, selection_key
@@ -147,14 +147,18 @@ def _walk(folder: str, segments: list[str]) -> list[str]:
 class TableTemplate:
     """A template's table: columns sharing an index, and one part written
     with file patterns (`ss.FILE`, `ss.FilePattern(...)`), filled in for each
-    matched file."""
+    matched file; or, in a template with `parts_from_files`, no part: each
+    file's own spec gives it."""
 
     name: str
     index: Index
     columns: Iterable[Column]
-    part: Part
+    part: Part | None = None
 
     def __post_init__(self) -> None:
+        if self.part is None:
+            object.__setattr__(self, "columns", Table(self.name, self.index, self.columns).columns)
+            return
         if not isinstance(self.part, Part):
             raise SpecError(f"table template {self.name!r}: part is an ss.Part")
         # The table's own rules (columns, index column, the part's arrays).
@@ -199,8 +203,10 @@ class TableTemplate:
         raise AssertionError
 
     def to_json(self, base: Any = None) -> dict[str, Any]:
-        return {"name": self.name, "index": self.index.to_json(), "columns": [c.to_json() for c in self.columns],
-                "part": _part_to_json(self._table(), self.part, base)}
+        obj = {"name": self.name, "index": self.index.to_json(), "columns": [c.to_json() for c in self.columns]}
+        if self.part is not None:
+            obj["part"] = _part_to_json(self._table(), self.part, base)
+        return obj
 
 
 @dataclass(frozen=True)
@@ -216,6 +222,10 @@ class RecordingSpecTemplate:
     title: str | None = None
     provenance: Mapping[str, Any] | None = None
     status_codes: Iterable[StatusCode] | None = None
+    parts_from_files: bool = False  # each matched file holds its own spec, which gives its parts
+    # How the template was loaded (ss.load confine=): each file's own spec is
+    # loaded so too. Not saved, not compared.
+    _confine: Any = field(default=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         check_id(self.id, "a template")
@@ -225,6 +235,15 @@ class RecordingSpecTemplate:
         if not tables or not all(isinstance(t, TableTemplate) for t in tables):
             raise SpecError("a template has at least one table, each an ss.TableTemplate")
         object.__setattr__(self, "tables", tables)
+        if not isinstance(self.parts_from_files, bool):
+            raise SpecError("parts_from_files is True or False")
+        for table in tables:
+            if (table.part is None) != self.parts_from_files:
+                raise SpecError(f"table {table.name!r}: " + (
+                    "a template with parts_from_files takes each file's parts from the spec it holds, so its tables "
+                    "have no part" if self.parts_from_files else
+                    "a template's tables each have a part, written with file patterns (or the template has "
+                    "parts_from_files=True)"))
         if self.updates is not None and self.updates not in UPDATES:
             raise SpecError(f"updates is one of {', '.join(UPDATES)}, not {self.updates!r}")
         if self.drop is not None:
@@ -232,7 +251,7 @@ class RecordingSpecTemplate:
                 raise SpecError(f"drop is \"oldest\", not {self.drop!r}")
             if self.mode != "append":
                 raise SpecError("drop=\"oldest\" goes with updates=\"append\": files that come and go")
-            for table in tables:
+            for table in tables if not self.parts_from_files else ():  # files' own times do not move
                 if not isinstance(table.index, (IrregularTime, IrregularCalendar, IrregularArray)):
                     raise SpecError(f"table {table.name!r}: drop=\"oldest\" needs an index that takes its times from "
                                     "a column; with a regular index, each file's startRow counts the rows before it, "
@@ -240,7 +259,7 @@ class RecordingSpecTemplate:
         # The recording's own rules (ids, status codes, unique column names).
         self._recording([t._table() for t in tables])
         for table in tables:
-            if table.part.status and self.status_codes is None:
+            if table.part is not None and table.part.status and self.status_codes is None:
                 raise SpecError(f"table {table.name!r} gives status, so the template lists what its codes mean "
                                 "(status_codes, such as ss.VALID_INVALID)")
         _all_safe({"files": self.files.pattern, "id": self.id, "title": self.title, "provenance": self.provenance},
@@ -257,18 +276,23 @@ class RecordingSpecTemplate:
 
     def identity_json(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"files": self.files.pattern, "updates": self.mode, "drop": self.drop}
+        if self.parts_from_files:
+            obj["partsFromFiles"] = True
         if self.status_codes is not None:
             obj["statusCodes"] = [{"code": c.code, "meaning": c.meaning}
                                   for c in sorted(self.status_codes, key=lambda c: c.code)]
         tables = []
         for table in sorted(self.tables, key=lambda t: t.name):
-            part = _part_to_json(table._table(), table.part, None)
-            for kind in ("arrays", "status"):
-                for key, spec in (getattr(table.part, kind) or {}).items():
-                    if isinstance(spec, CsvColumn):
-                        part[kind][key]["format"] = spec._identity_selection()["format"]
-            tables.append({"name": table.name, "index": table.index.filled_json(),
-                           "columns": [c.identity_json() for c in table.columns], "part": part})
+            entry = {"name": table.name, "index": table.index.filled_json(),
+                     "columns": [c.identity_json() for c in table.columns]}
+            if table.part is not None:
+                part = _part_to_json(table._table(), table.part, None)
+                for kind in ("arrays", "status"):
+                    for key, spec in (getattr(table.part, kind) or {}).items():
+                        if isinstance(spec, CsvColumn):
+                            part[kind][key]["format"] = spec._identity_selection()["format"]
+                entry["part"] = part
+            tables.append(entry)
         obj["tables"] = tables
         return obj
 
@@ -281,6 +305,8 @@ class RecordingSpecTemplate:
 
     def to_json(self, *, base: Any = None) -> dict[str, Any]:
         obj: dict[str, Any] = {"seriessource": VERSION, "kind": "template", "files": self.files.to_json(base)}
+        if self.parts_from_files:
+            obj["partsFromFiles"] = True
         for name in ("updates", "drop"):
             if getattr(self, name) is not None:
                 obj[name] = getattr(self, name)
@@ -299,8 +325,8 @@ class RecordingSpecTemplate:
         """Reads the JSON form; a relative glob is taken from `base`. With
         `confine` (see `ss.load`), the glob and every file stay within
         `base`."""
-        _expect_object(obj, "a template", {"seriessource", "kind", "files", "updates", "drop", "id", "title",
-                                           "provenance", "statusCodes", "tables"})
+        _expect_object(obj, "a template", {"seriessource", "kind", "files", "partsFromFiles", "updates", "drop", "id",
+                                           "title", "provenance", "statusCodes", "tables"})
         _all_safe(obj, "template")
         if obj.get("seriessource") != VERSION:
             raise SpecError(f"this reads seriessource {VERSION} documents, not {obj.get('seriessource')!r}")
@@ -319,15 +345,18 @@ class RecordingSpecTemplate:
         for entry in _required(obj, "tables", list, "template"):
             _expect_object(entry, "a table template", {"name", "index", "columns", "part"})
             name = _required(entry, "name", str, "table template")
+            part = _optional(entry, "part", dict, name)
             tables.append(TableTemplate(name, index_from_json(entry.get("index")),
                                         [Column.from_json(c) for c in _required(entry, "columns", list, name)],
-                                        _part_from_json(_required(entry, "part", dict, name), entry, base,
-                                                        f"table template {name!r}", confine)))
+                                        None if part is None else
+                                        _part_from_json(part, entry, base, f"table template {name!r}", confine)))
         codes = obj.get("statusCodes")
         return cls(Glob(pattern), tables, _required(obj, "id", str, "template"),
                    _optional(obj, "updates", str, "template"), _optional(obj, "drop", str, "template"),
                    _optional(obj, "title", str, "template"), _optional(obj, "provenance", dict, "template"),
-                   None if codes is None else [StatusCode.from_json(c) for c in codes])
+                   None if codes is None else [StatusCode.from_json(c) for c in codes],
+                   bool(_optional(obj, "partsFromFiles", bool, "template")),
+                   (confine, os.path.realpath(os.fspath(base))) if confine else False)
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the JSON form, the glob relative to its folder."""
@@ -342,6 +371,8 @@ class RecordingSpecTemplate:
         `since` an earlier scan, plus what is new."""
         if since is not None and not isinstance(since, RecordingSpec):
             raise SpecError("since is a RecordingSpec this template scanned before")
+        if self.parts_from_files:
+            return self._scan_files(since)
         files = self.files.match()
         if since is not None:
             previous = self._previous(since)
@@ -500,6 +531,130 @@ class RecordingSpecTemplate:
                              {k: taken[("status", k)] for k in filled.status} if filled.status else None,
                              row_count=rows))
         return made
+
+    # -- files that hold their own spec (partsFromFiles)
+
+    def _file_parts(self, path: str, spec: Any) -> list[Part]:
+        """The part of each table a file's own spec gives, or SpecError if
+        it is not one of this template's files. A part's start is written
+        out, so files of runs with different starts sit in one table."""
+        if not isinstance(spec, RecordingSpec):
+            raise SpecError(f"{path} holds a {type(spec).__name__}, not a RecordingSpec")
+        if sorted(t.name for t in spec.tables) != sorted(t.name for t in self.tables):
+            raise SpecError(f"{path} holds tables {sorted(t.name for t in spec.tables)}, not the template's "
+                            f"{sorted(t.name for t in self.tables)}")
+        def codes(c: Any) -> list[tuple[int, str]]:
+            return sorted((code.code, code.meaning) for code in c or ())
+        if codes(spec.status_codes) != codes(self.status_codes):
+            raise SpecError(f"{path}'s status codes are not the template's")
+        parts = []
+        for table in self.tables:
+            own = spec.table(table.name)
+            if [c.identity_json() for c in own.columns] != [c.identity_json() for c in table.columns] or \
+                    own.index.identity_json() != table.index.identity_json():
+                raise SpecError(f"{path} holds other columns or another index than the template's table "
+                                f"{table.name!r}")
+            if len(own.parts) != 1 or own.first_position:
+                raise SpecError(f"{path}'s table {table.name!r} has {len(own.parts)} parts; a file a template reads "
+                                "with parts_from_files holds one part of each table, from position 0")
+            part = own.parts[0]
+            for kind, key, array in part.all_arrays():
+                if array.check is None or not array._has_extent() or part.row_count is None:
+                    raise SpecError(f"{path}'s spec is not checked (table {table.name!r}, {kind}[{key!r}]): a file "
+                                    "read with parts_from_files holds a checked spec, as RecordingWriter writes")
+            index = own.index
+            if part.start is None and (index.regular or (isinstance(index, IrregularTime) and index.unit)):
+                part = replace(part, start=index._table_start() if index.regular else (index.start or "0 s"))
+            parts.append(part)
+        return parts
+
+    def _assemble(self, specs: list[tuple[str, Any]], first_positions: list[int | None] | None = None,
+                  ) -> RecordingSpec:
+        """The recording of files' own specs, in order: each one part of
+        every table."""
+        rows: list[list[Part]] = [self._file_parts(path, spec) for path, spec in specs]
+        tables = [Table(t.name, t.index, t.columns, [file_parts[n] for file_parts in rows],
+                        first_positions[n] if first_positions else None) for n, t in enumerate(self.tables)]
+        return self._recording(tables)
+
+    def _load_file(self, path: str) -> Any:
+        from .recordings import load
+
+        if self._confine is False:
+            return load(path)
+        confine, folder = self._confine
+        if os.path.commonpath([os.path.realpath(path), folder]) != folder:
+            raise SpecError(f"{path} leads out of the template's folder, which a template loaded confined may not")
+        return load(path, confine=confine)
+
+    def _scan_files(self, since: RecordingSpec | None) -> RecordingSpec:
+        """Every matched file's own parts; `since` checked to be a prefix of
+        them, under the template's `updates` (section 11.2)."""
+        files = self.files.match()
+        specs = [(path, self._load_file(path)) for path in files]
+        new = list(zip(*[self._file_parts(path, spec) for path, spec in specs]))  # [table][file]
+        if since is None or self.mode == "replace":
+            if since is not None:
+                self._from_this(since)
+            return self._assemble(specs)
+        old = self._from_this(since)  # [file][table]
+        entries = [tuple(table[n] for table in new) for n in range(len(files))]
+        positions = [since.table(t.name).first_position for t in self.tables]
+
+        def present(entry: tuple[Part, ...]) -> bool:
+            return any(os.path.exists(str(a.file)) for part in entry for _, _, a in part.all_arrays())
+
+        def name(entry: tuple[Part, ...]) -> str:
+            return str(next(a for part in entry for _, _, a in part.all_arrays()).file)
+
+        if self.mode == "none":
+            if entries != old:
+                gone = [e for e in old if e not in entries]
+                if gone and not present(gone[0]):
+                    raise SourceMissingError(f"{name(gone[0])} is gone, but the template says updates=\"none\"")
+                raise SourceChangedError("the files have changed (one appeared, or holds another spec), but the "
+                                         "template says updates=\"none\": files do not change")
+            return self._assemble(specs, positions)
+        if old:
+            last = old[-1]
+            if last not in entries:
+                if not present(last):
+                    raise RowsLostError(f"{name(last)}, the last file read, is gone: rows written to it since may "
+                                        "have gone with it")
+                raise SourceRewrittenError(f"{name(last)} holds another spec than when it was read, but the template "
+                                           "says updates=\"append\": files are only added")
+            kept = entries.index(last) + 1
+            dropped = len(old) - kept
+            if dropped < 0 or old[dropped:] != entries[:kept]:
+                raise SourceRewrittenError("a file sorts among those already read, or one read before holds another "
+                                           "spec, but the template says updates=\"append\": new files come after the "
+                                           "last one")
+            if dropped and self.drop is None:
+                raise SourceRewrittenError(f"{name(old[0])} is gone, but the template does not let files be dropped "
+                                           "(drop=\"oldest\")")
+            for entry in old[:dropped]:
+                if present(entry):
+                    raise SourceRewrittenError(f"{name(entry)} is gone from the files read, but still there: only "
+                                               "the oldest files may be dropped, and files are not changed")
+            positions = [(p or 0) + sum(entry[n].row_count for entry in old[:dropped]) or None
+                         for n, p in enumerate(positions)]
+        return self._assemble(specs, positions)
+
+    def _from_this(self, since: RecordingSpec) -> list[tuple[Part, ...]]:
+        """`since`'s parts, a tuple of each table's for each file, checking
+        it has this template's tables, columns and index."""
+        if sorted(t.name for t in since.tables) != sorted(t.name for t in self.tables):
+            raise SpecError("since was not scanned from this template: its tables differ")
+        for table in self.tables:
+            old = since.table(table.name)
+            if [c.identity_json() for c in old.columns] != [c.identity_json() for c in table.columns] or \
+                    old.index.identity_json() != table.index.identity_json():
+                raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns "
+                                "or another index")
+        counts = {len(since.table(t.name).parts) for t in self.tables}
+        if len(counts) > 1:
+            raise SpecError("since was not scanned from this template: its tables have different numbers of parts")
+        return list(zip(*[since.table(t.name).parts for t in self.tables]))
 
     # -- following (section 11.1)
 
