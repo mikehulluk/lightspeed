@@ -2054,6 +2054,28 @@ levels 1 to 3: earlier HDF5 and `.npy` files are checked for growth; a
 headerless CSV's cell count comes from its first record; floats and invalid
 Unicode are refused at load; `after()` requires the same raw layout.
 
+### 16.8 Settled while building step 4b
+
+Built 2026-12-18 (`70d227f`, `6510441`, `4bfe6e1`; 386 tests).
+
+- **Confinement** lives on each level-1 spec (the confining folder's real
+  path, not saved, not compared), so it survives `checked()`, `after()`,
+  scans and template filling. An array added later in Python is not
+  confined. Refusals when a file is opened (a link leading out, not a
+  regular file) are `SpecError` too. A template's pattern with `..` is
+  caught when opened, by the real-path check. A follower's state holds
+  absolute paths, so it cannot be loaded confined.
+- **`templateSha256`** fills defaults for `regularInt` and `regularFloat`
+  only; template identities made before are unchanged.
+- **Helpers' default ids** replace characters an id may not hold with `_`,
+  drop leading non-alphanumerics, and fall back to `"recording"`.
+- **Colours** are matched without regard to case (the 148 CSS names, as
+  matplotlib's); markers are lowercase. An `absent` code may have neither.
+- **`verify` progress** counts rows read, each array's.
+- **`signing_digest()`** hashes the 32 bytes of `contentSha256`, not its hex.
+- **`after()`** compares the selection as written, defaults filled: a raw
+  array at another offset or stride is refused even if its values match.
+
 ## 17. Open questions
 
 1. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
