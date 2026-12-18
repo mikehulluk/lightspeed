@@ -54,25 +54,6 @@ class _StoredX:
         return axis.stored_x(self._index, self._at, start, stop, values)
 
 
-class _Reads:
-    """A part's reader, its errors marked with the array they came from
-    (`error.array`), for the message saying what to do (`message_for`)."""
-
-    def __init__(self, source: Any, array: ss.ArraySpec) -> None:
-        self._source = source
-        self._array = array
-        self.dtype = source.dtype
-        self.length = source.length
-
-    def read_range(self, start: int, end: int) -> np.ndarray:
-        try:
-            return self._source.read_range(start, end)
-        except ss.Error as error:
-            if getattr(error, "array", None) is None:
-                error.array = self._array
-            raise
-
-
 # --- which column, and its key -------------------------------------------------
 
 
@@ -96,15 +77,10 @@ def _status_map(spec: ss.RecordingSpec) -> _StatusMap | None:
     return None if spec.status_codes is None else _StatusMap.of(spec.status_codes)
 
 
-def _key(table: ss.Table, part: ss.Part, column: str, status_map: _StatusMap | None) -> tuple[str, dict[str, Any]]:
+def _key(table: ss.Table, number: int, column: str, status_map: _StatusMap | None) -> tuple[str, dict[str, Any]]:
     """(the pyramid's name, the object it hashes) for one (part, column):
     from the spec alone, opening no file."""
-    index = table.index
-
-    def identity(name: str, array: ss.ArraySpec) -> str:
-        dtype, nullable = table.columns[name].open_type()
-        return array.identity(dtype, nullable=nullable)
-
+    index, part = table.index, table.parts[number]
     x_from = axis.x_from(index)
     if isinstance(index, ss.RegularCalendar):
         x_from["first"] = index.first_json(part.start, part.start_row)["period"]
@@ -112,10 +88,10 @@ def _key(table: ss.Table, part: ss.Part, column: str, status_map: _StatusMap | N
     obj = {
         "lightspeedCache": SCHEMA_VERSION,
         "chunkSize": constants._CHUNK_SIZE,
-        "y": identity(column, part.arrays[column]),
-        "x": identity(index.column, part.arrays[index.column]) if index.column is not None else None,
+        "y": table.array_identity(number, "arrays", column),
+        "x": table.array_identity(number, "arrays", index.column) if index.column is not None else None,
         "xFrom": x_from,
-        "status": status.identity("integer") if status is not None else None,
+        "status": table.array_identity(number, "status", column) if status is not None else None,
         "statusMap": status_map.fingerprint() if status is not None else None,
     }
     return ss.digest(obj)[:32], obj
@@ -127,7 +103,7 @@ def pyramid_keys(spec: ss.RecordingSpec, column: str | None = None) -> list[str]
     column = choose_column(spec, column)
     table = spec.table_of(column)
     status_map = _status_map(spec)
-    return [_key(table, part, column, status_map)[0] for part in table.parts]
+    return [_key(table, number, column, status_map)[0] for number in range(len(table.parts))]
 
 
 def _check_types(table: ss.Table, column: str) -> None:
@@ -193,7 +169,7 @@ class RecordingView(PiecewiseView):
         table, column, index = self.table, self.column, self.table.index
         found = []  # (part reader, key, sources) for each part with rows
         for part in self._recording.table(table.name).parts():
-            key, obj = _key(table, table.parts[part.number], column, self.status_map)
+            key, obj = _key(table, part.number, column, self.status_map)
             found.append((part, key, self._sources(part, obj)))
 
         pyramids: dict[str, Pyramid | None] = {}
@@ -246,7 +222,7 @@ class RecordingView(PiecewiseView):
             if source.identity() != identity:
                 raise ss.SourceChangedError(f"{where}, {name}: {_file_text(array)} changed while it was being "
                                             "opened: plot it again")
-            return _Reads(source, array)
+            return source
 
         y = part.arrays[column]
         if y.dtype == np.dtype(object):
