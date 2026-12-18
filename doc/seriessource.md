@@ -130,6 +130,12 @@ one that fails while being read is `SourceChangedError`. A caller's own
 mistake, such as rows outside an array, raises Python's `IndexError`,
 `ValueError` or `TypeError`, as any Python call would.
 
+Every `ss.Error` raised opening or reading one of a recording's arrays
+(its values, their checks, categories, status codes and time order, and
+its `identity()`) carries that array's level-1 spec as `error.array`, so a
+caller can say which file to fix; otherwise `error.array` is None (decided
+in the re-review, 16.10).
+
 ### 4.3 File extensions
 
 Decided 2026-12-18. Each kind of saved document has its own extension, with
@@ -633,6 +639,31 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
   `irregularCalendar` column of `date`s with a `unit` holds the first day of
   each period, or raises; a `calendarPeriod` column holds one period kind.
 
+**Values as well as text** (decided in the re-review, 16.10). Where an
+index (or a part's `start`) takes text, the Python constructors also take
+a value that says the same thing exactly, and write it as the text the
+spec holds, so the JSON form is unchanged:
+
+- a moment: a timezone-aware `datetime`, or a `numpy.datetime64` (taken as
+  UTC), written in UTC ending `Z`, to the nanosecond, without trailing
+  zeros. A naive `datetime` raises `SpecError` (give it a tz), as do NaT and
+  a time finer than a nanosecond;
+- an elapsed start or a duration: a `timedelta` or `numpy.timedelta64`,
+  written as a whole number of the largest unit that holds it exactly
+  (`"90 s"`, `"2 min"`, `"250 us"`), else as a fraction of a second
+  (`"1/1000000000000 s"`). Month and year `timedelta64`s, and a bare number
+  for a duration, are refused;
+- a `regularCalendar` start: a `date` (or a day `datetime64`), written as
+  the period of the step's kind it is the first day of, else `SpecError`;
+- a `regularFloat` number: a float, written as the shortest decimal that
+  reads back as it (`float(text) == value`; a float32 0.1 is `"0.1"`), with
+  no exponent; NaN and infinity raise. A `Fraction` or `Decimal` is written
+  exactly: a decimal if it has a finite one, else `"p/q"`.
+
+A `Part` holds its `start` as given until its `Table` converts it with the
+table's index (a date's period depends on the step), so `table.parts[i].start`
+and `to_json` are text.
+
 ### 7.3 Parts and time
 
 For regular indexes (`regularTime`, `regularCalendar`, `regularInt`,
@@ -740,6 +771,26 @@ calendar, the position for `none`); for a regular index its `step` (a
 irregular one, its column, with `start` and `unit` when the column holds
 numbers. Floats are made from these by the libraries, never stored.
 
+**`part.index_values(start=0, stop=None)`** gives the index of rows `start`
+to `stop` of the part (counted from its first row; outside it, `IndexError`)
+as a numpy array, exactly (decided in the re-review, 16.10; what a table
+view shows):
+
+| Index | Values |
+|---|---|
+| `none` | the rows' table positions, int64 |
+| `regularInt` | int64, exact (`ss.Error` past ±2^62) |
+| `regularFloat` | float64, the float nearest the exact `first + n × step`, rounded once |
+| `regularTime`, a moment | `datetime64[ns]` |
+| `regularTime`, elapsed | `timedelta64[ns]` |
+| `regularCalendar` | period text (`"2024-01"`, `"2025-W01"`, `"2024-Q2"`), an object array |
+| `irregularTime`, `irregularCalendar`, `irregularArray` | the index column's values, as read (and checked) |
+
+A `regularTime` time is exact when it is a whole number of nanoseconds, and
+otherwise rounded to the nearest, half up; a time outside 1678 to 2262
+raises `ss.Error`. Over numbers (`irregularTime` with a `unit`), a row's time
+is `part.index.start` plus its value in `unit`.
+
 **Several columns of one CSV in one pass** (requirement 4): the CSV arrays
 of a part that share a file, format, `bytes` and check share one reader,
 which reads, verifies and splits each block once and keeps its cells. Each
@@ -816,6 +867,18 @@ Two digests over RFC 8785 canonical JSON:
   data, and everything said about it (id, title, provenance, labels, units,
   status codes), but not where its files are. So moving it, bundling it, or a
   `url` becoming a `path` keeps it.
+
+**Files, and moving them** (decided in the re-review, 16.10).
+`spec.files()` gives the local files a spec reads, as absolute path text,
+once each, in order (`spec.urls()` gives its `url` files). The file a spec
+is stored in counts once the spec is loaded, its `SELF` resolved; a `SELF`
+not yet given its file raises `SpecError`. `spec.relocated({old: new})` is
+the same spec reading moved files, with its checks, extents and identities
+unchanged; a path the spec does not read raises `SpecError`.
+`table.array_identity(part, kind, name)` is one array's identity at the
+type it opens as (`kind` `"arrays"`, at its column's type, or `"status"`,
+as `integer`; `part` a part number): what `identity_json` and lightspeed's
+pyramid keys hold.
 
 **Signatures** (limelight's Ed25519 `DocumentSignature`) sign SHA-256 of
 `"seriessource-signature-v1\0"` followed by `contentSha256` (decided 2026-12-18, after the cross-project review): a signed
@@ -1396,7 +1459,9 @@ need stay compatible.
 schema 3, `UNKNOWN_KIND` and `SourceIdentity`. `SeriesPiece` and
 `pyramid_in_memory` stay public: a piece is a (part, column) series with its
 placement (`x0`, `dx`, or x values), and arrays in memory are plotted
-without a spec (timeseries.basis places pieces this way). Projects pin the
+without a spec (timeseries.basis places pieces this way). A piece is asked
+what to draw with `piece.query(x_start, x_end, target_buckets)` and
+`piece.summarise()` (re-review, 16.10). Projects pin the
 lightspeed they were written for, so none breaks between steps.
 
 - `lightspeed.plot_series(ax, spec, column=None, **options)` returns a
@@ -1405,8 +1470,9 @@ lightspeed they were written for, so none breaks between steps.
   and `.message` (its text, or None). The Axes keeps the plot alive, so a
   result not kept still follows zoom. It is closed by `close()`, a `with`,
   or its figure closing, never by garbage collection; after `close()` its
-  artists stay as last drawn and no longer follow zoom, and its readers and
-  cache handles are closed. `lightspeed.RecordingView(spec, column)` is the
+  artists stay as last drawn and no longer follow zoom, and its readers are
+  closed (a closed `RecordingView` raises `LightspeedError` when asked for a
+  frame). Missing rows are marked unless `show_missing=False`. `lightspeed.RecordingView(spec, column)` is the
   matplotlib-free part, closed the same way. `column` may be left out when
   the spec has one column that is not an index column; otherwise, or for a
   name not there, `ValueError` naming the columns. y columns are `double`,
@@ -1446,28 +1512,56 @@ another kind on it, or on Axes sharing its x, raises naming both. `utc` and
 `dates` axes get matplotlib's date locators. On a `utc` axis float64 holds
 about 0.3 µs: MHz data wants an elapsed start.
 
+**`lightspeed.axis_x(index, part_index, count, column=None) -> np.ndarray`**
+(re-review, 16.10) gives a part's rows' x, float64, exactly as plots put
+them, for anything drawn beside a series (limelight's small plots and
+tables): `part_index` is the `PartReader`'s `index`, and `column` the index
+column's values for an index with a column (for `irregularArray` the x is
+the column). It is the code the pyramids are built and placed with
+(`lightspeed.axis`): calendar periods are worked out without a loop over
+rows, and a time zone's offset is looked up once a week across the dates'
+span, each change found by bisection. An inverted x axis draws: a view's
+range may come in either order.
+
 **Cache key; no memo.** A spec series' pyramid file is `<key>.h5`: `key` is
 the first 32 hex digits of SHA-256 over the canonical JSON of
-`{"lightspeedCache": 4, "chunkSize": n, "y": <identity>, "x": <identity or
-null>, "xFrom": <"values", "ns" or "calendar" with the index's identity and
-the part's first, or null>, "status": <identity or null>, "statusMap":
-<StatusMap.fingerprint() or null>}`. Each identity is
-`ArraySpec.identity(dtype, nullable=)` at the type the array opens as,
-computed without opening the file. A hit is: compute the key, open the file.
-No memo is read or written for spec series: the memo existed because a
-content hash meant reading the file, and an identity does not. Building, or
-opening a reader for raw samples, checks the reader's `identity()` equals
-the key's, or `SourceChangedError`. The build lock is
-`locks/build-<key[:16]>.lock`. Cache files are schema 4: an attribute `key`,
-equal to the file's stem, replaces `content_hash`; all else is as schema 3
-was. The chunk size is lightspeed's setting, not the spec's; limelight's
+`{"lightspeedCache": 5, "chunkSize": 512, "y": <identity>, "x": <identity
+or null>, "xFrom": <what shapes the stored coordinates, or null>, "status":
+<identity or null>, "statusMap": <the map's fingerprint or null>}`
+(cache-format.md, section 4). Each identity is `Table.array_identity`,
+computed without opening the file. `xFrom` (re-review, 16.10) names how the
+coordinates are made (`values`, `ns` or `calendar`) and, for a calendar,
+its `renderAnchor` (with the `unit` of a date column when it matters, and a
+`regularCalendar`'s step and the part's first period): never what only
+places them on the axis (a part's `start`, `timeZone`, `gapOver`, the
+column's name), so those change no pyramid. A hit is: compute the key, open
+the file. No memo is read or written for spec series: the memo existed
+because a content hash meant reading the file, and an identity does not.
+Building, or opening a reader for raw samples, checks the reader's
+`identity()` equals the key's, or `SourceChangedError`. The build lock is
+`locks/build-<key[:16]>.lock`. Cache files are schema 5: an attribute `key`,
+equal to the file's stem, and every level's buckets in one compound
+dataset (`/buckets`, and `/x` for irregular series; `level_starts` says
+where each level begins), so a pyramid opens in one read or two. The chunk
+size (512 rows a level-0 bucket, so a view never reads more than about 512
+samples a pixel) is lightspeed's own and private, not an option; limelight's
 `largeSeriesChunkSize` goes (section 15.1). **The cache folder is capped**
-(default 10 GB, `lightspeed.cache_limit()`): the least recently opened
-pyramids are removed when a build finishes, under the build lock. limelight
-uses lightspeed's default folder, so a script and the app share pyramids.
+(default 10 GB, `lightspeed.cache_limit()`): once a view has opened its
+pyramids, building those not there, the least recently opened others are
+removed, once per view. limelight uses lightspeed's default folder, so a
+script and the app share pyramids.
 
-**Status.** `StatusMap.from_meanings` over the spec's codes in listed order;
-the map's fingerprint is in the key, since two specs listing the same codes
+**Pyramids in memory** (re-review, 16.10). One `Pyramid` holds a series'
+levels. Opening reads every level of at most 2^20 buckets into memory (a
+series of up to about 500 million rows, 20 MB) and closes the file; a
+larger level stays in its file and is read as needed, at most 16 such files
+open across a process. Only a pyramid file that is missing or not sound is
+built again; any other error opening one (no permission, too many open
+files) is raised.
+
+**Status.** A private status map over the spec's codes in listed order
+(seriessource checks the codes, and each code read, so lightspeed does not
+again); the map's fingerprint is in the key, since two specs listing the same codes
 in another order share `dataSha256` but not mask bits. Each absent code's
 style defaults to `MissingStyle(label=c.label, marker=c.marker or "cross",
 color=c.color or MISSING_MARK_COLOR)`; a caller's `missing_styles` overrides
@@ -1489,8 +1583,10 @@ a redraw blanks that series, sets its badge, and is raised into
 matplotlib's callback handler, which prints it; the series draws nothing
 more. The badge says what will fix it: unchecked, "<file> changed on disk:
 plot it again"; checked, "<file> is not the data this spec was checked
-against (block k): restore the file, or make the spec again"; a `url` not
-downloaded, "not downloaded (<size> from <host>)". On a cache hit
+against (block k): restore the file, or make the spec again"; a file gone,
+"<file> is missing: restore the file, or plot another spec"; a `url` not
+downloaded, "not downloaded (<size> from <host>)". The file is the array
+seriessource names in `error.array`. On a cache hit
 `plot_series` opens every array (existence, size, extent; no hashing), so a
 file missing or too short raises at once; an edit in place is found when
 its block is first read, or up front by `spec.verify()`. Errors while
@@ -1501,6 +1597,24 @@ or faster, since keying by identity removes lightspeed's hashing pass. CSV
 is new to lightspeed; a 100M-row column costs about 2 minutes to parse at
 first plot (16.4), and columns plotted in separate calls parse again
 (several columns in one pass waits for a use).
+
+**Measured in the re-review** (1000 parts of 10,000 rows each, one column):
+open and build 7.3 s before, 2.4 s after (trimming the folder once rather
+than per part, and one dataset per file); reopen with every pyramid there
+1.07 s before, 1.18 s after; a frame of all 1000 parts 565 ms before, 32 ms
+after (levels in memory). 400 parts under a 256-file limit raised
+"Too many open files" before; after, 400 parts open under a 128-file limit.
+Zoomed to 4000 rows a pixel a 20-million-row series read 4 million rows
+raw (103 ms); with 512-row chunks it reads level 2 (under 1 ms). A million
+`regularCalendar` days took 0.68 s, now 8 ms.
+
+**Public names** (re-review, 16.10): `lightspeed` exports `Frame`,
+`InvalidSeriesError`, `LightspeedError`, `MissingStyle`, `NonMonotonicXError`,
+`PLOT_SERIES_HOOK`, `PiecewiseView`, `RecordingView`, `SeriesPiece`,
+`axis_kind`, `axis_x`, `cache_limit`, `pyramid_in_memory`, `pyramid_keys`,
+`resolve_cache_dir`, and from `lightspeed.mpl` `SeriesPlot`, `plot_pieces`
+and `plot_series`. `SeriesPlot` has no `on_query` or `kind=`, and
+`plot_series` no `chunk_size`; `missing_marker` became `show_missing`.
 
 **Packaging.** seriessource is published to PyPI before step 5 is released,
 and `lightspeed-series` depends on `seriessource[hdf5]`. While developing,
@@ -1753,7 +1867,27 @@ Decided 2026-12-18, after the cross-project review.
   none); version 1, and a manifest with `sources` or without `datasets`, are
   refused with "rebuild".
 - **Growing data.** Bundling copies a file a spec names only up to its
-  extent's end, so the copy holds exactly the blocks the spec checks. A
+  extent's end, so the copy holds exactly the blocks the spec checks.
+- **`ss.bundle(spec, folder, stem)`** (decided in the re-review, 16.10)
+  does it, and writes `<folder>/<stem>.ssrec` with relative paths,
+  returning the spec that reads the copies (as `ss.load` of it would). Each
+  file a checked spec reads is copied once, however many arrays read it,
+  from its start to the furthest extent's end of those arrays: a CSV or raw
+  file its first bytes, an `.npy` its first rows under a new header giving
+  that count, an HDF5 file only the datasets the spec reads, each its first
+  rows (a 2-D dataset with all its columns, a compound one with all its
+  fields; other datasets and `/seriessource.json` are left). Rows before
+  an extent's start are kept, so extents, checks, `dataSha256` and
+  `contentSha256` are unchanged. An unchecked array is a `SpecError`. The
+  source is read once, to copy it; each copy's blocks are then verified
+  against the checks before any copy is named, and a mismatch is
+  `SourceChangedError` with nothing kept. A `url` is copied from its
+  download and becomes a `path` (not downloaded: `NotDownloaded`, before
+  anything is written). Copies keep their source's name (a `url`, the last
+  part of its path); two of one name become `name.ext` and `name-2.ext`.
+  A name already in `folder` raises before anything is copied. Copies are
+  written under hidden names and renamed once all are verified, the
+  `.ssrec` last; on any error every file written is removed. A
   package holds scanned `RecordingSpec`s, never a template or a follower's
   state (`templateSha256` never meets the other identities).
 - **Every array must already be in a file**: a spec names files. The writer
@@ -2158,7 +2292,8 @@ keyed by status code in `plot_series` and by mask bit in `plot_pieces`. A
 badge is shown on an error even with `indicator=False`, naming the file by
 its base name; `.message` is None unless something failed. A calendar
 point is a whole day, its zone's offset taken at local midnight. The key's
-`xFrom` holds the index's identity (so `gapOver`) and the part's first. A
+`xFrom` held the index's identity (so `gapOver`) and the part's first;
+corrected in 16.10, it holds only what shapes the stored coordinates. A
 break is a NaN point at the gap's middle. One lock serialises a recording's
 reads. `progress` is called only when building; a part with no rows has no
 piece. `pyramid_keys(spec, column)` is public. A checked file's blocks kept
@@ -2171,6 +2306,58 @@ plotted HDF5 file closes the plot first.
 **`checked()`** opens each binary array at its column's type, so a stored
 type the column cannot take (floats as status codes, integers as text)
 raises when checked, not when first read; a CSV's cells are checked as read.
+
+### 16.10 Settled in the re-review (2026-12-18)
+
+A review of lightspeed and of limelight's use of both libraries; every
+recommendation accepted by the owner ("JustWork, or Explode when they might
+be wrong"; as simple as possible; no backward compatibility).
+
+**lightspeed** (13.2):
+
+- *Raise on what might be wrong.* `missing_marker` (any string) becomes
+  `show_missing: bool`; a `MissingStyle` marker not in `MARKER_SHAPES`, and
+  `target_buckets` below 1, raise `ValueError`; a closed `RecordingView`
+  raises `LightspeedError`; a file gone gets its own badge, "<file> is
+  missing". An inverted x axis draws.
+- *Pyramids.* One `Pyramid` replaces `CacheHandle` and `MemoryPyramid`:
+  small levels in memory, the file closed; a level over 2^20 buckets read
+  from its file, at most 16 open. Only a missing or unsound file is a miss;
+  other `OSError`s raise. The folder is trimmed once per view opened.
+- *Schema 5.* The key's `xFrom` holds only what shapes the stored
+  coordinates (16.9's "(so `gapOver`)" was a mistake: a new `gapOver`,
+  `start`, `timeZone` or column name rebuilt every pyramid). Every level is
+  in one compound dataset, so opening a pyramid is one read (cache-format.md).
+- *512-row chunks, private.* A view never reads more than about 512 samples
+  a pixel (it read up to 4096: 4 million rows for one view).
+- *Queries on the piece.* `piece.query(...)` and `piece.summarise()`; the
+  `Placement` protocol, the `handle` argument and `rows=None` go, and with
+  them `query_range` from the public names.
+- *One axis.* `lightspeed.axis`: `axis_kind`, and `axis_x(index,
+  part_index, count, column=None)`, replacing eight helpers, vectorised
+  (no loop over rows). limelight's `datasets._part_x(index, at, count,
+  column)` becomes `lightspeed.axis_x(index, at, count, column)`, and its
+  `_calendar_x` goes. One build path; the status map is private and leaves
+  seriessource's checks to it.
+- *Smaller.* The public names of 13.2; sixteen cleanups (unused code, one
+  of each helper, `Frame` only in `lightspeed.mpl`).
+
+**seriessource** (4.2, 7.2, 7.4, 7.5, 15.2):
+
+- every error reading an array carries its spec as `error.array`;
+- `Table.array_identity(part, kind, name)`;
+- `spec.files()` and `spec.relocated({old: new})`;
+- `ss.bundle(spec, folder, stem)`;
+- `PartReader.index_values(start, stop)`;
+- index fields take datetimes, `datetime64`s, timedeltas, dates, floats and
+  fractions, written as the same text (a naive `datetime` raises);
+- files seriessource saves (`write_json_atomic`) get the permissions `open()`
+  would give (`0o666` less the umask), not `mkstemp`'s `0600`.
+
+**Not done:** `ss.bundle` reads each source once to copy it and then
+verifies the copy (usually from the page cache), rather than hashing while
+it copies, which would duplicate the per-format check code; lock files under
+`locks/` still accumulate (cache-format.md says they are never removed).
 
 ## 17. Open questions
 
