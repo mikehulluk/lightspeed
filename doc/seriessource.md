@@ -2,7 +2,7 @@
 
 Status: **proposed** (2026-12-17; rewritten 2026-12-18 as the single
 specification shared by lightspeed, timeseries.basis and limelight), not
-built. Decisions are marked with their date; section 16's questions are open.
+built. Decisions are marked with their date; section 17's questions are open.
 Design before code, as for [rolling-series.md](rolling-series.md).
 
 ## 1. What it is for
@@ -295,6 +295,13 @@ limelight's `Index`, every variant, in the tagged form language-v2.md plans:
   `origin` must be `absoluteUtc` epoch 0.
 - **`gapOver`** (irregularTime, from limelight's planned SES-C2): a step longer
   than this many `unit`s is a gap, not a line.
+- **`shownFrom`** (optional, `regularTime` and `irregularTime` with an
+  `absoluteUtc` origin; decided 2026-12-18): a UTC moment, in the same form as
+  `origin`, that times are shown relative to. The rows stay where `origin`
+  puts them, exactly; only what "0 s" means changes, as after
+  timeseries.basis' `reanchor_timebase()`: data recorded from 09:00:00 shown
+  from a stimulus at 09:05:12. Readers that have no use for it ignore it. It
+  is not part of `dataSha256`, since no value depends on it.
 - Coordinates of an irregular index must not decrease, within a part or from
   one part to the next; reading raises where they do.
 
@@ -430,37 +437,54 @@ new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous
 
 ### 11.1 A follower
 
+A follower turns new rows into its own output. **Its state belongs to that
+output** (decided 2026-12-18): it records how far the output has got, so it
+lives where the script says, normally beside the output, and is deleted with
+it.
+
 ```python
-with template.follow("peaks") as new:
+with template.follow(state="results/peaks.state.json") as new:   # a path, required
     if new.from_scratch:
         peaks.clear()
     for piece in new.spec.open().table_of("force").pieces():
         peaks.extend(find_peaks(piece.arrays["force"], first=piece.positions[0]))
-    peaks.save()
-# saved only if the block did not raise
+    peaks.save("results/peaks.csv")
+# the state is saved here, only if the block did not raise
 ```
 
-`follow(name)` takes the follower's lock, loads its saved spec, runs
-`template.scan(since=saved)`, gives `new.spec = scanned.after(saved)`, and when
-the block succeeds saves `scanned` as the follower's spec.
+`follow(state=path)` takes the lock `path + ".lock"`, loads the spec saved at
+`path`, runs `template.scan(since=saved)`, gives
+`new.spec = scanned.after(saved)`, and when the block succeeds saves `scanned`
+at `path`, to a temporary name and renamed.
 
-- **`new.from_scratch`** and **`new.reason`**: `"first"` (no saved spec),
-  `"replaced"` (`updates: "replace"` and the files changed), or `"asked"`
-  (`follow(name, from_scratch=True)`). `new.spec` is then everything.
-  `follow(name, expect_state=True)` raises instead of starting from scratch
-  when the saved spec is missing, for output that must never be rebuilt by
-  accident.
-- A second process following the same name waits, or with `wait=False` raises
-  `FollowerBusyError`. Followers of different names run side by side.
+- **No shared folder, no names.** Two scripts, or two outputs of one script,
+  give two paths, so they cannot share a position by accident.
+- **To start again, delete the output and its state together.**
+  `new.from_scratch` and `new.reason` say why a read starts from scratch:
+  `"first"` (no state file), `"replaced"` (`updates: "replace"` and the files
+  changed), or `"asked"` (`follow(..., from_scratch=True)`).
+  `follow(..., expect_state=True)` raises rather than start from scratch when
+  the state file is missing, for output that must not be rebuilt by accident.
+- **The same script, run twice at once**, uses the same path: the second waits
+  for the lock, or with `wait=False` raises `FollowerBusyError`.
+- **Lost updates are checked, not only locked against.** Saving checks that the
+  state file is still the version that was loaded, and raises
+  `FollowerConflictError` otherwise. This catches a second process where locks
+  do not hold (network file systems), and a script that saved state by hand.
+  Locks are lightspeed's (cache-format.md, section 7): `flock` /
+  `msvcrt.locking` through filelock, let go when the process ends.
+- **The state must name the same template.** A state file saved for another
+  template (another `dataSha256`) raises, rather than being read as a position
+  in these files. A template whose title or units change keeps its state.
 - If the block raises, nothing is saved; the same rows come next time. A crash
-  after the output is saved but before the spec is gives the same rows again;
+  after the output is saved but before the state is gives the same rows again;
   each piece carries its positions, so output that records its last position
   skips them.
-- Saving checks the saved spec is still the version it loaded, and raises
-  `FollowerConflictError` otherwise, which catches lost updates where locks do
-  not work (network file systems).
+- **An output can hold its own state:** an output written as a
+  `RecordingSpec` (section 17, question 1) can keep the spec it was built from
+  inside it, so output and state cannot drift apart.
 
-**Without a state folder:** a caller that holds its own spec reads
+**Without a state file:** a caller that holds its own spec reads
 incrementally with `template.scan(since=my_spec)` and `.after(my_spec)`,
 writing nothing (requirement 1).
 
@@ -479,22 +503,6 @@ shorter than `previous` covers, or whose last block changed; a new file that
 sorts before one already read; a file in `previous` that is gone, unless the
 template has `drop: "oldest"` and only files before every remaining one went.
 
-### 11.3 Where state is kept
-
-```text
-<state folder>/seriessource/followers/<template dataSha256>/<name>.json   the follower's spec
-                                                            <name>.lock
-```
-
-- **The state folder** is `state_dir=`, else `$SERIESSOURCE_STATE_DIR`, else
-  the user's cache folder (decided 2026-12-17; see question 1).
-- Keyed by the template's `dataSha256`, so a template whose title or units
-  change keeps its followers; one whose files or columns change starts new
-  ones.
-- Written to a temporary name and renamed. Locks are lightspeed's
-  (cache-format.md, section 7): `flock` / `msvcrt.locking` through filelock,
-  let go when the process ends.
-
 ## 12. Caches (optional, deferred)
 
 Nothing in sections 5 to 11 writes data. An optional cache of parsed CSV
@@ -509,7 +517,10 @@ left until a measurement shows the need (review, 2026-12-18).
   channel per column; each run of parts (section 7.3) is a segment, its
   `TimeBase` from the part's index: `regularTime` with an `absoluteUtc` origin
   gives a `RegularGrid` on a `TimeAnchor` at that moment; `irregularTime` an
-  `IrregularGrid`. Other index kinds raise, saying timeseries.basis analyses
+  `IrregularGrid`. With `shownFrom`, the grid's offsets stay measured from
+  `origin` and the `TimeBase` is anchored at `shownFrom`, which is what
+  `reanchor_timebase()` makes, so a reanchored series is written and read back
+  exactly. Other index kinds raise, saying timeseries.basis analyses
   time. A `relative` origin needs an anchor from the caller.
 - Its own HDF5 files still open: reading one makes a `RecordingSpec` of `hdf5`
   arrays. `open_dataset()` is replaced by a one-part spec.
@@ -624,7 +635,7 @@ template = ss.RecordingSpecTemplate(
         part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)"),
                              "force": ss.CsvColumn(ss.FILE, "Force (N)")}))],
 )
-with template.follow("hourly-means") as new:
+with template.follow(state="hourly-means.state.json") as new:
     if new.from_scratch:
         means.clear()
     with ts.Recording.open(new.spec) as rec:      # only the rows since the last run
@@ -664,7 +675,7 @@ and a time that goes backwards between files raises.
 
 ```python
 template = ss.RecordingSpecTemplate(files=ss.Glob("/exports/daily.csv"), updates="replace", check="file", ...)
-with template.follow("report") as new:
+with template.follow(state="report/state.json") as new:
     if new.from_scratch:
         report.rebuild(new.spec)      # a rewrite is never given as an increment
 ```
@@ -674,7 +685,7 @@ with template.follow("report") as new:
 ```text
 ss.SourceRewrittenError: /data/rig/run.csv is 81 MB, shorter than the 162 MB
 already read, but the template says updates="append", which promises files
-only grow. To start again: template.follow("hourly-means", from_scratch=True).
+only grow. To start again: template.follow(state=..., from_scratch=True).
 If the file is rewritten on purpose, use updates="replace".
 ```
 
@@ -821,18 +832,20 @@ lightspeed/
 
 ## 17. Open questions
 
-1. **Where follower state lives.** Decided 2026-12-17: the user's cache
-   folder. The review (2026-12-18) points out that cleanup tools wipe
-   `~/.cache`, and a wiped follower starts again from scratch (which
-   `expect_state=True` turns into an error). Move it to `$XDG_STATE_HOME`
-   (`~/.local/state/seriessource`)?
-2. **timeseries.basis' reanchored segments.** Its files can measure offsets
-   from one anchor and show them from another (`reanchor_timebase()`). An index
-   has one origin. Add an optional display origin, or keep reading those files
-   with its own reader?
-3. **timeseries.basis' `save()`:** keep its own layout, or write a
-   `RecordingSpec` and an HDF5 file of arrays?
-4. **`calendarPeriod`**: language-v2.md asks whether to drop it (unused).
-   Kept here, since nothing is lost by keeping it.
-5. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
+1. **Output in the same format.** Proposed 2026-12-18, not yet agreed: a
+   `RecordingWriter` that writes arrays to HDF5 (or `.npy`) and returns a
+   checked `RecordingSpec`, stored inside the HDF5 file as an attribute (and
+   optionally beside it as JSON), so one file describes itself. timeseries.basis
+   `save()` (with `shownFrom` for reanchored series), lightspeed's
+   `write_series` and limelight's captured large plots would all use it, and
+   `RollingWriter` is its growing form.
+2. **Calendar indexes.** Kept (2026-12-18): saying "these are daily readings"
+   or "monthly" needs `regularCalendar` / `irregularCalendar`, and
+   `calendarPeriod` is the type of an irregular calendar index's column, so
+   language-v2.md's question whether to drop it is answered: no. Downstream
+   libraries that cannot use them yet raise a clear error. Proposed, not yet
+   agreed: `start` as a date (`"2024-01-01"`, `"2024-01"`) in place of
+   limelight's `startOrdinal`, and an optional `timeZone` (IANA name) saying
+   which zone a day is in, needed to place a period on a UTC axis.
+3. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
    not covered; `"append"` covers CSV and raw files only.
