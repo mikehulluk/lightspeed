@@ -29,7 +29,7 @@ from .arrays import (
 from .canonical import digest
 from .csvarrays import CsvColumn
 from .errors import SourceChangedError, SpecError
-from .files import EXTENSIONS, FilePattern, document_kind, require_extension, write_json_atomic
+from .files import EXTENSIONS, FilePattern, Url, document_kind, require_extension, write_json_atomic
 from .hashing import BLOCK_ROWS
 from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
 
@@ -690,6 +690,17 @@ class RecordingSpec:
         """`dataSha256`, as hex: what the recording's values are, never where
         they are."""
         return digest(self.identity_json())
+
+    def urls(self) -> "list[Url]":
+        """Every `url` file its arrays read, once each, in order: each with
+        its `size_bytes`, `host` and `downloaded()`, for a consent dialog
+        and `ss.fetch` (section 5.5)."""
+        found: dict[Url, None] = {}
+        for table in self.tables:
+            for part in table.parts:
+                for _kind, _name, array in part.all_arrays():
+                    found.update(dict.fromkeys(array.urls()))
+        return list(found)
 
     def content_json(self) -> dict[str, Any]:
         """The object `contentSha256` hashes: the spec as saved, without its

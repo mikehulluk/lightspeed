@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Union
 from urllib.parse import urlsplit
 
+from ._web import host_of
 from .errors import SpecError
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -61,6 +62,18 @@ class Url:
 
     def __str__(self) -> str:
         return self.url
+
+    @property
+    def host(self) -> str:
+        """Its host, as host decisions name it: lower case, punycode for a
+        non-ASCII name."""
+        return host_of(self.url)
+
+    def downloaded(self) -> bool:
+        """Whether it is in the download folder (section 5.5)."""
+        from .fetching import is_downloaded
+
+        return is_downloaded(self)
 
 
 @dataclass(frozen=True)

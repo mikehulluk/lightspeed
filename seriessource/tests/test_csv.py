@@ -494,9 +494,8 @@ def test_spec_and_reader_identities_agree(tmp_path):
             assert numbers.identity() == spec.identity("double") != spec.identity()
 
 
-def test_url_identity_needs_no_download(isolated_downloads):
-    url = ss.Url("https://data.example/a.npy", "0" * 64, 10)
-    isolated_downloads.opener = lambda u: (_ for _ in ()).throw(AssertionError("downloaded"))
+def test_url_identity_needs_no_download():
+    url = ss.Url("https://data.example/a.npy", "0" * 64, 10)  # the network is refused in tests
     assert ss.Npy(url).identity() == ss.Npy(url).identity()
 
 

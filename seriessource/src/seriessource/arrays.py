@@ -312,7 +312,7 @@ class ArraySpec:
         if isinstance(self.file, SelfFile):
             raise SpecError("this spec names the file holding it, which is not known here: load it from that file")
         if isinstance(self.file, Url):
-            return str(_fetching.local_copy(self.file))
+            return str(_fetching.local_copy(self.file, whole=self.check is None))
         if self._confined is not None:
             _check_within(self.file.path, self._confined)
         return self.file.path
@@ -334,6 +334,10 @@ class ArraySpec:
 
     def _core(self) -> "_Core":
         return self._make_core(self._local_path())
+
+    def urls(self) -> "list[Url]":
+        """The `url` file it reads, if it reads one (section 5.5)."""
+        return [self.file] if isinstance(self.file, Url) else []
 
     def checked(self) -> "ArraySpec":
         """The same spec with its extent and block checks, from reading the

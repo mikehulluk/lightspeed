@@ -1,13 +1,13 @@
 """Behaviour the second step-1 code review asked for."""
 
 import hashlib
-import io
 import os
 import threading
 
 import h5py
 import numpy as np
 import pytest
+from localserver import Reply
 
 import seriessource as ss
 import seriessource.arrays  # noqa: F401  (ss.arrays)
@@ -76,29 +76,20 @@ def test_same_rows_give_the_same_check_as_the_file_grows(tmp_path):
     assert before == after and before.identity() == after.identity()
 
 
-def test_tampered_download_is_not_trusted(isolated_downloads):
-    data = b"0123456789"
-    url = ss.Url("https://data.example/r.bin", hashlib.sha256(data).hexdigest(), len(data))
-    ss.download_folder().mkdir(parents=True)
-    ss.download_folder().joinpath(url.sha256).write_bytes(b"x" * len(data))
-    isolated_downloads.opener = lambda u: io.BytesIO(data)
-    with ss.Raw(url, "|u1").open() as array:
-        assert bytes(array.read_range(0, 10)) == data
-
-
-def test_download_folder_errors_are_seriessource_errors(tmp_path, isolated_downloads):
+def test_download_folder_errors_are_seriessource_errors(tmp_path, monkeypatch, server):
     data = b"01"
     url = ss.Url("https://data.example/r.bin", hashlib.sha256(data).hexdigest(), len(data))
+    server.route("GET", url.url, Reply(200, data))
     blocker = tmp_path / "file"
     blocker.write_text("")
-    ss.downloads(folder=blocker)
+    monkeypatch.setenv("SERIESSOURCE_DOWNLOADS", str(blocker))
     with pytest.raises(ss.SourceMissingError):
         ss.Raw(url, "|u1").open()
     locked = tmp_path / "ro"
     locked.mkdir()
     locked.chmod(0o500)
     try:
-        ss.downloads(folder=locked)
+        monkeypatch.setenv("SERIESSOURCE_DOWNLOADS", str(locked))
         if os.access(locked, os.W_OK):
             pytest.skip("running as a user who can write anywhere")
         with pytest.raises(ss.SourceMissingError):

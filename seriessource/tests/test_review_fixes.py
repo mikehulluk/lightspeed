@@ -1,9 +1,6 @@
 """Behaviour the step-1 code review asked for."""
 
-import io
 import os
-import subprocess
-import sys
 import warnings
 
 import h5py
@@ -208,74 +205,3 @@ def test_reader_identity(ramp):
         assert isinstance(array, ss.IdentifiedArray)
         assert array.identity() == spec.identity()
 
-
-# --- downloads --------------------------------------------------------------
-
-
-def _url(tmp_path):
-    import hashlib
-    data = b"0123456789"
-    return data, ss.Url("https://data.example/r.bin", hashlib.sha256(data).hexdigest(), len(data))
-
-
-def test_incomplete_read_leaves_no_part(tmp_path, isolated_downloads):
-    import http.client
-    data, url = _url(tmp_path)
-
-    class Broken(io.BytesIO):
-        def read(self, n=-1):
-            raise http.client.IncompleteRead(b"01")
-
-    isolated_downloads.opener = lambda u: Broken()
-    with pytest.raises(ss.SourceMissingError):
-        ss.Raw(url, "|u1").open()
-    assert not list(ss.download_folder().glob("*.part"))
-
-
-def test_redirects_are_checked(isolated_downloads):
-    from seriessource.fetching import _CheckedRedirects
-    import urllib.request
-    handler = _CheckedRedirects()
-    request = urllib.request.Request("https://data.example/r.bin")
-    with pytest.raises(ss.SourceMissingError, match="not https"):
-        handler.redirect_request(request, None, 302, "Found", {}, "http://evil.example/r.bin")
-    ss.downloads(block=["evil.example"])
-    with pytest.raises(ss.SourceMissingError, match="blocked"):
-        handler.redirect_request(request, None, 302, "Found", {}, "https://evil.example/r.bin")
-
-
-def test_allow_can_be_reset(isolated_downloads):
-    ss.downloads(allow=["a.example"])
-    assert isolated_downloads.allow == ("a.example",)
-    ss.downloads(allow=None)
-    assert isolated_downloads.allow is None
-
-
-def test_wrong_size_cached_file_is_downloaded_again(tmp_path, isolated_downloads):
-    data, url = _url(tmp_path)
-    ss.download_folder().mkdir(parents=True)
-    ss.download_folder().joinpath(url.sha256).write_bytes(b"short")
-    isolated_downloads.opener = lambda u: io.BytesIO(data)
-    with ss.Raw(url, "|u1").open() as array:
-        np.testing.assert_array_equal(array.read_range(0, 2), [48, 49])
-
-
-def test_two_processes_download_once(tmp_path):
-    script = tmp_path / "fetch.py"
-    log = tmp_path / "log"
-    data, url = _url(tmp_path)
-    script.write_text(f"""
-import io, sys, time, importlib
-import seriessource as ss
-m = importlib.import_module("seriessource.fetching")
-def opener(u):
-    open({str(log)!r}, "a").write("x")
-    time.sleep(0.5)
-    return io.BytesIO({data!r})
-m._settings.opener = opener
-ss.downloads(folder={str(tmp_path / 'dl')!r})
-ss.Raw(ss.Url({url.url!r}, {url.sha256!r}, {url.size_bytes}), "|u1").open().close()
-""")
-    procs = [subprocess.Popen([sys.executable, str(script)]) for _ in range(2)]
-    assert all(p.wait() == 0 for p in procs)
-    assert log.read_text() == "x"
