@@ -677,16 +677,35 @@ def _convert(cells: list[str | None], dtype: str | None, nullable: bool, decimal
 class CsvShare:
     """What the readers of several columns of one CSV (one file, format,
     byte range and check) share, so the file is read once for all of them
-    (section 7.4): its record index, and each block read, verified and split
-    into cells once. Each column takes its own cells and converts only them.
-    Blocks are kept within the same 32 MB as a reader's (section 6.2)."""
+    (section 7.4): one file handle, its record index, and each block read,
+    verified and split into cells once. Each column takes its own cells and
+    converts only them. Blocks are kept within the same 32 MB as a reader's
+    (section 6.2)."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._handle: Any = None
+        self._users = 0
         self._scan: dict[str, Any] | None = None
         self._state: Any = None  # an unchecked file's stat, as the first reader opened it
         self._splits: OrderedDict[int, dict[str, Any]] = OrderedDict()
         self._bytes = 0
+
+    def open(self, path: str) -> Any:
+        """The file handle the columns share, opened by the first of them
+        and closed when the last lets it go (`release`)."""
+        with self._lock:
+            if self._handle is None:
+                self._handle = open(path, "rb")
+            self._users += 1
+            return self._handle
+
+    def release(self) -> None:
+        with self._lock:
+            self._users -= 1
+            if self._users == 0:
+                handle, self._handle = self._handle, None
+                handle.close()
 
     def claim(self, state: Any, where: str) -> None:
         """Every reader of an unchecked file must find it as the first did:
@@ -829,7 +848,7 @@ class _CsvCore(_Core):
     # -- opening
 
     def _open(self) -> None:
-        self._handle = open(self.path, "rb")
+        self._handle = open(self.path, "rb") if self._share is None else self._share.open(self.path)
         self._size = os.fstat(self._handle.fileno()).st_size
         self._header_end, names = self._read_header()
         spec = self.spec
@@ -1125,5 +1144,9 @@ class _CsvCore(_Core):
     def _close(self) -> None:
         handle = getattr(self, "_handle", None)
         if handle is not None:
-            handle.close()
+            self._handle = None
+            if self._share is None:
+                handle.close()
+            else:
+                self._share.release()
 

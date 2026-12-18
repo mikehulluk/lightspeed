@@ -4,11 +4,18 @@ Opening opens no file. A part's arrays open when first used, each as its
 column's type, checked to have the part's row count. Values are checked as
 they are read: category codes listed, status codes declared, the times of an
 irregular index never decreasing.
+
+A recording keeps at most `MAX_OPEN_READERS` readers open, closing the least
+recently used; one closed so is opened again when next read, and must find
+its file with the identity it first had, or `SourceChangedError` (section
+13.2): so a folder of a few hundred files stays within the operating
+system's limit on open files, and values never change silently.
 """
 
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from fractions import Fraction
 from typing import Any, Callable, Iterator, Mapping
 
@@ -22,27 +29,41 @@ from .timeindex import SECONDS, IrregularCalendar, IrregularTime, PartIndex, par
 
 _SourceCheck = Callable[[np.ndarray, int], None]
 
+# Readers a recording keeps open at once (section 13.2).
+MAX_OPEN_READERS = 64
+
 
 class ColumnSource:
     """An `ArraySource` (or `StringSource`) of a column of one part: values
-    of the column's type, checked as they are read."""
+    of the column's type, checked as they are read. Its reader may be closed
+    while it is not in use (`MAX_OPEN_READERS`) and is opened again when it
+    is next read."""
 
-    def __init__(self, inner: Any, where: str, checks: list[_SourceCheck]) -> None:
-        self._inner = inner
+    def __init__(self, recording: "Recording", opener: Callable[[], Any], inner: Any, where: str,
+                 checks: list[_SourceCheck]) -> None:
+        self._recording = recording
+        self._opener = opener
+        self._inner: Any = inner
         self._where = where
         self._checks = checks
         self.strings = not hasattr(inner, "read_range")
+        self._length = inner.length
+        self._dtype = np.dtype(object) if self.strings else inner.dtype
+        self._identity = inner.identity()  # what it must still be when opened again
+        self._closed = False
 
     @property
     def length(self) -> int:
-        return self._inner.length
+        return self._length
 
     @property
     def dtype(self) -> np.dtype:
-        return np.dtype(object) if self.strings else self._inner.dtype
+        return self._dtype
 
     def _raw(self, start: int, end: int) -> np.ndarray:
-        return self._inner.read_strings(start, end) if self.strings else self._inner.read_range(start, end)
+        with self._recording._lock:
+            inner = self._recording._use(self)
+            return inner.read_strings(start, end) if self.strings else inner.read_range(start, end)
 
     def read_range(self, start: int, end: int) -> np.ndarray:
         values = self._raw(start, end)
@@ -57,10 +78,31 @@ class ColumnSource:
             yield self.read_range(start, min(start + block_size, self.length))
 
     def identity(self) -> str:
-        return self._inner.identity()
+        with self._recording._lock:
+            return self._recording._use(self).identity()
+
+    def _reopen(self) -> None:
+        """Opens the reader again, which must find what was first opened."""
+        inner = self._opener()
+        try:
+            if inner.identity() != self._identity:
+                raise SourceChangedError(f"{self._where} has changed since it was first opened (its reader was "
+                                         "closed to keep few files open, and opened again)")
+        except BaseException:
+            inner.close()
+            raise
+        self._inner = inner
+
+    def _shut(self) -> None:
+        inner, self._inner = self._inner, None
+        if inner is not None:
+            inner.close()
 
     def close(self) -> None:
-        self._inner.close()
+        with self._recording._lock:
+            self._closed = True
+            self._recording._lru.pop(self, None)
+            self._shut()
 
     def __repr__(self) -> str:
         return f"<ColumnSource {self._where}: {self.length} rows of {self.dtype}>"
@@ -123,7 +165,7 @@ class TableReader:
         self._counts: list[int | None] = [part.known_count() for part in table.parts]
         self._sources: dict[tuple[int, str, str], ColumnSource] = {}
         self._shares: dict[Any, CsvShare] = {}  # one per CSV file, format, range and check of a part
-        self._lock = threading.RLock()
+        self._lock = recording._lock
 
     @property
     def name(self) -> str:
@@ -184,23 +226,27 @@ class TableReader:
             spec = getattr(part, kind)[name]
             where = f"table {table.name!r}, part {number}, {kind}[{name!r}]"
             dtype, nullable = _open_type(table, name, kind)
-            if isinstance(spec, CsvColumn):
-                share = self._shares.setdefault((number, _group_key(spec), spec.check), CsvShare())
-                inner = spec.open(dtype, nullable=nullable, share=share)
-            else:
-                inner = spec.open(dtype, nullable=nullable)
+
+            def opener() -> Any:
+                if isinstance(spec, CsvColumn):
+                    share = self._shares.setdefault((number, _group_key(spec), spec.check), CsvShare())
+                    return spec.open(dtype, nullable=nullable, share=share)
+                return spec.open(dtype, nullable=nullable)
+
+            inner = opener()
             try:
                 if self._counts[number] is None:
                     self._counts[number] = inner.length
                 elif inner.length != self._counts[number]:
                     raise SourceChangedError(f"{where} has {inner.length} rows, but its part has "
                                              f"{self._counts[number]}")
-                source = ColumnSource(inner, where, self._checks(number, kind, name, where))
+                source = ColumnSource(self.recording, opener, inner, where, self._checks(number, kind, name, where))
             except BaseException:
                 inner.close()
                 raise
             self._sources[key] = source
             self.recording._opened.append(source)
+            self.recording._use(source)
             return source
 
     def _checks(self, number: int, kind: str, name: str, where: str) -> list[_SourceCheck]:
@@ -384,9 +430,13 @@ class Recording:
 
     def __init__(self, spec: RecordingSpec) -> None:
         self.spec = spec
-        self._tables = {table.name: TableReader(self, table) for table in spec.tables}
+        # One lock for the recording: its readers are opened, read, and
+        # closed to keep few open, by one thread at a time.
+        self._lock = threading.RLock()
         self._opened: list[ColumnSource] = []
+        self._lru: OrderedDict[ColumnSource, None] = OrderedDict()  # those open now, least recently used first
         self._closed = False
+        self._tables = {table.name: TableReader(self, table) for table in spec.tables}
 
     def table(self, name: str) -> TableReader:
         return self._tables[name]
@@ -403,11 +453,34 @@ class Recording:
         if self._closed:
             raise Error("this recording is closed")
 
+    def _use(self, source: ColumnSource) -> Any:
+        """`source`'s reader, opened again if it was closed, as the most
+        recently used; the least recently used beyond `MAX_OPEN_READERS`
+        are closed."""
+        with self._lock:
+            self._check_open()
+            if source._closed:
+                raise Error(f"the reader of {source._where} is closed")
+            if source._inner is None:
+                source._reopen()
+            self._lru[source] = None
+            self._lru.move_to_end(source)
+            while len(self._lru) > MAX_OPEN_READERS:
+                oldest, _ = self._lru.popitem(last=False)
+                oldest._shut()
+            return source._inner
+
+    @property
+    def open_readers(self) -> int:
+        """How many readers are open now (at most `MAX_OPEN_READERS`)."""
+        return len(self._lru)
+
     def close(self) -> None:
-        self._closed = True
-        opened, self._opened = self._opened, []
-        for source in opened:
-            source.close()
+        with self._lock:
+            self._closed = True
+            opened, self._opened = self._opened, []
+            for source in opened:
+                source.close()
 
     def __enter__(self) -> "Recording":
         return self
@@ -416,4 +489,4 @@ class Recording:
         self.close()
 
 
-__all__ = ["ColumnSource", "PartReader", "Recording", "TableReader"]
+__all__ = ["MAX_OPEN_READERS", "ColumnSource", "PartReader", "Recording", "TableReader"]

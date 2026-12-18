@@ -16,7 +16,10 @@ class SourceMissingError(Error, FileNotFoundError):
 
 
 class SourceChangedError(Error):
-    """A file is not what the spec says."""
+    """A file is not what the spec says. `block` is the number of the block
+    whose check failed, when one did."""
+
+    block: int | None = None
 
 
 class SourceRewrittenError(SourceChangedError):

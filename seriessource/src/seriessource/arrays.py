@@ -932,7 +932,13 @@ class _Core:
         if kept is not None:
             self._kept.move_to_end(number)
             return kept
-        values = self._fetch_verified(number)
+        try:
+            values = self._fetch_verified(number)
+        except SourceChangedError as error:
+            # Which block, for whoever tells the user what to do about it.
+            if getattr(error, "block", None) is None:
+                error.block = number
+            raise
         values.flags.writeable = False
         self._kept[number] = values
         self._kept_bytes += _nbytes(values)
