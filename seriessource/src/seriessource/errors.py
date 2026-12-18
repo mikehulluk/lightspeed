@@ -29,3 +29,92 @@ class RowsLostError(Error):
 
 class FollowerConflictError(Error):
     """A follower's state was changed by another process."""
+
+
+# -- downloads (section 5.5): each a SourceMissingError but wrong bytes,
+# which are a SourceChangedError.
+
+
+def format_size(size_bytes: int) -> str:
+    """A size as people say it: 999 bytes, 1.5 MB."""
+    if size_bytes < 1000:
+        return f"{size_bytes} bytes"
+    size = float(size_bytes)
+    for unit in ("KB", "MB", "GB", "TB"):
+        size /= 1000
+        if size < 1000:
+            break
+    return f"{size:.1f} {unit}"
+
+
+class NotDownloaded(SourceMissingError):
+    """A `url` file is not downloaded, and reading may not fetch it
+    (`ss.downloads("never")`): `ss.fetch` it."""
+
+    def __init__(self, url: str, size_bytes: int, host: str) -> None:
+        super().__init__(f"{url} ({format_size(size_bytes)} from {host}) is not downloaded: "
+                         "ss.fetch() it, or read with ss.downloads(\"auto\")")
+        self.url, self.size_bytes, self.host = url, size_bytes, host
+
+
+class DownloadRefused(SourceMissingError):
+    """A host may not be downloaded from. `reason` is "blocked" (the host is
+    blocked), "undecided" (`ss.downloads("allowed")` and the host is not
+    allowed) or "not https" (a redirect off https)."""
+
+    def __init__(self, url: str, reason: str, text: str) -> None:
+        super().__init__(text)
+        self.url, self.reason = url, reason
+
+
+class NeedsSignIn(SourceMissingError):
+    """The file's own origin wants a sign-in. `plan` is where and how to sign
+    in (`ss.signin.start(plan)`), or None when `seriessource[signin]` is not
+    installed."""
+
+    def __init__(self, url: str, plan: object | None, text: str) -> None:
+        super().__init__(text)
+        self.url, self.plan = url, plan
+
+
+class NoAccess(SourceMissingError):
+    """The host does not let this account (or no account) read the file:
+    403 or 404, or a 401 that cannot be signed in to."""
+
+    def __init__(self, url: str, status: int, text: str) -> None:
+        super().__init__(text)
+        self.url, self.status = url, status
+
+
+class RetryLater(SourceMissingError):
+    """The host is busy (429 or 503): `seconds` is its Retry-After, or None
+    if it gave none."""
+
+    def __init__(self, url: str, seconds: float | None, text: str) -> None:
+        super().__init__(text)
+        self.url, self.seconds = url, seconds
+
+
+class DownloadCancelled(SourceMissingError):
+    """`cancelled()` said so."""
+
+
+class SignInError(SourceMissingError):
+    """Signing in did not work; the text is for the reader."""
+
+
+class SignInRefused(SignInError):
+    """The site broke one of the sign-in rules, so seriessource will not sign
+    in to it."""
+
+
+class SignInDenied(SignInError):
+    pass
+
+
+class SignInExpired(SignInError):
+    pass
+
+
+class SignInCancelled(SignInError):
+    pass
