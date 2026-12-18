@@ -16,7 +16,7 @@ from dataclasses import replace
 import numpy as np
 
 from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck, Hdf5, Npy, Raw, _os_error
-from .csvarrays import _SCAN_BYTES, CsvBlock, CsvCheck, CsvColumn, _CsvCore, _IncompleteHeader, _Parser, _record_ends
+from .csvarrays import _BOM, _SCAN_BYTES, CsvBlock, CsvCheck, CsvColumn, _CsvCore, _IncompleteHeader, _Parser, _record_ends
 from .errors import Error, SourceChangedError, SourceRewrittenError
 from .hashing import type_name
 
@@ -44,9 +44,9 @@ def _pread(path: str, start: int, end: int) -> bytes:
     return data
 
 
-def _header(spec: CsvColumn, path: str, final: bool) -> int:
-    """Where the first record of a CSV starts; Waiting if its header is not
-    complete and the file may still be being written."""
+def _header(spec: CsvColumn, path: str, final: bool, read_before: bool) -> int:
+    """Where the first record of a CSV starts, its column checked; Waiting if
+    its header is not complete and the file may still be being written."""
     core = object.__new__(_CsvCore)
     core.path = path
     core._format = spec.resolved_format()
@@ -55,11 +55,22 @@ def _header(spec: CsvColumn, path: str, final: bool) -> int:
         core._handle = handle
         core._size = os.fstat(handle.fileno()).st_size
         try:
-            end, _ = core._read_header()
+            if not final and not read_before and core._parser.encoding == "utf-8" and core._size < len(_BOM) and \
+                    _BOM.startswith(handle.read(core._size)):
+                raise _IncompleteHeader(f"{path} has no first line yet")  # it may still begin with a BOM
+            end, names = core._read_header()
         except _IncompleteHeader as error:
+            if read_before:
+                raise SourceRewrittenError(f"{error}, but it was read before: it has been rewritten") from None
             if final:
                 raise SourceChangedError(f"{error}, though a newer file exists: it is not being written") from None
             raise Waiting(f"{path}'s header is not complete yet") from None
+    if names is not None and spec.column is not None:
+        found = sum(name == spec.column for name in names)
+        if found != 1:
+            raise SourceChangedError(f"{path} has no column {spec.column!r}; its header names "
+                                     f"{', '.join(repr(n) for n in names)}" if not found else
+                                     f"{path} names the column {spec.column!r} {found} times")
     return end
 
 
@@ -71,12 +82,19 @@ class CsvGrowth(Growth):
     def __init__(self, spec: CsvColumn, old: CsvColumn | None, final: bool) -> None:
         path = spec._local_path()
         self.spec, self.path = spec, path
+        header_end = _header(spec, path, final, old is not None)
         try:
-            size = os.stat(path).st_size
+            size = os.stat(path).st_size  # after the header: a logger may be writing it
         except OSError as error:
             raise _os_error(path, error, "looked at") from error
-        header_end = _header(spec, path, final)
         header = hashlib.sha256(_pread(path, 0, header_end)).hexdigest()
+        if old is not None and old.byte_range[1] > old.byte_range[0]:
+            # A last record read without its line end was read as finished:
+            # its file may not change at all.
+            end = old.byte_range[1]
+            if size < end or (_pread(path, end - 1, end) != b"\n" and size != end):
+                raise SourceRewrittenError(f"{path} has changed since it was read as finished (its last record, "
+                                           "without a line end, was a row)")
         if old is None:
             old = replace(spec, byte_range=(header_end, header_end), check=CsvCheck(0, header_end, header, ()))
         check = old.check
@@ -108,6 +126,9 @@ class CsvGrowth(Growth):
             ends.append(size)  # a last record without its line end: the logger has moved on
         self.ends = ends
         self.available = keep * BLOCK_ROWS + len(ends)
+        before = sum(block.rows for block in check.blocks)
+        if self.available < before:
+            raise SourceRewrittenError(f"{path} holds {self.available} rows, fewer than the {before} read before")
 
     def take(self, rows: int) -> CsvColumn:
         check, keep = self.old.check, self.keep
@@ -178,7 +199,9 @@ class FixedGrowth(Growth):
 
     def take(self, rows: int) -> ArraySpec:
         if rows != self.available:
-            raise SourceChangedError(f"{self.old.file} has {self.available} rows; the part's other arrays have {rows}")
+            raise SourceChangedError(f"{self.old.file} has {self.available} rows; the part's other arrays have "
+                                     f"{rows}. An HDF5 or .npy file does not grow, so it is written whole, once its "
+                                     "part's other files are")
         return self.old
 
 

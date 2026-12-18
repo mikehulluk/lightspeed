@@ -321,3 +321,96 @@ def test_extensions(tmp_path):
         ss.load(tmp_path / "a.sstemplate")
     with pytest.raises(ss.SpecError, match="not a seriessource document"):
         ss.load(tmp_path / "a.json")
+
+
+# --- from the step-4 code review ----------------------------------------------------
+
+
+def test_header_written_while_scanning(tmp_path, monkeypatch):
+    from seriessource import growing
+    path = tmp_path / "run-0.csv"
+    path.write_text("")
+    real = growing._header
+
+    def header(spec, file, *args):
+        with open(file, "a") as out:          # the logger writes as the scan starts
+            out.write("v\n1\n")
+        return real(spec, file, *args)
+    monkeypatch.setattr(growing, "_header", header)
+    assert _csv_template(tmp_path).scan().tables[0].parts[0].row_count == 1
+
+
+def test_a_finished_file_may_not_change(tmp_path):
+    (tmp_path / "run-0.csv").write_text("v\n1\n2\n3")    # its last record without a line end
+    (tmp_path / "run-1.csv").write_text("v")             # a newer file, still starting
+    template = _csv_template(tmp_path)
+    first = template.scan()
+    assert [p.row_count for p in first.tables[0].parts] == [3]
+    (tmp_path / "run-1.csv").unlink()
+    with open(tmp_path / "run-0.csv", "a") as out:       # gone again, and run-0 grows: "3" would become "34"
+        out.write("4\n")
+    with pytest.raises(ss.SourceRewrittenError, match="finished"):
+        template.scan(since=first)
+    (tmp_path / "run-0.csv").write_text("v\n1\n2\n3")
+    with pytest.raises(ss.SourceRewrittenError, match="fewer"):
+        template.scan(since=first)                       # read as open again, it would lose a row
+
+
+def test_drop_a_file_of_no_rows(tmp_path):
+    for n, text in enumerate(["v\n1\n2\n", "v\n", "v\n3\n"]):
+        (tmp_path / f"run-{n}.csv").write_text(text)
+    template = _times_template(tmp_path)
+    first = template.scan()
+    for n in range(2):
+        (tmp_path / f"run-{n}.csv").unlink()
+    (tmp_path / "run-3.csv").write_text("v\n4\n")
+    later = template.scan(since=first)
+    with later.after(first).open() as recording:
+        assert [p.positions for p in recording.table("t").parts()] == [(3, 4)]
+
+
+def test_bom_written_after_an_empty_scan(tmp_path):
+    path = tmp_path / "run-0.csv"
+    path.write_text("")
+    template = ss.RecordingSpecTemplate(
+        files=ss.Glob(str(tmp_path / "run-*.csv")), updates="append", id="r",
+        tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column("v", "double")],
+                                 ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, column_number=0,
+                                                                   format=ss.CsvFormat(header=False))}))])
+    first = template.scan()
+    assert first.tables[0].parts == ()                    # waits: it may begin with a BOM
+    path.write_bytes(b"\xef\xbb\xbf1\n2\n")
+    assert template.scan(since=first).to_json() == template.scan().to_json()
+
+
+def test_scan_checks_the_column(tmp_path):
+    (tmp_path / "run-0.csv").write_text("w\n1\n")
+    with pytest.raises(ss.SourceChangedError, match="no column 'v'"):
+        _csv_template(tmp_path).scan()
+
+
+def test_a_file_read_before_emptied(tmp_path):
+    path = tmp_path / "run-0.csv"
+    path.write_text("v\n1\n")
+    template = _csv_template(tmp_path)
+    first = template.scan()
+    path.write_text("")
+    with pytest.raises(ss.SourceRewrittenError):
+        template.scan(since=first)
+
+
+def test_fixed_file_has_the_parts_rows(tmp_path):
+    np.save(tmp_path / "run-0.npy", np.arange(3.0))
+    (tmp_path / "run-0.csv").write_text("v\n1\n2\n")
+    template = ss.RecordingSpecTemplate(
+        files=ss.Glob(str(tmp_path / "run-*.csv")), updates="append", id="r",
+        tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column("v", "double"), ss.Column("w", "double")],
+                                 ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v"),
+                                                 "w": ss.Npy(ss.FilePattern("{dir}/{stem}.npy"))}))])
+    with pytest.raises(ss.SourceChangedError, match="written whole"):
+        template.scan()
+
+
+def test_pattern_fills_in_one_pass():
+    filled = ss.FilePattern("{dir}/{stem}.status").fill("/data/{stem}x/run-1.csv")
+    assert filled.path == "/data/{stem}x/run-1.status"

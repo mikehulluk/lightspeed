@@ -116,7 +116,9 @@ class FilePattern:
         """The file this pattern names for the matched file."""
         folder, name = os.path.split(matched)
         stem = os.path.splitext(name)[0]
-        return Path(self.pattern.replace("{file}", matched).replace("{dir}", folder).replace("{stem}", stem))
+        values = {"file": matched, "dir": folder, "stem": stem}
+        # One pass: a matched path holding "{stem}" is not filled in again.
+        return Path(re.sub(r"\{(file|dir|stem)\}", lambda m: values[m.group(1)], self.pattern))
 
     def __str__(self) -> str:
         return self.pattern

@@ -104,6 +104,10 @@ def _rest(array: ArraySpec, rows_before: int, byte_after: int | None) -> ArraySp
                    check=BlockCheck(check.dtype, start // BLOCK_ROWS, blocks))
 
 
+def _files(part: Part) -> list[str]:
+    return [str(spec.file) for _, _, spec in part.all_arrays()]
+
+
 def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
     if not isinstance(previous, RecordingSpec):
         raise SpecError("after() takes the RecordingSpec read before")
@@ -131,6 +135,12 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
             begins, reached, dropped = table.first_position or 0, old.first_position or 0, 0
             while dropped < len(old.parts) and reached < begins:
                 reached += counts[dropped]
+                dropped += 1
+            # A dropped file of no rows ends where the next begins: it was
+            # dropped if spec's first part is another file.
+            first = _files(table.parts[0]) if table.parts else None
+            while dropped < len(old.parts) and counts[dropped] == 0 and reached == begins and \
+                    begins > (old.first_position or 0) and _files(old.parts[dropped]) != first:
                 dropped += 1
             if reached != begins:
                 raise SourceRewrittenError(f"table {table.name!r} begins at position {begins}, which is not where a "

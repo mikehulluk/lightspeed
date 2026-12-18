@@ -933,7 +933,15 @@ Only the open part:
   middle of a record has one more `x` than `y`. Anywhere else, arrays of
   different lengths raise;
 - **may grow**, in its CSV and raw files: an HDF5 or `.npy` file that grew
-  raises.
+  raises. An HDF5 or `.npy` file is written whole, with exactly its part's
+  rows, so it is never cut: one with more rows than the part's growing files
+  raises (decided 2026-12-18, after the step-4 code review).
+
+A file whose last record was read without its line end was read as
+finished: it may not change again, and a file read before may never hold
+fewer rows (decided 2026-12-18, after the step-4 code review). A
+headerless UTF-8 file that is the open part waits while it holds fewer
+bytes than a BOM, since it may yet begin with one.
 
 **`scan(since=previous)`**, by `updates`:
 
