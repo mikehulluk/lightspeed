@@ -195,11 +195,33 @@ _FIELDS = {"path": {"kind", "path"}, "url": {"kind", "url", "sha256", "sizeBytes
 _DRIVE = re.compile(r"^[A-Za-z]:[/\\]")
 
 
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def check_relative(text: str, what: str) -> None:
+    """A path a confined document may hold (section 4.1): relative, and not
+    leaving the document's folder by "..", nor a network path or a scheme."""
+    if text.startswith(("/", "\\")) or _SCHEME.match(text):
+        raise SpecError(f"{what} {text!r} is absolute, a network path or a URL; a document loaded confined names "
+                        "files by paths relative to its folder")
+    depth = 0
+    for segment in re.split(r"[/\\]", text):
+        if segment == "..":
+            depth -= 1
+            if depth < 0:
+                raise SpecError(f"{what} {text!r} leads out of its document's folder, which a document loaded "
+                                "confined may not")
+        elif segment not in ("", "."):
+            depth += 1
+
+
 def file_from_json(
-    obj: Any, *, base: str | os.PathLike[str] | None = None, self_path: str | os.PathLike[str] | None = None
+    obj: Any, *, base: str | os.PathLike[str] | None = None, self_path: str | os.PathLike[str] | None = None,
+    confine: bool = False,
 ) -> File:
     """Reads the JSON form. Relative paths are taken from `base` (default the
-    current folder); `self` becomes `self_path` when it is known."""
+    current folder); `self` becomes `self_path` when it is known. With
+    `confine`, a path must be relative and stay within `base`."""
     if not isinstance(obj, dict):
         raise SpecError("a file is a JSON object")
     kind = obj.get("kind")
@@ -209,6 +231,8 @@ def file_from_json(
             raise SpecError(f"a {kind} file has no field {', '.join(repr(name) for name in unknown)}")
     if kind == "path":
         path = _field(obj, "path", str, "file")
+        if confine:
+            check_relative(path, "the file")
         if _DRIVE.match(path) and os.name != "nt":
             raise SpecError(f"{path} is a path on another computer's drive")
         if base is not None and not os.path.isabs(path):

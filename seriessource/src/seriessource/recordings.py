@@ -7,10 +7,12 @@ files are opened only when read (`reading.py`).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-from dataclasses import dataclass, field, replace
-from typing import Any, Iterable, Iterator, Mapping
+import re
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .arrays import (
     DATA_TYPES,
@@ -22,16 +24,50 @@ from .arrays import (
     _required,
     _safe,
     array_from_json,
+    check_confine,
 )
 from .canonical import digest
 from .csvarrays import CsvColumn
 from .errors import SourceChangedError, SpecError
 from .files import EXTENSIONS, FilePattern, document_kind, require_extension, write_json_atomic
+from .hashing import BLOCK_ROWS
 from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
 
 VERSION = 1
+# What a signature over a spec signs begins with this (signing_digest).
+SIGNATURE_DOMAIN = b"seriessource-signature-v1\0"
 MEANINGS = ("valid", "skip", "absent")
 _MAX_ABSENT = 30
+
+# A recording's or template's id: safe as a file name and in a limelight
+# reference (`id['column']`). Its first character excludes "." and "..".
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def check_id(value: Any, what: str) -> None:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise SpecError(f"{what}'s id is a letter or digit, then letters, digits, '.', '_' or '-' "
+                        f"(such as \"rig-2\"), not {value!r}")
+
+# How an absent row is drawn (section 7.6).
+MARKERS = ("cross", "circle", "square", "triangle", "diamond", "none")
+# The 148 CSS colour names, matched in any case.
+CSS_COLORS = frozenset("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
+cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray
+darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue
+firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew
+hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue
+mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred
+midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple
+rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue
+slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
+whitesmoke yellow yellowgreen""".split())
+_HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 
 
 # --- status codes and columns --------------------------------------------------
@@ -58,8 +94,17 @@ class StatusCode:
         if not isinstance(self.label, str) or not self.label:
             raise SpecError(f"status code {self.code} needs a label, such as \"ok\" or \"dropout\"")
         for name in ("marker", "color"):
-            if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
-                raise SpecError(f"status code {self.code}'s {name} is text")
+            if getattr(self, name) is not None:
+                if not isinstance(getattr(self, name), str):
+                    raise SpecError(f"status code {self.code}'s {name} is text")
+                if self.meaning != "absent":
+                    raise SpecError(f"status code {self.code} means {self.meaning}, so it has no {name}: only "
+                                    "absent rows are drawn with one")
+        if self.marker is not None and self.marker not in MARKERS:
+            raise SpecError(f"status code {self.code}'s marker is one of {', '.join(MARKERS)}, not {self.marker!r}")
+        if self.color is not None and not (_HEX_COLOR.fullmatch(self.color) or self.color.lower() in CSS_COLORS):
+            raise SpecError(f"status code {self.code}'s color is #rrggbb, #rrggbbaa or a CSS colour name "
+                            f"(\"red\", \"darkorange\"), not {self.color!r}")
         _all_safe(self.to_json(), f"status code {self.code}")
 
     def to_json(self) -> dict[str, Any]:
@@ -422,7 +467,7 @@ def _part_to_json(table: Table, part: Part, base: Any) -> dict[str, Any]:
     return obj
 
 
-def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str) -> Part:
+def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, confine: bool | str = False) -> Part:
     _expect_object(obj, where, {"arrays", "status", "start", "startRow", "rowCount"})
     parsed: dict[tuple[str, str], ArraySpec] = {}
     pending: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
@@ -438,7 +483,7 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str) -> P
                 _expect_object(check, f"{where}, {kind}[{name!r}]'s sameAs", {"kind", "column", "status"})
                 pending[(kind, name)] = (entry, check)
             else:
-                parsed[(kind, name)] = array_from_json(entry, base=base)
+                parsed[(kind, name)] = array_from_json(entry, base=base, confine=confine)
     for (kind, name), (entry, check) in pending.items():
         named = [(k, check[k]) for k in ("column", "status") if check.get(k) is not None]
         if len(named) != 1 or not isinstance(named[0][1], str):
@@ -448,7 +493,9 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str) -> P
         if target is None or target.check is None:
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names {target_kind}[{named[0][1]!r}], which must be "
                             "an array of the same part carrying a blocks check (no chains)")
-        spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base)
+        # Checked through the array it names: confine="checked" does not hold it.
+        spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base,
+                               confine=confine is True)
         if not isinstance(spec, CsvColumn) or not isinstance(target, CsvColumn):
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs shares a check between CSV columns only")
         if _group_key(spec) != _group_key(target):
@@ -491,11 +538,9 @@ class RecordingSpec:
     provenance: Mapping[str, Any] | None = None
     status_codes: Iterable[StatusCode] | None = None
     signatures: Iterable[Mapping[str, Any]] | None = None
-    _folder: str | None = field(default=None, compare=False, repr=False)  # where it was loaded from
 
     def __post_init__(self) -> None:
-        if not isinstance(self.id, str) or not self.id:
-            raise SpecError("a recording has an id")
+        check_id(self.id, "a recording")
         tables = tuple(self.tables)
         if not tables or not all(isinstance(t, Table) for t in tables):
             raise SpecError("a recording has at least one table, each an ss.Table")
@@ -580,8 +625,10 @@ class RecordingSpec:
         return obj
 
     @classmethod
-    def from_json(cls, obj: Any, *, base: str | os.PathLike[str] | None = None) -> "RecordingSpec":
-        """Reads the JSON form; relative paths are taken from `base`."""
+    def from_json(cls, obj: Any, *, base: str | os.PathLike[str] | None = None,
+                  confine: bool | str = False) -> "RecordingSpec":
+        """Reads the JSON form; relative paths are taken from `base`. With
+        `confine` (see `load`), every file lies within `base`."""
         _expect_object(obj, "a recording", {"seriessource", "kind", "id", "title", "provenance", "statusCodes",
                                             "tables", "signatures"})
         _all_safe(obj, "recording")
@@ -595,7 +642,7 @@ class RecordingSpec:
             _expect_object(entry, "a table", {"name", "index", "columns", "parts", "firstPosition"})
             name = _required(entry, "name", str, "table")
             where = f"table {name!r}"
-            parts = [_part_from_json(p, entry, base, f"{where}, part {n}")
+            parts = [_part_from_json(p, entry, base, f"{where}, part {n}", confine)
                      for n, p in enumerate(_optional(entry, "parts", list, where) or [])]
             tables.append(Table(name, index_from_json(entry.get("index")),
                                 [Column.from_json(c) for c in _required(entry, "columns", list, where)],
@@ -604,8 +651,7 @@ class RecordingSpec:
                    _optional(obj, "provenance", dict, "recording"),
                    None if codes is None else [StatusCode.from_json(c) for c in _required(obj, "statusCodes", list,
                                                                                             "recording")],
-                   _optional(obj, "signatures", list, "recording"),
-                   os.path.abspath(os.fspath(base)) if base is not None else None)
+                   _optional(obj, "signatures", list, "recording"))
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the JSON form, paths relative to its folder, replacing the
@@ -645,14 +691,37 @@ class RecordingSpec:
         they are."""
         return digest(self.identity_json())
 
-    def content_sha256(self, base: str | os.PathLike[str] | None = None) -> str:
-        """`contentSha256`: the spec as saved in `base` (default the folder it
-        was loaded from)."""
-        if base is None:
-            base = self._folder
-        if base is None:
-            raise SpecError("contentSha256 is of the spec as saved: give base, the folder it is saved in")
-        return digest(self.to_json(base=base))
+    def content_json(self) -> dict[str, Any]:
+        """The object `contentSha256` hashes: the spec as saved, without its
+        signatures and without any array's `file` (checks, extents and
+        selections kept), so it survives moving the files, bundling them,
+        and a `url` becoming a `path`."""
+        obj = self.to_json()
+        obj.pop("signatures", None)
+        for table in obj["tables"]:
+            for part in table["parts"]:
+                for kind in ("arrays", "status"):
+                    for entry in part.get(kind, {}).values():
+                        del entry["file"]
+        return obj
+
+    def content_sha256(self) -> str:
+        """`contentSha256`: everything the spec says but where its files
+        are: what a signature covers."""
+        return digest(self.content_json())
+
+    def signing_digest(self) -> bytes:
+        """The 32 bytes a signature signs: SHA-256 of
+        b"seriessource-signature-v1\\0" and `contentSha256`'s 32 bytes, so a
+        signature over a spec is never one over anything else. Every array
+        needs block checks and an extent, so the signature covers the data."""
+        for table in self.tables:
+            for number, part in enumerate(table.parts):
+                for kind, name, array in part.all_arrays():
+                    if array.check is None or not array._has_extent():
+                        raise SpecError(f"a signed spec has block checks on every array: table {table.name!r}, part "
+                                        f"{number}, {kind}[{name!r}] has none; use spec.checked()")
+        return hashlib.sha256(SIGNATURE_DOMAIN + bytes.fromhex(self.content_sha256())).digest()
 
     # -- changing
 
@@ -706,6 +775,44 @@ class RecordingSpec:
             tables.append(replace(table, parts=parts))
         return replace(self, tables=tables)
 
+    def verify(self, progress: Callable[[int, int], None] | None = None) -> None:
+        """Reads every block of every array and checks it, and every value
+        as reading does (types, categories, status codes, the order of
+        times), raising on the first mismatch: so an edit is found before
+        anything is drawn. Every array needs block checks. `progress(done,
+        total)` is called as it goes, in rows read, each array's counted:
+        a part of 10 rows and 3 arrays is 30."""
+        from .reading import Recording
+
+        for table in self.tables:
+            for number, part in enumerate(table.parts):
+                for kind, name, array in part.all_arrays():
+                    if array.check is None or not array._has_extent():
+                        raise SpecError(f"verify() reads block checks: table {table.name!r}, part {number}, "
+                                        f"{kind}[{name!r}] has none; use spec.checked()")
+        with Recording(self) as recording:
+            # Every part's count, and regular parts checked not to overlap.
+            parts = [(table, [(p.number, p.row_count) for p in table.parts()]) for table in recording.tables]
+        total = sum(count * len(list(table.table.parts[number].all_arrays()))
+                    for table, found in parts for number, count in found)
+        done = 0
+        if progress is not None:
+            progress(done, total)
+        for table, found in parts:
+            for number, count in found:
+                # One part's readers open at a time (and the part before's
+                # last row, for the order of times).
+                with Recording(self) as reading:
+                    reader = reading.table(table.name)
+                    for kind, name, _ in table.table.parts[number].all_arrays():
+                        source = reader._source(number, kind, name)
+                        for start in range(0, count, BLOCK_ROWS):
+                            end = min(start + BLOCK_ROWS, count)
+                            source.read_range(start, end)
+                            done += end - start
+                            if progress is not None:
+                                progress(done, total)
+
     def open(self) -> "Any":
         """A `Recording` to read it: no file is opened until it is read."""
         from .reading import Recording
@@ -741,9 +848,18 @@ def _count_of(arrays: Mapping[tuple[str, str], ArraySpec], where: str) -> int:
     return next(iter(counts.values())) if counts else 0
 
 
-def load(path: str | os.PathLike[str]) -> Any:
+def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
     """A saved spec or template, paths taken from its folder; or a
-    follower's state file, whose spec it gives (section 11.1)."""
+    follower's state file, whose spec it gives (section 11.1).
+
+    `confine=True`, for a document from someone else, keeps every file it
+    names within its folder: an absolute path, a network path, a scheme
+    other than a `url` file, or ".." leading out of the folder is a
+    SpecError now; a link leading out, or a file that is not a regular file
+    (a FIFO, a device), is a SpecError when the file is opened. The spec
+    stays confined when changed or scanned. `confine="checked"` lets an
+    array with block checks name a file anywhere."""
+    check_confine(confine)
     path = os.path.abspath(os.fspath(path))
     named = document_kind(path)  # before opening: a name that is not ours explodes at once
     try:
@@ -762,12 +878,12 @@ def load(path: str | os.PathLike[str]) -> Any:
     if kind == "template":
         from .templates import RecordingSpecTemplate
 
-        return RecordingSpecTemplate.from_json(obj, base=os.path.dirname(path))
+        return RecordingSpecTemplate.from_json(obj, base=os.path.dirname(path), confine=confine)
     if kind == "followerState":
         from .templates import _state_spec
 
-        return _state_spec(obj, path)
-    return RecordingSpec.from_json(obj, base=os.path.dirname(path))
+        return _state_spec(obj, path, confine)
+    return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine)
 
 
 __all__ = ["Column", "Columns", "Part", "RecordingSpec", "StatusCode", "Table", "VALID_INVALID", "load"]

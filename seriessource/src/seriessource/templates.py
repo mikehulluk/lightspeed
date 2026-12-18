@@ -26,7 +26,7 @@ from .errors import (
     SourceRewrittenError,
     SpecError,
 )
-from .files import FILE, FilePattern, Path, require_extension, write_json_atomic
+from .files import FILE, FilePattern, Path, check_relative, require_extension, write_json_atomic
 from .growing import Growth, Waiting, ends_at_extent, growth
 from .recordings import (
     VERSION,
@@ -38,6 +38,7 @@ from .recordings import (
     _groups,
     _part_from_json,
     _part_to_json,
+    check_id,
 )
 from .timeindex import Index, IrregularArray, IrregularCalendar, IrregularTime, index_from_json
 
@@ -217,6 +218,7 @@ class RecordingSpecTemplate:
     status_codes: Iterable[StatusCode] | None = None
 
     def __post_init__(self) -> None:
+        check_id(self.id, "a template")
         if not isinstance(self.files, Glob):
             object.__setattr__(self, "files", Glob(self.files))
         tables = tuple(self.tables)
@@ -293,7 +295,10 @@ class RecordingSpecTemplate:
         return obj
 
     @classmethod
-    def from_json(cls, obj: Any, *, base: Any = None) -> "RecordingSpecTemplate":
+    def from_json(cls, obj: Any, *, base: Any = None, confine: bool | str = False) -> "RecordingSpecTemplate":
+        """Reads the JSON form; a relative glob is taken from `base`. With
+        `confine` (see `ss.load`), the glob and every file stay within
+        `base`."""
         _expect_object(obj, "a template", {"seriessource", "kind", "files", "updates", "drop", "id", "title",
                                            "provenance", "statusCodes", "tables"})
         _all_safe(obj, "template")
@@ -304,6 +309,10 @@ class RecordingSpecTemplate:
         if files.get("kind") != "glob":
             raise SpecError(f"a template's files are a glob ({{\"kind\": \"glob\", ...}}), not {files.get('kind')!r}")
         pattern = _required(files, "glob", str, "files")
+        if confine:
+            if base is None:
+                raise SpecError("confine keeps files within the folder of the document read: give base")
+            check_relative(pattern, "the glob")
         if base is not None and not os.path.isabs(pattern):
             pattern = os.path.join(os.fspath(base), pattern)
         tables = []
@@ -313,7 +322,7 @@ class RecordingSpecTemplate:
             tables.append(TableTemplate(name, index_from_json(entry.get("index")),
                                         [Column.from_json(c) for c in _required(entry, "columns", list, name)],
                                         _part_from_json(_required(entry, "part", dict, name), entry, base,
-                                                        f"table template {name!r}")))
+                                                        f"table template {name!r}", confine)))
         codes = obj.get("statusCodes")
         return cls(Glob(pattern), tables, _required(obj, "id", str, "template"),
                    _optional(obj, "updates", str, "template"), _optional(obj, "drop", str, "template"),
@@ -534,11 +543,13 @@ def _read_state(path: str) -> dict[str, Any] | None:
     return obj
 
 
-def _state_spec(obj: dict[str, Any], path: str) -> RecordingSpec:
-    """The scanned spec a state file holds (`ss.load`)."""
+def _state_spec(obj: dict[str, Any], path: str, confine: bool | str = False) -> RecordingSpec:
+    """The scanned spec a state file holds (`ss.load`); its paths are
+    absolute, so confined it raises."""
     if obj.get("seriessource") != VERSION:
         raise SpecError(f"this reads seriessource {VERSION} documents, not {obj.get('seriessource')!r}")
-    return RecordingSpec.from_json(_required(obj, "spec", dict, path))
+    return RecordingSpec.from_json(_required(obj, "spec", dict, path), base=os.path.dirname(path) if confine else None,
+                                   confine=confine)
 
 
 class Follow:

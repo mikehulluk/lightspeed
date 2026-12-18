@@ -9,8 +9,10 @@ form; `identity()` names what it holds.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import stat
 import re
 import threading
 from collections import OrderedDict
@@ -311,6 +313,8 @@ class ArraySpec:
             raise SpecError("this spec names the file holding it, which is not known here: load it from that file")
         if isinstance(self.file, Url):
             return str(_fetching.local_copy(self.file))
+        if self._confined is not None:
+            _check_within(self.file.path, self._confined)
         return self.file.path
 
     def open(self, dtype: str | None = None, *, nullable: bool = False) -> "ArrayReader | StringReader":
@@ -423,6 +427,9 @@ class Hdf5(ArraySpec):
     field: str | None = None
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
+    # The folder of the document it was loaded from with confine= (ss.load):
+    # its file must lie within it. Not saved, not compared.
+    _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
     kind = "hdf5"
 
     def __post_init__(self) -> None:
@@ -458,6 +465,9 @@ class Npy(ArraySpec):
     file: File
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
+    # The folder of the document it was loaded from with confine= (ss.load):
+    # its file must lie within it. Not saved, not compared.
+    _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
     kind = "npy"
 
     def __post_init__(self) -> None:
@@ -483,6 +493,9 @@ class Raw(ArraySpec):
     stride: int | None = None
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
+    # The folder of the document it was loaded from with confine= (ss.load):
+    # its file must lie within it. Not saved, not compared.
+    _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
     kind = "raw"
 
     def __post_init__(self) -> None:
@@ -527,6 +540,28 @@ class Raw(ArraySpec):
                         int(self.stride) if self.stride is not None else None)
 
 
+def _check_within(path: str, folder: str) -> None:
+    """A confined array's file (section 4.1): within `folder` once links are
+    followed, and a regular file (a FIFO would block when opened)."""
+    real = os.path.realpath(path)
+    if os.path.commonpath([real, folder]) != folder:
+        raise SpecError(f"{path} leads to {real}, outside {folder}: the spec was loaded confined to its folder")
+    try:
+        mode = os.stat(real).st_mode
+    except OSError:
+        return  # not there: opening it says so
+    if not stat.S_ISREG(mode):
+        raise SpecError(f"{path} is not a regular file, and the spec was loaded confined to its folder")
+
+
+CONFINE = (False, True, "checked")
+
+
+def check_confine(confine: Any) -> None:
+    if not any(confine is value or (isinstance(value, str) and confine == value) for value in CONFINE):
+        raise SpecError(f"confine is False, True or \"checked\", not {confine!r}")
+
+
 def selection_key(array: ArraySpec) -> str:
     """What an array reads, apart from its extent and check: its kind, file
     and selection as written, defaults filled in."""
@@ -534,8 +569,10 @@ def selection_key(array: ArraySpec) -> str:
 
 
 def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
-                    self_path: str | os.PathLike[str] | None = None) -> ArraySpec:
-    """Reads a level-1 spec's JSON form. Relative paths are taken from `base`."""
+                    self_path: str | os.PathLike[str] | None = None, confine: bool | str = False) -> ArraySpec:
+    """Reads a level-1 spec's JSON form. Relative paths are taken from `base`.
+    With `confine` (True, or "checked" for arrays without a check), its
+    file must be a relative path within `base`, now and when opened."""
     if not isinstance(obj, dict):
         raise SpecError("an array is a JSON object")
     _all_safe(obj, "array")
@@ -544,7 +581,12 @@ def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
         raise SpecError(f"an array's kind is one of {', '.join(_KINDS)}, not {kind!r}")
     fields, make = _KINDS[kind]
     _expect_object(obj, f"{kind} array", {"kind", "file", "check"} | fields)
-    return make(obj, file_from_json(obj.get("file"), base=base, self_path=self_path))
+    check_confine(confine)
+    confined = confine is True or (confine == "checked" and obj.get("check") is None)
+    if confined and base is None:
+        raise SpecError("confine keeps files within the folder of the document read: give base")
+    made = make(obj, file_from_json(obj.get("file"), base=base, self_path=self_path, confine=confined))
+    return replace(made, _confined=os.path.realpath(os.fspath(base))) if confined else made
 
 
 def _rows_and_check(obj: dict[str, Any], what: str) -> dict[str, Any]:

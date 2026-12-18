@@ -88,11 +88,19 @@ class PartReader:
     exact `index`, and readers of its `arrays` and `status`, each opened when
     first used. The recording that gave it closes them."""
 
-    def __init__(self, table: "TableReader", number: int, positions: tuple[int, int], index: PartIndex) -> None:
+    def __init__(self, table: "TableReader", number: int, positions: tuple[int, int], index: PartIndex,
+                 joins_previous: bool) -> None:
         part = table.table.parts[number]
         self.number = number
         self.positions = positions
         self.index = index
+        # Whether its rows run straight on from the part before with rows,
+        # so a plot draws no break between them: for a regular index, its
+        # first time is the last time before it plus a step; for
+        # irregularTime over numbers, it counts from the same start; for
+        # other irregular indexes and none, always; never for a table's
+        # first part.
+        self.joins_previous = joins_previous
         self.arrays: Mapping[str, ColumnSource] = _Lazy(
             list(part.arrays), lambda name: table._source(number, "arrays", name))
         self.status: Mapping[str, ColumnSource] = _Lazy(
@@ -136,20 +144,31 @@ class TableReader:
     def parts(self) -> Iterator[PartReader]:
         """A `PartReader` for each part with rows, in order."""
         table = self.table
+        index = table.index
         position = table.first_position or 0
-        last = None
+        last = None  # the last time of the part before, for a regular index
+        start = None  # the start of the part before, for irregularTime over numbers
+        first_part = True
         for number, part in enumerate(table.parts):
             count = self.count(number)
             if count == 0:
                 continue
-            if table.index.regular:
-                first = table.index.place(part.start, part.start_row)
+            if index.regular:
+                first = index.place(part.start, part.start_row)
                 if last is not None and not _after(first, last):
                     raise SourceChangedError(f"table {table.name!r}: part {number} begins before the part before it "
                                              f"ends (it has {count} rows); parts may not overlap")
-                last = table.index.last(first, count)
+                joins = last is not None and first == index.next(last)
+                last = index.last(first, count)
+            elif isinstance(index, IrregularTime) and index.unit is not None:
+                place = index.place(part.start, None)
+                joins = start is not None and place == start
+                start = place
+            else:
+                joins = not first_part
             yield PartReader(self, number, (position, position + count),
-                             table.index.part_index(part.start, part.start_row, position))
+                             index.part_index(part.start, part.start_row, position), joins)
+            first_part = False
             position += count
 
     # -- opening arrays

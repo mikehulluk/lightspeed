@@ -32,12 +32,12 @@ with tempfile.TemporaryDirectory() as folder:
     relabelled = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms", units={"force": "N"})
     print(relabelled.checked().identity() == data)     # True
 
-    # Move the folder: loaded again, same identity (and same contentSha256,
-    # since paths are saved relative).
+    # Move the folder: loaded again, same identity, and the same
+    # contentSha256 (which leaves out where the files are).
     shutil.move(folder / "lab", folder / "archive")
     moved = ss.load(folder / "archive" / "run.ssrec")
     print(moved.identity() == data)                                       # True
-    print(moved.content_sha256() == spec.content_sha256(base=folder / "lab"))  # True
+    print(moved.content_sha256() == spec.content_sha256())                # True
 
     # Change a value: the next read of that block raises.
     with h5py.File(folder / "archive" / "run.h5", "a") as f:

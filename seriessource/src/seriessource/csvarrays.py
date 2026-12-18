@@ -15,6 +15,7 @@ cell that does not parse, naming the file, line and column.
 from __future__ import annotations
 
 import codecs
+import dataclasses
 import datetime
 import hashlib
 import os
@@ -238,6 +239,9 @@ class CsvColumn(ArraySpec):
     format: CsvFormat | None = None
     byte_range: tuple[int, int] | None = None
     check: CsvCheck | None = None
+    # The folder of the document it was loaded from with confine= (ss.load):
+    # its file must lie within it. Not saved, not compared.
+    _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
     kind = "csv"
 
     def __post_init__(self) -> None:

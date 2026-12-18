@@ -8,6 +8,7 @@ header line), never values.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Iterable, Mapping
 
 import numpy as np
@@ -112,9 +113,16 @@ def _build(source: str, found: list[tuple[str, ArraySpec, str]], status_found: M
     if codes is not None and not status_found:
         raise SpecError("codes= says what status codes mean: give it with status=")
     status_codes = (tuple(codes) if codes is not None else VALID_INVALID) if status_found else None
-    stem = os.path.splitext(os.path.basename(source))[0]
-    return RecordingSpec(id=stem if id is None else id, tables=[Table("t", index, columns, [part])],
+    return RecordingSpec(id=_default_id(source) if id is None else id, tables=[Table("t", index, columns, [part])],
                          status_codes=status_codes)
+
+
+def _default_id(source: str) -> str:
+    """The file's name without its extension, made a valid id: characters
+    an id may not hold become "_", and it begins with a letter or digit."""
+    stem = os.path.splitext(os.path.basename(source))[0]
+    made = re.sub(r"^[^A-Za-z0-9]+", "", re.sub(r"[^A-Za-z0-9._-]+", "_", stem))
+    return made or "recording"
 
 
 _COMMON = ("step", "start", "time", "unit", "time_zone", "types", "units", "categories", "codes", "id")

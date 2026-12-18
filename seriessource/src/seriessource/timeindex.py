@@ -320,6 +320,10 @@ class _Regular(Index):
         """The place of a part's last row."""
         return self._add(first, count - 1)
 
+    def next(self, place: Any) -> Any:
+        """The place one step after `place`."""
+        return self._add(place, 1)
+
 
 @dataclass(frozen=True, repr=False)
 class RegularTime(_Regular):

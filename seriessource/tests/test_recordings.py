@@ -297,9 +297,7 @@ def test_save_and_load(tmp_path):
     text = (tmp_path / "a.ssrec").read_text()
     assert '"path": "a.csv"' in text
     loaded = ss.load(tmp_path / "a.ssrec")
-    assert loaded == spec and loaded.content_sha256() == spec.content_sha256(base=tmp_path)
-    with pytest.raises(ss.SpecError, match="give base"):
-        spec.content_sha256()
+    assert loaded == spec and loaded.content_sha256() == spec.content_sha256()
 
 
 def test_json_rules(tmp_path):
