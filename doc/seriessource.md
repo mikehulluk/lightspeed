@@ -567,8 +567,8 @@ spec = out.spec                                             # checked; also stor
 | `name` | a pattern for rolled files: `"run-{n:06d}"`, `"run-{start:%Y%m%d-%H%M%S}"` | `"{stem}-{n:06d}"` |
 | `spec` | `"inside"` (HDF5), `"beside"`, or both | `"inside"` for HDF5, `"beside"` otherwise |
 | `block_rows` | rows per check block and per HDF5 chunk | 65,536 |
-| `hdf5` | `ss.Hdf5Options(...)`, 12.3 | |
-| `csv` | `ss.CsvOptions(...)`, 12.4 | |
+| `hdf5` | `ss.Hdf5Options(...)`, 12.3 | no compression (decided 2026-12-18) |
+| `csv` | `ss.CsvOptions(...)`, 12.4 | comma-separated, UTF-8, `.` decimals, a header, numbers exact (decided 2026-12-18) |
 | `sign` | signers, as limelight's | none |
 
 ### 12.3 HDF5
@@ -1000,6 +1000,3 @@ lightspeed/
    is in section 7.2.)
 2. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
    not covered; `"append"` covers CSV and raw files only.
-3. **Writer defaults:** no compression (fastest; readable everywhere), or
-   gzip level 4 (smaller; reading costs CPU)? And should rounding CSV numbers
-   (`decimals=`) be allowed at all, or only exact output?
