@@ -24,3 +24,19 @@ uv run --with h5py python examples/l1/02_hdf5.py
 Level 1 is the part built so far. Recordings (level 2, `l2/`), templates
 and following (level 3, `l3/`), and the writer come with later steps of
 `doc/seriessource.md`, section 16.
+
+## Level 2: recordings (planned interface)
+
+`l2/` shows the planned level-2 interface (doc section 7), written before it
+is built so it can be reviewed. These do not run yet; `tests/test_examples.py`
+skips them until `ss.RecordingSpec` exists.
+
+| Example | Shows |
+|---|---|
+| `01_from_files.py` | `ss.from_hdf5`, `from_npy`, `from_raw`; opening, pieces, `piece.index` |
+| `02_csv.py` | `ss.from_csv` with a time column, categories, status; `renamed`; one pass per file |
+| `03_by_hand.py` | `RecordingSpec`, `Table`, `Column`, `Part`; two rates, parts with `start_row` and `start` |
+| `04_status_and_categories.py` | status codes and what they mean; category labels |
+| `05_check_save_identity.py` | `checked`, `save`, `load`, `identity` (dataSha256), `content_sha256` |
+| `06_after.py` | only the rows added since a previous spec |
+| `07_calendar.py` | monthly and daily readings, `time_zone` |
