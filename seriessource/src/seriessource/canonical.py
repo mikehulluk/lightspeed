@@ -37,8 +37,8 @@ def _write(value: Any, out: list[str]) -> None:
     elif isinstance(value, int):
         # Beyond 2^53 a JSON number is not read back exactly everywhere, so a
         # spec writes such integers as strings (section 4.1).
-        if abs(value) > 2**53:
-            raise TypeError(f"{value} is beyond 2^53: write it as a string")
+        if abs(value) > 2**53 - 1:
+            raise TypeError(f"{value} is beyond ±(2^53 − 1), which not every JSON reader holds exactly (section 4.1)")
         out.append(str(value))
     elif isinstance(value, float):
         raise TypeError("a spec holds no JSON floats; write the number as an integer or a decimal string")

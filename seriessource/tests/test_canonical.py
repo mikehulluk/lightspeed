@@ -64,5 +64,5 @@ def test_lone_surrogate_and_big_integers_are_refused():
     with pytest.raises(TypeError):
         canonical("\ud800")
     with pytest.raises(TypeError):
-        canonical(2**53 + 1)
-    assert canonical(2**53) == b"9007199254740992"
+        canonical(2**53)
+    assert canonical(2**53 - 1) == b"9007199254740991"

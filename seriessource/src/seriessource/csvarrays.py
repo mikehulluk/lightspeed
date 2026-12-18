@@ -26,6 +26,7 @@ import numpy as np
 
 from .arrays import (
     _KINDS,
+    DATA_TYPES,
     ArrayReader,
     ArraySpec,
     StringReader,
@@ -36,12 +37,12 @@ from .arrays import (
     _pread_into,
     _required,
     _SHA256,
+    _check_type,
 )
 from .errors import SourceChangedError, SpecError
 from .files import File, as_file
 from .hashing import BLOCK_ROWS
 
-DATA_TYPES = ("text", "category", "integer", "natural", "double", "boolean", "date", "datetime", "calendarPeriod")
 
 # Types given out as strings.
 _STRING_TYPES = {"text", "category", "calendarPeriod"}
@@ -305,10 +306,7 @@ class CsvColumn(ArraySpec):
         """A reader of the column: its text, or with `dtype` (one of
         `DATA_TYPES`) each cell parsed as that type (section 5.3). `nullable`
         allows empty cells where the type otherwise raises."""
-        if dtype is not None and dtype not in DATA_TYPES:
-            raise SpecError(f"a column's dtype is one of {', '.join(DATA_TYPES)}, not {dtype!r}")
-        if not isinstance(nullable, bool):
-            raise SpecError("nullable is true or false")
+        _check_type(dtype, nullable)
         core = _CsvCore(self, self._local_path(), dtype, nullable)
         return StringReader(core) if core.strings else ArrayReader(core)
 
@@ -545,6 +543,8 @@ def _convert(cells: list[str | None], dtype: str | None, nullable: bool, decimal
             raise bad(index, "")
 
     if dtype is None or dtype == "text" or dtype == "category":
+        if dtype is not None and not nullable and None in cells:
+            raise bad(cells.index(None), "")
         return np.asarray(cells, dtype=object) if cells else np.empty(0, dtype=object)
     if dtype == "calendarPeriod":
         for index, cell in enumerate(cells):
@@ -678,6 +678,9 @@ class _CsvCore(_Core):
     @property
     def dtype(self) -> np.dtype:
         return self.stored_dtype
+
+    def _typed(self, values: np.ndarray, row: int) -> np.ndarray:
+        return values  # cells are parsed as their type when a block is read
 
     def _where(self) -> str:
         spec = self.spec

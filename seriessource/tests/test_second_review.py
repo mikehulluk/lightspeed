@@ -55,7 +55,10 @@ def test_reader_identity_is_of_the_file_as_opened(tmp_path):
 def test_identity_fills_in_defaults(tmp_path):
     path = tmp_path / "a.bin"
     path.write_bytes(np.arange(4, dtype="<i4").tobytes())
-    assert ss.Raw(path, "<i4").identity() == ss.Raw(path, "<i4", offset=0, stride=4, rows=(0, 4)).identity()
+    assert ss.Raw(path, "<i4").identity() == ss.Raw(path, "<i4", offset=0, stride=4).identity()
+    # An unchecked array without rows is the whole file as it is, named by its
+    # stat without opening it, so it differs from the same rows named outright.
+    assert ss.Raw(path, "<i4").identity() != ss.Raw(path, "<i4", rows=(0, 4)).identity()
     h5 = tmp_path / "a.h5"
     with h5py.File(h5, "w") as f:
         f["x"] = np.arange(3)

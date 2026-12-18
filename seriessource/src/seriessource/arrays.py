@@ -130,6 +130,9 @@ class BlockCheck:
         return cls(_required(obj, "dtype", str, "check"), _required(obj, "firstBlock", int, "check"), tuple(parsed))
 
 
+# A column's types (section 5.3): what level 2 opens an array as.
+DATA_TYPES = ("text", "category", "integer", "natural", "double", "boolean", "date", "datetime", "calendarPeriod")
+
 _TYPE_NAMES = {"f2", "f4", "f8", "i1", "i2", "i4", "i8", "u1", "u2", "u4", "u8", "b1", "str"}
 
 # A raw array's type: a plain number, with its byte order ("|" for one byte).
@@ -162,7 +165,30 @@ def _optional(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
 def _typed(value: Any, name: str, kind: type, where: str) -> Any:
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
         raise SpecError(f"{where}: {name!r} must be a {kind.__name__}")
+    if kind is int:
+        _safe(value, f"{where}: {name!r}")
     return value
+
+
+_SAFE = 2**53 - 1  # JSON integers every reader holds exactly (section 4.1)
+
+
+def _safe(value: int, where: str) -> int:
+    if abs(value) > _SAFE:
+        raise SpecError(f"{where}: {value} is beyond ±(2^53 − 1), which not every JSON reader holds exactly")
+    return value
+
+
+def _all_safe(value: Any, where: str) -> None:
+    """Every integer in a JSON form within ±(2^53 − 1) (section 4.1)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        _safe(value, where)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _all_safe(item, where)
+    elif isinstance(value, list):
+        for item in value:
+            _all_safe(item, where)
 
 
 def _rows_from_json(obj: dict[str, Any], where: str) -> tuple[int, int] | None:
@@ -183,6 +209,12 @@ class _Stat:
     mtime_ns: int
     ctime_ns: int
     inode: int
+
+
+def _state(path: str, st: "_Stat") -> dict[str, str]:
+    """An unchecked file's identity content (section 7.5)."""
+    return {"path": path, "sizeBytes": str(st.size), "mtimeNs": str(st.mtime_ns),
+            "ctimeNs": str(st.ctime_ns), "inode": str(st.inode)}
 
 
 def _stat(path: str) -> _Stat:
@@ -251,9 +283,19 @@ class ArraySpec:
             return str(_fetching.local_copy(self.file))
         return self.file.path
 
-    def open(self) -> "ArrayReader | StringReader":
-        """A reader of the array. Checks are verified as blocks are read."""
+    def open(self, dtype: str | None = None, *, nullable: bool = False) -> "ArrayReader | StringReader":
+        """A reader of the array: its values as the file holds them, or, with
+        `dtype` (one of `DATA_TYPES`), as a column of that type gives them
+        (section 7.1, "Column types"). Checks are verified as blocks are
+        read."""
+        _check_type(dtype, nullable)
         core = self._make_core(self._local_path())
+        if dtype is not None:
+            try:
+                core.set_type(dtype, nullable)
+            except BaseException:
+                core.close()
+                raise
         return StringReader(core) if core.strings else ArrayReader(core)
 
     def _core(self) -> "_Core":
@@ -296,21 +338,26 @@ class ArraySpec:
         same file get the same identity, and a reader's identity is its
         spec's. An unchecked local file is opened to learn its extent and the
         file state the identity names; a `url` is never downloaded for it."""
+        _check_type(dtype, nullable)
         read_as = self._read_as(dtype, nullable)
         if self.check is not None or isinstance(self.file, Url):
             return self._identity(self._extent_json(), None, read_as)
-        core = self._core()
+        # Unchecked: the file as it is now, named by its stat; not opened.
+        path = os.path.realpath(self._local_path())
         try:
-            return core.identity(read_as)
-        finally:
-            core.close()
+            st = _stat(path)
+        except OSError as error:
+            raise _os_error(path, error, "looked at") from error
+        return self._identity(self._extent_json(), _state(path, st), read_as)
 
     def _read_as(self, dtype: str | None, nullable: bool) -> dict[str, Any] | None:
         """How values are read, as far as it changes them: a column type, and
         `nullable` where it changes the type given (integers and booleans
-        become float64 with NaN)."""
+        become float64 with NaN). A binary category is its integer codes."""
         if dtype is None:
             return None
+        if dtype == "category":
+            dtype = "integer"
         obj: dict[str, Any] = {"dtype": dtype}
         if nullable and dtype in ("integer", "natural", "boolean"):
             obj["nullable"] = True
@@ -447,6 +494,7 @@ def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
     """Reads a level-1 spec's JSON form. Relative paths are taken from `base`."""
     if not isinstance(obj, dict):
         raise SpecError("an array is a JSON object")
+    _all_safe(obj, "array")
     kind = obj.get("kind")
     if kind not in _KINDS:
         raise SpecError(f"an array's kind is one of {', '.join(_KINDS)}, not {kind!r}")
@@ -503,10 +551,23 @@ def _nbytes(values: np.ndarray) -> int:
     return int(values.nbytes)
 
 
+def _check_type(dtype: str | None, nullable: bool) -> None:
+    if dtype is not None and dtype not in DATA_TYPES:
+        raise SpecError(f"a column's dtype is one of {', '.join(DATA_TYPES)}, not {dtype!r}")
+    if not isinstance(nullable, bool):
+        raise SpecError("nullable is true or false")
+
+
+_NAT = np.iinfo(np.int64).min
+
+
 class _Core:
     """Reads file rows, verifies blocks and watches the file (section 6)."""
 
     strings = False
+    _as: str | None = None  # the column type values are given as, if any
+    _nullable = False
+    _out: np.dtype | None = None  # the type given out, once set_type has run
     stored_dtype: np.dtype  # as in the file
     file_rows: int
     may_grow = True  # an array with an extent may see its file grow (HDF5: never)
@@ -542,6 +603,8 @@ class _Core:
     @property
     def dtype(self) -> np.dtype:
         """The type of the values given out: native byte order; booleans as uint8."""
+        if self._out is not None:
+            return self._out
         if self.strings:
             return np.dtype(object)
         if self.stored_dtype.kind == "b":
@@ -550,6 +613,101 @@ class _Core:
 
     def _where(self) -> str:
         return self.path
+
+    # -- column types (section 7.1), for binary files
+
+    def set_type(self, dtype: str, nullable: bool) -> None:
+        """Gives values as a column of `dtype`: raises if the file holds a
+        type such a column cannot be read from."""
+        stored = self.stored_dtype
+        kind = "s" if self.strings else stored.kind
+        size = 0 if self.strings else stored.itemsize
+        floats = kind == "f" and size in (4, 8)
+        ints = kind in "iu"
+        if dtype == "double":
+            ok, out = floats, np.float64
+        elif dtype in ("integer", "natural", "category"):
+            ok, out = ints or (nullable and floats), (np.float64 if nullable else np.int64)
+        elif dtype == "boolean":
+            ok, out = kind == "b" or (kind == "u" and size == 1) or (nullable and floats), \
+                (np.float64 if nullable else np.uint8)
+        elif dtype == "datetime":
+            ok, out = kind == "i" and size == 8, np.dtype("datetime64[ns]")
+        elif dtype == "date":
+            ok, out = kind == "i" and size == 4, np.dtype("datetime64[D]")
+        else:  # text, calendarPeriod
+            ok, out = kind == "s", np.dtype(object)
+        if not ok:
+            held = "strings" if self.strings else f"{stored} values"
+            raise SourceChangedError(f"{self._where()} holds {held}, which {'an' if dtype[0] in 'aeiou' else 'a'} {dtype} column cannot be read from "
+                                     "(section 7.1, Column types)")
+        self._as, self._nullable, self._out = dtype, nullable, np.dtype(out)
+
+    def _typed(self, values: np.ndarray, row: int) -> np.ndarray:
+        """Values read from row `row` of the array, as the column type gives
+        them, or SourceChangedError naming the first that breaks its rules."""
+        dtype, nullable = self._as, self._nullable
+        if dtype is None:
+            return values
+
+        def bad(mask: np.ndarray, what: str) -> SourceChangedError:
+            at = int(np.argmax(mask))
+            return SourceChangedError(f"{self._where()}, row {row + at}: {values[at]!r} is not {what}")
+
+        def no_value(mask: np.ndarray) -> None:
+            if not nullable and mask.any():
+                at = int(np.argmax(mask))
+                raise SourceChangedError(f"{self._where()}, row {row + at} has no value, and the column is not "
+                                         "nullable")
+
+        if dtype in ("text", "calendarPeriod"):
+            out = values.copy()
+            empty = np.array([text == "" for text in out.tolist()], dtype=bool)
+            if nullable:
+                out[empty] = None  # in HDF5, an empty string is no value only in a nullable column
+            if dtype == "calendarPeriod":
+                from .csvarrays import _period_exists
+                wrong = np.array([text is not None and not _period_exists(text) for text in out.tolist()], dtype=bool)
+                if wrong.any():
+                    raise bad(wrong, "a calendar period that exists")
+            return out
+        if dtype == "double":
+            return values.astype(np.float64)
+        if dtype in ("integer", "natural", "category"):
+            if values.dtype.kind == "f":  # nullable, stored as floats
+                missing = np.isnan(values)
+                no_value(missing)
+                if (~np.isfinite(values) & ~missing).any():
+                    raise bad(~np.isfinite(values) & ~missing, "a whole number")
+                if (np.floor(values) != values)[~missing].any():
+                    raise bad((np.floor(values) != values) & ~missing, "a whole number")
+            if values.size and values.dtype.kind in "iuf":
+                if dtype == "natural" and (values < 0).any():
+                    raise bad(values < 0, "a whole number from 0")
+                if self._out == np.float64 and (np.abs(values.astype(np.float64)) > 2**53).any():
+                    raise bad(np.abs(values.astype(np.float64)) > 2**53, "a whole number a nullable column holds exactly")
+                if self._out == np.int64 and values.dtype == np.uint64 and (values > np.iinfo(np.int64).max).any():
+                    raise bad(values > np.iinfo(np.int64).max, "a whole number that fits in 64 signed bits")
+            return values.astype(self._out)
+        if dtype == "boolean":
+            if values.dtype.kind == "f":
+                missing = np.isnan(values)
+                no_value(missing)
+                if ((values != 0) & (values != 1) & ~missing).any():
+                    raise bad((values != 0) & (values != 1) & ~missing, "0 or 1")
+            elif (values > 1).any():
+                raise bad(values > 1, "0 or 1")
+            return values.astype(self._out)
+        if dtype == "datetime":
+            no_value(values == _NAT)
+            return values.astype(np.int64).view("datetime64[ns]")
+        if dtype == "date":
+            days = values.astype(np.int64)
+            missing = values == np.iinfo(np.int32).min
+            no_value(missing)
+            days[missing] = _NAT
+            return days.view("datetime64[D]")
+        raise AssertionError(dtype)
 
     # Kind-specific; the defaults are for binary files, addressed by row.
     def _extent(self) -> tuple[int, int]:
@@ -568,7 +726,7 @@ class _Core:
 
     def _read_as(self) -> dict[str, Any] | None:
         """How this reader reads values, as `ArraySpec._read_as` gives it."""
-        return self.spec._read_as(None, False)
+        return self.spec._read_as(self._as, self._nullable)
 
     def make_check(self) -> dict[str, Any]:
         """The spec fields `checked()` sets: the extent and its check."""
@@ -632,10 +790,11 @@ class _Core:
         with self._lock:
             self._check_open()
             self.watch()
-            st = self._opened
-            state = {"path": self._realpath, "sizeBytes": str(st.size), "mtimeNs": str(st.mtime_ns),
-                     "ctimeNs": str(st.ctime_ns), "inode": str(st.inode)}
-            return self.spec._identity(self._extent_json(), state, read_as)
+            spec = self.spec
+            if spec.check is not None or isinstance(spec.file, Url):
+                return spec._identity(spec._extent_json(), None, read_as)
+            # As the spec's own: its extent as given, the file as it was opened.
+            return spec._identity(spec._extent_json(), _state(self._realpath, self._opened), read_as)
 
     def _check_open(self) -> None:
         if self._closed:
@@ -698,7 +857,7 @@ class _Core:
             if self.spec.check is None:
                 values = self.read_exact(first, last)
                 self.watch()  # a file changed while it was read raises
-                return values
+                return self._typed(values, int(start))
             if last == first:
                 return np.empty(0, dtype=self.dtype)
             pieces = []
@@ -706,7 +865,8 @@ class _Core:
                 block_start = number * BLOCK_ROWS
                 values = self._block(number)
                 pieces.append(values[max(first, block_start) - block_start:min(last, block_start + len(values)) - block_start])
-            return pieces[0].copy() if len(pieces) == 1 else np.concatenate(pieces)
+            values = pieces[0].copy() if len(pieces) == 1 else np.concatenate(pieces)
+            return self._typed(values, int(start))
 
     def iter_read(self, start: int, end: int, size: int) -> Iterator[np.ndarray]:
         if not _plain_int(size) or size < 1:
