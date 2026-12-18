@@ -1,6 +1,11 @@
-"""Level 2 by hand: tables, columns, parts, and where each part is in time.
+"""Level 2 by hand: tables, columns, parts, and the x column.
 
-See doc/seriessource.md sections 7.1-7.3.
+PROPOSAL (not built yet): the index is replaced by a column named `x`.
+
+A table may name one of its columns as `x`: what its rows are ordered along
+(time, frequency, depth...). Any array may be a range, `start + n × step`,
+instead of data in a file, so evenly spaced times are a column with nothing
+stored. Each part gives its own arrays, so each part has its own range.
 
 Two tables sampled at different rates; the fast one in three parts: a
 first file, a second straight after it, and a third after a pause.
@@ -27,40 +32,49 @@ with tempfile.TemporaryDirectory() as folder:
     def force(name):
         return ss.Hdf5(folder / name, "/force")
 
+    T0 = "2026-12-18T09:00:00Z"
     spec = ss.RecordingSpec(
         id="rig",
         title="Rig, 18 December",
         tables=[
-            ss.Table("fast",
-                     index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
-                     columns=[ss.Column("force", "double", unit="N")],
-                     parts=[ss.Part(arrays={"force": force("a.h5")}),
-                            ss.Part(arrays={"force": force("b.h5")}, start_row=3_600),   # straight after a.h5
-                            ss.Part(arrays={"force": force("c.h5")},                     # after a pause
-                                    start="2026-12-18T09:10:00Z")]),
-            ss.Table("slow",
-                     index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 s"),
-                     columns=[ss.Column("temperature", "double", unit="degC")],
-                     parts=[ss.Part(arrays={"temperature": ss.Npy(folder / "temp.npy")})]),
+            ss.Table("fast", x="time",
+                     columns=[ss.Column("time", "datetime"),
+                              ss.Column("force", "double", unit="N")],
+                     parts=[ss.Part(arrays={"time": ss.Range(T0, "1 ms"), "force": force("a.h5")}),
+                            # Straight after a.h5: row 3,600 of the same range, so
+                            # its times are exact whatever the step.
+                            ss.Part(arrays={"time": ss.Range(T0, "1 ms", start_row=3_600),
+                                            "force": force("b.h5")}),
+                            # After a pause.
+                            ss.Part(arrays={"time": ss.Range("2026-12-18T09:10:00Z", "1 ms"),
+                                            "force": force("c.h5")})]),
+            ss.Table("slow", x="time_slow",
+                     columns=[ss.Column("time_slow", "datetime"),
+                              ss.Column("temperature", "double", unit="degC")],
+                     parts=[ss.Part(arrays={"time_slow": ss.Range(T0, "1 s"),
+                                            "temperature": ss.Npy(folder / "temp.npy")})]),
         ])
 
-    # Column names are unique across the recording, so a column is found by name.
+    # A range is a column like any other: read it and you get its values.
     with spec.open() as recording:
         for part in recording.table_of("force").parts():
-            print(part.positions, part.index.first)
-        # (0, 3600)     1797584400          09:00:00
-        # (3600, 7200)  8987922018/5        09:00:03.6: start + 3600 × 1 ms, exact
-        # (7200, 8200)  1797585000          09:10:00
+            print(part.positions, part.x.read_range(0, 1), part.joins_previous)
+        # (0, 3600)     ['2026-12-18T09:00:00.000'] False   (a table's first part)
+        # (3600, 7200)  ['2026-12-18T09:00:03.600'] True    (continues exactly)
+        # (7200, 8200)  ['2026-12-18T09:10:00.000'] False   (a pause: a break is drawn)
 
-    # The same spec as JSON, paths relative to the folder it is saved in.
-    print(json.dumps(spec.to_json(base=folder), indent=1)[:600])
+    # As JSON. A range has no file, so nothing is stored or checked for it;
+    # its start and step are part of the spec's identity.
+    print(json.dumps(spec.to_json(base=folder)["tables"][0]["parts"][1], indent=1))
+    # {"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms", "startRow": 3600},
+    #             "force": {"kind": "hdf5", "file": {"kind": "path", "path": "b.h5"}, "dataset": "/force"}}}
 
-    # Overlapping parts raise: a second part with neither start nor startRow
-    # begins at row 0 again.
+    # x never decreases, within a part or from one part to the next: parts
+    # that overlap raise.
     try:
         ss.RecordingSpec(id="bad", tables=[ss.Table(
-            "t", index=ss.RegularTime(start="0 s", step="1 ms"), columns=[ss.Column("force", "double")],
-            parts=[ss.Part(arrays={"force": force("a.h5")}, row_count=3_600),
-                   ss.Part(arrays={"force": force("b.h5")}, row_count=3_600)])])
+            "t", x="time", columns=[ss.Column("time", "datetime"), ss.Column("force", "double")],
+            parts=[ss.Part(arrays={"time": ss.Range(T0, "1 ms"), "force": force("a.h5")}),
+                   ss.Part(arrays={"time": ss.Range(T0, "1 ms"), "force": force("b.h5")})])]).checked()
     except ss.SpecError as error:
-        print("raised:", error)                        # parts 0 and 1 of table t overlap
+        print("raised:", error)                        # table 't': part 1 begins before part 0 ends

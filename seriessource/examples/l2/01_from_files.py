@@ -1,5 +1,8 @@
 """Level 2, from files: one helper per kind of file gives a RecordingSpec.
 
+PROPOSAL (not built yet): with `step=`, a helper adds an x column `time`
+whose arrays are ranges.
+
 See doc/seriessource.md, section 7.
 
 A RecordingSpec says how arrays make a recording: tables of columns that
@@ -27,8 +30,10 @@ with tempfile.TemporaryDirectory() as folder:
 
     # HDF5: datasets are columns, named by their last part (/x is x).
     spec = ss.from_hdf5(folder / "run.h5", ["/x", "/force"], step="1 ms", start="2026-12-18T09:00:00Z")
-    print(spec.tables[0].name, [c.name for c in spec.tables[0].columns], spec.tables[0].index)
-    # -> t ['x', 'force'] RegularTime(start='2026-12-18T09:00:00Z', step='1 ms')
+    print(spec.tables[0].name, [c.name for c in spec.tables[0].columns], spec.tables[0].x)
+    # -> t ['time', 'x', 'force'] time
+    print(spec.tables[0].parts[0].arrays["time"])
+    # -> Range(start='2026-12-18T09:00:00Z', step='1 ms')
 
     # .npy and raw: one column each, named after the file.
     print(ss.from_npy(folder / "y.npy", step="1 ms").tables[0].columns)        # [Column('y', 'integer')]
@@ -39,7 +44,7 @@ with tempfile.TemporaryDirectory() as folder:
         table = recording.table_of("force")
         for part in table.parts():
             print(part.positions)                     # (0, 10000): rows counted through the table
-            print(part.index.kind, part.index.first, part.index.step)
-            # -> regularTime 1797584400 1/1000   (Fractions: seconds since 1970; seconds)
+            print(part.x.read_range(0, 2))            # ['2026-12-18T09:00:00.000' '2026-12-18T09:00:00.001']
+            print(part.x.start, part.x.step)          # 1797584400 1/1000: a range's exact start and step (Fractions)
             force = part.arrays["force"]              # an ArraySource of the column's type
             print(force.dtype, force.read_range(0, 3))  # float64, whatever the file stores
