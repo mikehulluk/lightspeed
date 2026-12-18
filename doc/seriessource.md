@@ -242,6 +242,15 @@ always has the same blocks, however it was read or scanned.
 - **CSV blocks** also give `end`, the byte offset where each ends, and the check
   gives `firstStart`, where block `firstBlock` begins: they make the blocks a
   row index (6.4). Binary blocks need neither: their rows say where they are.
+  A CSV check has no `dtype`: its blocks hash bytes, and the column's type is
+  how they are parsed.
+
+```json
+"check": {"kind": "blocks", "firstBlock": 0, "firstStart": 17,
+          "header": "4be0…",
+          "blocks": [{"rows": 65536, "end": 2621457, "sha256": "71c2…"},
+                     {"rows": 1200, "end": 2669457, "sha256": "0d9a…"}]}
+```
 - **`sha256`** of a CSV block is over the bytes of its records. Of a binary
   block, over the **values the array selects** (one column of a 2-D dataset,
   one field of a compound one, one column of interleaved raw bytes), each as
@@ -312,11 +321,17 @@ process. An unchecked CSV builds the same index in memory on its first pass.
 
 ```python
 force = ss.CsvColumn("trial-07.csv", "Force (N)")
-with force.open() as array:          # an ArraySource
+with force.open("double") as array:  # an ArraySource
     array.length
     array.read_range(0, 1000)
     array.iter_blocks(65536)
+with force.open() as text:           # a StringSource: the cells as written
+    text.read_strings(0, 10)
 ```
+
+A binary array opens as what its file holds. A CSV column holds text, so it
+opens as strings unless given its type (section 5.3), as level 2 gives it its
+column's `dtype` and `nullable`.
 
 `ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) is
 defined here as lightspeed defines it, so either protocol accepts the other's
@@ -1272,10 +1287,11 @@ lightspeed/
    canonical JSON. lightspeed is not changed yet: it would have to depend on
    an unpublished package. The Dhall types follow limelight's evaluator
    (step 6).
-2. **Level 1, CSV:** parsing in place, formats, dtypes, blocks as the row
-   index. Tested against numpy reading each column alone, with quoted line
+2. **Level 1, CSV** (built 2026-12-18): parsing in place, formats, dtypes,
+   blocks as the row index. Tested against numpy reading each column alone,
+   and against Python's `csv` module on random quoted text, with quoted line
    ends, `\r\n`, a BOM, decimal commas, a units row, and a last record without
-   its line end.
+   its line end. One checked column of a million numbers reads in 0.8 s.
 3. **Level 2:** tables, columns, every index kind, parts and time, status,
    `open`, `after`, digests, signatures, the helpers of section 7.7.
 4. **Level 3 and following:** templates, `scan`, `updates`, `drop`, `follow`,
@@ -1320,6 +1336,39 @@ lightspeed/
 - **Packaging.** `lightspeed/seriessource/` is its own distribution (`pyproject`,
   `src/seriessource/`, tests). `lightspeed-series` depends on it from step 5,
   when it is published or the two share a uv workspace.
+
+### 16.2 Settled for step 2
+
+- **Python.** `ss.CsvColumn(file, column=... | column_number=..., format=
+  ss.CsvFormat(...), byte_range=(start, end), check=ss.CsvCheck(...))`; JSON
+  `bytes` is `byte_range` in Python, which keeps the name `bytes` free.
+  `CsvFormat`'s fields are the JSON's in snake case (`skip_lines`).
+  `CsvColumn.open(dtype=None, nullable=False)`: text, or parsed as `dtype`.
+  A column is named by `column` in a file with a header, by `column_number`
+  in one without; the other raises.
+- **What a typed column gives:** `double` float64; `integer` and `natural`
+  int64; `boolean` uint8; `date` `datetime64[D]`; `datetime`
+  `datetime64[ns]`; with `nullable`, integers and booleans are float64 with
+  NaN, dates and date-times NaT. A date-time outside 1678 to 2261 raises
+  (nanoseconds since 1970 cannot hold it). `true` and `false` are read in any
+  case. Text, categories and periods are strings.
+- **Records.** A line end is `\n` or `\r\n` outside quotes; a lone `\r` is
+  text. A record with more or fewer cells than the header (or than the first
+  record, without one) raises, so does an empty line, a quote inside an
+  unquoted cell, text after a closing quote, and a file that ends inside
+  quotes. `format.missing` applies to unquoted cells: a quoted cell is always
+  text.
+- **Where records are found.** The bytes of a whole chunk at once: a line end
+  is a record's end when the quotes before it are even. An unchecked column
+  finds every record when opened (its row index); a checked one reads only
+  its header and, if its range starts inside a block, that block.
+- **Identity** of a CSV column: the check (with `header`, `firstStart` and the
+  ends), the column, and the format with its defaults filled in. A reader
+  opened with a type adds the type, so text and numbers from one column
+  differ.
+- **Not yet:** several columns in one pass (level 2, step 3), `sameAs`
+  checks (level 2), and the append rule for a last record without its line
+  end (templates, step 4).
 
 ## 17. Open questions
 

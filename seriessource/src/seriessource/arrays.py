@@ -109,6 +109,10 @@ class BlockCheck:
             return self.first_block * BLOCK_ROWS
         return (self.first_block + len(self.blocks) - 1) * BLOCK_ROWS + self.blocks[-1].rows
 
+    def identity_json(self) -> dict[str, Any]:
+        return {"dtype": self.dtype, "firstBlock": self.first_block,
+                "blocks": [[b.rows, b.sha256] for b in self.blocks]}
+
     def to_json(self) -> dict[str, Any]:
         return {"kind": "blocks", "dtype": self.dtype, "firstBlock": self.first_block,
                 "blocks": [{"rows": block.rows, "sha256": block.sha256} for block in self.blocks]}
@@ -233,9 +237,12 @@ class ArraySpec:
     def _make_core(self, path: str) -> "_Core":
         raise NotImplementedError
 
-    def _stored_type(self) -> str | None:
-        """The check's dtype, when the spec alone says it."""
-        return None
+    def _has_extent(self) -> bool:
+        return self.rows is not None
+
+    def _extent_json(self) -> dict[str, Any]:
+        """The extent as JSON fields: `rows` here, `bytes` for CSV."""
+        return {"rows": list(self.rows)} if self.rows is not None else {}
 
     def _local_path(self) -> str:
         if isinstance(self.file, SelfFile):
@@ -264,22 +271,11 @@ class ArraySpec:
                     pass
                 core.watch()
                 return self
-            start, end = core.extent
-            first = start // BLOCK_ROWS
-            blocks = []
-            if end > start:
-                for number in range(first, (end - 1) // BLOCK_ROWS + 1):
-                    block_start = number * BLOCK_ROWS
-                    # The last block ends with the extent, so the same rows
-                    # always give the same check, whatever follows them.
-                    block_end = min(block_start + BLOCK_ROWS, end)
-                    values = core.read_exact(block_start, block_end)
-                    blocks.append(Block(len(values), hash_values(values)))
+            fields = core.make_check()
             core.watch()  # a file changed while it was hashed raises
-            check = BlockCheck(type_name(core.stored_dtype), first, tuple(blocks))
         finally:
             core.close()
-        return replace(self, rows=(start, end), check=check)
+        return replace(self, **fields)
 
     def to_json(self, *, base: str | os.PathLike[str] | None = None,
                 self_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
@@ -287,8 +283,7 @@ class ArraySpec:
         `self_path` as self, and only the fields that were set."""
         obj: dict[str, Any] = {"kind": self.kind, "file": file_to_json(self.file, base=base, self_path=self_path)}
         obj.update(self._selection_json())
-        if self.rows is not None:
-            obj["rows"] = list(self.rows)
+        obj.update(self._extent_json())
         if self.check is not None:
             obj["check"] = self.check.to_json()
         return obj
@@ -299,25 +294,29 @@ class ArraySpec:
         Defaults are filled in, so specs that read the same values from the
         same file get the same identity. An unchecked local file is opened to
         learn its extent and the file state the identity names."""
-        if self.check is not None or isinstance(self.file, Url) and self.rows is not None:
-            return self._identity(self.rows, None)
+        if self.check is not None or isinstance(self.file, Url) and self._has_extent():
+            return self._identity(self._extent_json(), None)
         core = self._core()
         try:
             return core.identity()
         finally:
             core.close()
 
-    def _identity(self, rows: tuple[int, int] | None, state: dict[str, str] | None) -> str:
+    def _identity(self, extent: dict[str, Any], state: dict[str, str] | None,
+                  read_as: dict[str, Any] | None = None) -> str:
+        """`extent` as `_extent_json` gives it; `read_as` how a reader parses
+        the values, when that is not the spec's alone (a CSV column's type)."""
         if self.check is not None:
-            content: dict[str, Any] = {"check": {"dtype": self.check.dtype, "firstBlock": self.check.first_block,
-                                                 "blocks": [[b.rows, b.sha256] for b in self.check.blocks]}}
+            content: dict[str, Any] = {"check": self.check.identity_json()}
         elif isinstance(self.file, Url):
             content = {"sha256": self.file.sha256}
         else:
             assert state is not None
             content = state
-        return digest({"kind": self.kind, "selection": self._identity_selection(),
-                       "rows": list(rows) if rows is not None else None, "content": content})
+        obj = {"kind": self.kind, "selection": self._identity_selection(), "extent": extent, "content": content}
+        if read_as is not None:
+            obj["readAs"] = read_as
+        return digest(obj)
 
 
 @dataclass(frozen=True)
@@ -438,25 +437,27 @@ def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
     if kind not in _KINDS:
         raise SpecError(f"an array's kind is one of {', '.join(_KINDS)}, not {kind!r}")
     fields, make = _KINDS[kind]
-    what = f"{kind} array"
-    _expect_object(obj, what, {"kind", "file", "rows", "check"} | fields)
-    file = file_from_json(obj.get("file"), base=base, self_path=self_path)
-    rows = _rows_from_json(obj, what)
+    _expect_object(obj, f"{kind} array", {"kind", "file", "check"} | fields)
+    return make(obj, file_from_json(obj.get("file"), base=base, self_path=self_path))
+
+
+def _rows_and_check(obj: dict[str, Any], what: str) -> dict[str, Any]:
     check = BlockCheck.from_json(obj["check"]) if obj.get("check") is not None else None
-    return make(obj, file, rows, check)
+    return {"rows": _rows_from_json(obj, what), "check": check}
 
 
-# Each kind's own JSON fields, and how its spec is made from them.
+# Each kind's own JSON fields (besides kind, file and check), and how its spec
+# is made from them. Other modules add kinds (csv).
 _KINDS: dict[str, tuple[set[str], Any]] = {
-    "hdf5": ({"dataset", "column", "field"},
-             lambda obj, file, rows, check: Hdf5(
+    "hdf5": ({"dataset", "column", "field", "rows"},
+             lambda obj, file: Hdf5(
                  file, _required(obj, "dataset", str, "hdf5 array"), column=_optional(obj, "column", int, "hdf5 array"),
-                 field=_optional(obj, "field", str, "hdf5 array"), rows=rows, check=check)),
-    "npy": (set(), lambda obj, file, rows, check: Npy(file, rows=rows, check=check)),
-    "raw": ({"dtype", "offset", "stride"},
-            lambda obj, file, rows, check: Raw(
+                 field=_optional(obj, "field", str, "hdf5 array"), **_rows_and_check(obj, "hdf5 array"))),
+    "npy": ({"rows"}, lambda obj, file: Npy(file, **_rows_and_check(obj, "npy array"))),
+    "raw": ({"dtype", "offset", "stride", "rows"},
+            lambda obj, file: Raw(
                 file, _required(obj, "dtype", str, "raw array"), offset=_optional(obj, "offset", int, "raw array"),
-                stride=_optional(obj, "stride", int, "raw array"), rows=rows, check=check)),
+                stride=_optional(obj, "stride", int, "raw array"), **_rows_and_check(obj, "raw array"))),
 }
 
 
@@ -484,7 +485,7 @@ def _os_error(path: str, error: BaseException, doing: str) -> Error:
 
 def _nbytes(values: np.ndarray) -> int:
     if values.dtype == object:
-        return sum(len(text) for text in values.tolist()) + 50 * len(values)
+        return sum(len(text) for text in values.tolist() if text is not None) + 50 * len(values)
     return int(values.nbytes)
 
 
@@ -517,12 +518,7 @@ class _Core:
                 raise SourceChangedError(f"{path} changed while it was being opened")
             self._stat = self._opened = after
             self._realpath = os.path.realpath(path)
-            self.extent = spec.rows if spec.rows is not None else (0, self.file_rows)
-            if self.extent[1] > self.file_rows:
-                raise SourceChangedError(f"{self._where()} holds {self.file_rows} rows, not the {self.extent[1]} the spec reads")
-            if spec.check is not None and type_name(self.stored_dtype) != spec.check.dtype:
-                raise SourceChangedError(f"{self._where()} holds {type_name(self.stored_dtype)} values, not the "
-                                         f"{spec.check.dtype} its check was made from")
+            self.extent = self._extent()
         except BaseException as error:
             self.close()
             if isinstance(error, OSError) and not isinstance(error, Error):
@@ -541,7 +537,53 @@ class _Core:
     def _where(self) -> str:
         return self.path
 
-    # Kind-specific.
+    # Kind-specific; the defaults are for binary files, addressed by row.
+    def _extent(self) -> tuple[int, int]:
+        """The file rows the spec reads, checked against the file."""
+        spec = self.spec
+        extent = spec.rows if spec.rows is not None else (0, self.file_rows)
+        if extent[1] > self.file_rows:
+            raise SourceChangedError(f"{self._where()} holds {self.file_rows} rows, not the {extent[1]} the spec reads")
+        if spec.check is not None and type_name(self.stored_dtype) != spec.check.dtype:
+            raise SourceChangedError(f"{self._where()} holds {type_name(self.stored_dtype)} values, not the "
+                                     f"{spec.check.dtype} its check was made from")
+        return extent
+
+    def _extent_json(self) -> dict[str, Any]:
+        return {"rows": list(self.extent)}
+
+    def _read_as(self) -> dict[str, Any] | None:
+        return None
+
+    def make_check(self) -> dict[str, Any]:
+        """The spec fields `checked()` sets: the extent and its check."""
+        start, end = self.extent
+        first = start // BLOCK_ROWS
+        blocks = []
+        if end > start:
+            for number in range(first, (end - 1) // BLOCK_ROWS + 1):
+                block_start = number * BLOCK_ROWS
+                # The last block ends with the extent, so the same rows
+                # always give the same check, whatever follows them.
+                values = self.read_exact(block_start, min(block_start + BLOCK_ROWS, end))
+                blocks.append(Block(len(values), hash_values(values)))
+        return {"rows": (start, end), "check": BlockCheck(type_name(self.stored_dtype), first, tuple(blocks))}
+
+    def _fetch_verified(self, number: int) -> np.ndarray:
+        """Block `number` as given out, read whole and verified against the
+        check, or SourceChangedError."""
+        check = self.spec.check
+        block = check.blocks[number - check.first_block]
+        block_start = number * BLOCK_ROWS
+        where = f"block {number} of {self._where()} (rows {block_start} to {block_start + block.rows})"
+        try:
+            values = self.read_exact(block_start, block_start + block.rows)
+        except SourceChangedError as error:
+            raise SourceChangedError(f"{where} is no longer all there: {error}") from None
+        if hash_values(values) != block.sha256:
+            raise SourceChangedError(f"{where} is not what its check says")
+        return values
+
     def _open(self) -> None:
         raise NotImplementedError
 
@@ -576,7 +618,7 @@ class _Core:
             st = self._opened
             state = {"path": self._realpath, "sizeBytes": str(st.size), "mtimeNs": str(st.mtime_ns),
                      "ctimeNs": str(st.ctime_ns), "inode": str(st.inode)}
-            return self.spec._identity(self.extent, state)
+            return self.spec._identity(self._extent_json(), state, self._read_as())
 
     def _check_open(self) -> None:
         if self._closed:
@@ -601,7 +643,7 @@ class _Core:
             raise SourceChangedError(f"{self.path} cannot be looked at any more: {error}") from error
         if now == self._stat:
             return
-        if self.spec.rows is None or not self.may_grow:
+        if not self.spec._has_extent() or not self.may_grow:
             raise SourceChangedError(f"{self.path} changed after it was opened")
         if now.inode != self._stat.inode:
             raise SourceChangedError(f"{self.path} was replaced after it was opened")
@@ -619,17 +661,7 @@ class _Core:
         if kept is not None:
             self._kept.move_to_end(number)
             return kept
-        check = self.spec.check
-        assert check is not None
-        block = check.blocks[number - check.first_block]
-        block_start = number * BLOCK_ROWS
-        where = f"block {number} of {self._where()} (rows {block_start} to {block_start + block.rows})"
-        try:
-            values = self.read_exact(block_start, block_start + block.rows)
-        except SourceChangedError as error:
-            raise SourceChangedError(f"{where} is no longer all there: {error}") from None
-        if hash_values(values) != block.sha256:
-            raise SourceChangedError(f"{where} is not what its check says")
+        values = self._fetch_verified(number)
         values.flags.writeable = False
         self._kept[number] = values
         self._kept_bytes += _nbytes(values)

@@ -242,5 +242,5 @@ def test_empty_checked_extent_at_a_block_boundary(ramp):
 
 
 def test_kinds_are_registered():
-    assert set(ss.arrays._KINDS) == {"hdf5", "npy", "raw"}
+    assert set(ss.arrays._KINDS) == {"hdf5", "npy", "raw", "csv"}
     assert isinstance(ss.Npy("a.npy"), ss.ArraySpec)
