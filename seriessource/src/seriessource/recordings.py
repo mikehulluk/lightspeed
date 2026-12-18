@@ -388,10 +388,10 @@ class Table:
                                 "overlap, and are listed in time order")
             last = self.index.last(first, count)
 
-    def to_json(self, *, base: Any = None) -> dict[str, Any]:
+    def to_json(self, *, base: Any = None, self_path: Any = None) -> dict[str, Any]:
         obj: dict[str, Any] = {"name": self.name, "index": self.index.to_json(),
                                "columns": [c.to_json() for c in self.columns],
-                               "parts": [_part_to_json(self, part, base) for part in self.parts]}
+                               "parts": [_part_to_json(self, part, base, self_path) for part in self.parts]}
         if self.first_position is not None:
             obj["firstPosition"] = self.first_position
         return obj
@@ -441,7 +441,7 @@ def _check_groups(table: Table, part: Part, where: str) -> None:
                             f"{', '.join(f'{kind}[{name!r}]' for kind, name, _ in members)}")
 
 
-def _part_to_json(table: Table, part: Part, base: Any) -> dict[str, Any]:
+def _part_to_json(table: Table, part: Part, base: Any, self_path: Any = None) -> dict[str, Any]:
     same: dict[tuple[str, str], dict[str, str]] = {}
     for members in _groups(part, table.columns).values():
         first_kind, first_name, first = members[0]
@@ -456,7 +456,7 @@ def _part_to_json(table: Table, part: Part, base: Any) -> dict[str, Any]:
             continue
         out = {}
         for name, spec in mapping.items():
-            entry = spec.to_json(base=base)
+            entry = spec.to_json(base=base, self_path=self_path)
             if (kind, name) in same:
                 entry["check"] = same[(kind, name)]
             out[name] = entry
@@ -467,7 +467,8 @@ def _part_to_json(table: Table, part: Part, base: Any) -> dict[str, Any]:
     return obj
 
 
-def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, confine: bool | str = False) -> Part:
+def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, confine: bool | str = False,
+                    self_path: Any = None) -> Part:
     _expect_object(obj, where, {"arrays", "status", "start", "startRow", "rowCount"})
     parsed: dict[tuple[str, str], ArraySpec] = {}
     pending: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
@@ -483,7 +484,7 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
                 _expect_object(check, f"{where}, {kind}[{name!r}]'s sameAs", {"kind", "column", "status"})
                 pending[(kind, name)] = (entry, check)
             else:
-                parsed[(kind, name)] = array_from_json(entry, base=base, confine=confine)
+                parsed[(kind, name)] = array_from_json(entry, base=base, self_path=self_path, confine=confine)
     for (kind, name), (entry, check) in pending.items():
         named = [(k, check[k]) for k in ("column", "status") if check.get(k) is not None]
         if len(named) != 1 or not isinstance(named[0][1], str):
@@ -494,7 +495,7 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names {target_kind}[{named[0][1]!r}], which must be "
                             "an array of the same part carrying a blocks check (no chains)")
         # Checked through the array it names: confine="checked" does not hold it.
-        spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base,
+        spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base, self_path=self_path,
                                confine=confine is True)
         if not isinstance(spec, CsvColumn) or not isinstance(target, CsvColumn):
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs shares a check between CSV columns only")
@@ -610,8 +611,10 @@ class RecordingSpec:
 
     # -- JSON
 
-    def to_json(self, *, base: str | os.PathLike[str] | None = None) -> dict[str, Any]:
-        """The JSON form, paths relative to `base` where they can be."""
+    def to_json(self, *, base: str | os.PathLike[str] | None = None,
+                self_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+        """The JSON form, paths relative to `base` where they can be; the
+        file `self_path` (the one the JSON is stored in) as `{"kind": "self"}`."""
         obj: dict[str, Any] = {"seriessource": VERSION, "kind": "recording", "id": self.id}
         if self.title is not None:
             obj["title"] = self.title
@@ -619,15 +622,16 @@ class RecordingSpec:
             obj["provenance"] = dict(self.provenance)
         if self.status_codes is not None:
             obj["statusCodes"] = [c.to_json() for c in self.status_codes]
-        obj["tables"] = [t.to_json(base=base) for t in self.tables]
+        obj["tables"] = [t.to_json(base=base, self_path=self_path) for t in self.tables]
         if self.signatures is not None:
             obj["signatures"] = [dict(s) for s in self.signatures]
         return obj
 
     @classmethod
     def from_json(cls, obj: Any, *, base: str | os.PathLike[str] | None = None,
-                  confine: bool | str = False) -> "RecordingSpec":
-        """Reads the JSON form; relative paths are taken from `base`. With
+                  confine: bool | str = False, self_path: str | os.PathLike[str] | None = None) -> "RecordingSpec":
+        """Reads the JSON form; relative paths are taken from `base`, and
+        `{"kind": "self"}` is `self_path`, the file holding the JSON. With
         `confine` (see `load`), every file lies within `base`."""
         _expect_object(obj, "a recording", {"seriessource", "kind", "id", "title", "provenance", "statusCodes",
                                             "tables", "signatures"})
@@ -642,7 +646,7 @@ class RecordingSpec:
             _expect_object(entry, "a table", {"name", "index", "columns", "parts", "firstPosition"})
             name = _required(entry, "name", str, "table")
             where = f"table {name!r}"
-            parts = [_part_from_json(p, entry, base, f"{where}, part {n}", confine)
+            parts = [_part_from_json(p, entry, base, f"{where}, part {n}", confine, self_path)
                      for n, p in enumerate(_optional(entry, "parts", list, where) or [])]
             tables.append(Table(name, index_from_json(entry.get("index")),
                                 [Column.from_json(c) for c in _required(entry, "columns", list, where)],
@@ -849,8 +853,10 @@ def _count_of(arrays: Mapping[tuple[str, str], ArraySpec], where: str) -> int:
 
 
 def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
-    """A saved spec or template, paths taken from its folder; or a
-    follower's state file, whose spec it gives (section 11.1).
+    """A saved spec or template, paths taken from its folder; a follower's
+    state file, whose spec it gives (section 11.1); or an HDF5 file
+    (`.h5`, `.hdf5`) holding its own spec, written by `RecordingWriter`
+    (section 12.1).
 
     `confine=True`, for a document from someone else, keeps every file it
     names within its folder: an absolute path, a network path, a scheme
@@ -861,6 +867,8 @@ def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
     array with block checks name a file anywhere."""
     check_confine(confine)
     path = os.path.abspath(os.fspath(path))
+    if os.path.splitext(path)[1].lower() in (".h5", ".hdf5"):
+        return _load_hdf5(path, confine)
     named = document_kind(path)  # before opening: a name that is not ours explodes at once
     try:
         with open(path, encoding="utf-8") as handle:
@@ -884,6 +892,31 @@ def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
 
         return _state_spec(obj, path, confine)
     return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine)
+
+
+def _load_hdf5(path: str, confine: bool | str) -> "RecordingSpec":
+    """The spec an HDF5 file holds as its dataset `/seriessource.json`."""
+    from .arrays import _h5py, _os_error
+
+    h5py = _h5py()
+    try:
+        with open(path, "rb"):  # a plain error for a file that is not there or cannot be read
+            pass
+        with h5py.File(path, "r") as handle:
+            dataset = handle.get("seriessource.json")
+            if not isinstance(dataset, h5py.Dataset) or dataset.shape != ():
+                raise SpecError(f"{path} holds no seriessource spec (/seriessource.json): it was not written by "
+                                "ss.RecordingWriter; describe it with ss.from_hdf5")
+            text = dataset[()]
+    except OSError as error:
+        if isinstance(error, (FileNotFoundError, PermissionError, IsADirectoryError)):
+            raise _os_error(path, error, "read") from error
+        raise SpecError(f"{path} is not an HDF5 file: {error}") from None
+    try:
+        obj = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text)
+    except ValueError as error:
+        raise SpecError(f"{path}'s /seriessource.json is not JSON: {error}") from None
+    return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine, self_path=path)
 
 
 __all__ = ["Column", "Columns", "Part", "RecordingSpec", "StatusCode", "Table", "VALID_INVALID", "load"]
