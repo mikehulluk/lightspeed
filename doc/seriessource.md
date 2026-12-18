@@ -91,7 +91,7 @@ input (decided 2026-12-18), never a format-specific source.
 - **Exact numbers.** Moments are ISO 8601 text to the nanosecond; steps and
   durations are a whole number, a fraction or a decimal with a unit (`"1 ms"`,
   `"1/3 s"`, `"0.001 s"`), read as exact fractions, never floats. Integers
-  that can exceed 2^53 (only `mtimeNs`) are written as strings.
+  that can exceed 2^53 (file times and inodes) are written as strings.
 - **Canonical form** for hashing: RFC 8785 (JSON Canonicalization Scheme),
   which fixes key order and number formatting across languages; with the rule
   above, every number in a spec is exact in it.
@@ -107,7 +107,7 @@ Every error is a `seriessource.Error`:
 | `SourceChangedError` | a file is not what the spec says (section 6) |
 | `SourceRewrittenError` (a `SourceChangedError`) | a template's promise was broken (section 11.2) |
 | `RowsLostError` | rows a follower had not reached were dropped (section 10) |
-| `FollowerBusyError`, `FollowerConflictError` | a follower's state is in use, or was changed by another process (section 11.1) |
+| `FollowerConflictError` | a follower's state was changed by another process (section 11.1) |
 
 ## 5. Level 1: `ArraySpec`
 
@@ -118,15 +118,17 @@ Every level-1 spec names a file:
 | Python | JSON | Meaning |
 |---|---|---|
 | `"run.h5"` or `ss.Path("run.h5")` | `{"kind": "path", "path": "run.h5"}` | a file on this computer |
-| `ss.Path("run.h5", sha256=..., size_bytes=...)` | `{"kind": "path", "path": "run.h5", "sha256": "...", "sizeBytes": 1048576}` | the same, checked whole |
 | `ss.Url("https://...", sha256=..., size_bytes=...)` | `{"kind": "url", "url": "https://...", "sha256": "...", "sizeBytes": 1048576}` | downloaded when needed; `sha256` and `sizeBytes` required |
 | `ss.SELF` | `{"kind": "self"}` | the file the spec is stored in (section 12.1) |
 
 - A URL must be `https`, with a host and no user name or password. A download
-  is kept only if it is exactly the declared bytes. Where it is kept, and
-  whose hosts are trusted, is the reader's setting (limelight keeps its
-  Allowed and Blocked hosts, section 15.3). A file not downloaded raises
-  `SourceMissingError`, which a viewer shows as "not downloaded".
+  is kept only if it is exactly the declared bytes, verified as it arrives,
+  in the reader's own download folder, which nothing else writes. Whose hosts
+  are trusted is the reader's setting (limelight keeps its Allowed and Blocked
+  hosts, section 15.3). A file not downloaded raises `SourceMissingError`,
+  which a viewer shows as "not downloaded".
+- A local file is checked by blocks (section 6), never by a whole-file hash,
+  which would mean reading the whole file at every open.
 - limelight's three locations are all `path` or `url` (section 15.2).
 
 ### 5.2 Kinds
@@ -136,24 +138,27 @@ Every level-1 spec names a file:
 | `hdf5` | `ss.Hdf5(file, "/x")` | `file`, `dataset`; *`column`* (of a 2-D dataset), *`field`* (of a compound dataset), *`labels`* (a dataset of label strings that integer codes index, for text and category columns), *`rows`*, *`check`* |
 | `npy` | `ss.Npy(file)` | `file`; *`rows`*, *`check`* |
 | `raw` | `ss.Raw(file, dtype="<f4")` | `file`, `dtype`; *`offset`* (bytes before the first value, default 0), *`stride`* (bytes from one value's start to the next's, default the item size), *`rows`*, *`check`* |
-| `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, and `column` (a header name) or `columnNumber` (from 0, for a file without a header); *`store`* (`float32` to parse numbers to float32 rather than float64), *`format`*, *`bytes`*, *`check`* |
+| `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, and `column` (a header name) or `columnNumber` (from 0, for a file without a header); *`format`*, *`bytes`*, *`check`* |
 
 An array in memory is not a spec: write it with `RecordingWriter` (section 12)
-first, or give it straight to a library that takes arrays.
+first.
 
-- **`rows: [start, end]`** takes those rows; left out, all of them.
+- **`rows: [start, end]`** takes those rows. Rows past the array's length
+  raise. Left out, all of them.
 - **A raw file** holds `(size − offset + stride − itemsize) // stride` values
   (none if that is negative); `stride` less than the item size raises. A last
   value whose bytes are not all there is not a row.
 - **`bytes: [start, end]`** (CSV) takes the records in that byte range. `start`
-  is the end of the header, or the end of a block in the array's check
-  (section 6.1); any other `start` is confirmed by parsing from the header,
-  since a line end inside quotes is not a record boundary. `end` is just after
-  a record's line end. A range that is not on record boundaries raises.
+  is the end of the header or the start of a block (section 6.1); `end` is just
+  after a record's line end, and every block boundary is one. Any other range
+  raises.
 - **Without `bytes`**, a CSV is read from the end of its header to the end of
   the file. A last record without its line end is a row, except while a
   template with `updates: "append"` is scanning it (section 9). This is the
   only rule for it.
+- **The extent.** An array with `rows` or `bytes` has a fixed extent: rows
+  added to its file after that end are not part of it (section 6.3).
+  `checked()`, scans and `RecordingWriter` always write the extent.
 - **A column's type** is the level-2 column's `dtype` (section 7.1), not given
   again here.
 
@@ -200,68 +205,69 @@ name is asked for. A record with fewer fields than the header raises.
 A check says what an array held when the spec was made. Requirement 2 rests
 on them.
 
-### 6.1 Kinds
+### 6.1 Blocks
 
-| Check | On | JSON | Verified |
-|---|---|---|---|
-| blocks | the array | `"check": {"kind": "blocks", ...}` | each block, every time it is read |
-| whole file | the `file` | `"sha256"` and `"sizeBytes"` on a `path` or `url` | at open (a `path`) or at download (a `url`) |
-| none | | (left out) | only against changes while open (6.3) |
-
-**Blocks** are fixed: block k holds the array's rows `65536·k` to
-`65536·(k+1)`, counted from the first row of the file's data (not of a
-`rows` or `bytes` range, so every range of one file shares one set of
-blocks). The last block may be shorter; while a file grows it is
-re-hashed as rows arrive, and earlier blocks never change. Blocks are never
-joined or regrouped, so the same data always has the same blocks, however it
-was read or scanned.
+A checked array has a `blocks` check. Block k holds the array's rows
+`65536·k` to `65536·(k+1)`, counted from the first row of the file's data (not
+of a `rows` or `bytes` range, so every range of one file shares one set of
+blocks). The last block may be shorter; while a file grows it is re-hashed as
+rows arrive, and earlier blocks never change. Blocks are never joined or
+regrouped, so the same data always has the same blocks, however it was read
+or scanned.
 
 ```json
 "check": {"kind": "blocks",
-          "header": "3f2a…",
-          "blocks": [{"end": 1478912, "rows": 65536, "sha256": "9e1f…"},
-                     {"end": 2957120, "rows": 65536, "sha256": "c07b…"}]}
+          "dtype": "<f4",
+          "firstBlock": 0, "firstStart": 0,
+          "blocks": [{"end": 65536, "rows": 65536, "sha256": "9e1f…"},
+                     {"end": 131072, "rows": 65536, "sha256": "c07b…"}]}
 ```
 
-- **`end`** is where the block ends: a byte offset (CSV, raw) or a row (HDF5,
-  `.npy`). For CSV, this makes the blocks a row index (6.4).
+- **`blocks`** lists every block the array's extent overlaps, whole, starting
+  at block number `firstBlock`, which begins at `firstStart`.
+- **`end`** and `firstStart` are rows for binary files (`hdf5`, `npy`, `raw`)
+  and byte offsets for CSV, where they make the blocks a row index (6.4).
 - **`sha256`** of a CSV block is over the bytes of its records. Of a binary
-  block, over its **values**: each as little-endian bytes of its stored type
+  block, over its **values**, each as little-endian bytes of the stored type
   (`raw` with a `stride` hashes only its own values; booleans one byte each;
-  strings UTF-8, each after its length as 4 little-endian bytes). So
-  compression, chunking and byte order do not change a check.
+  strings UTF-8, each after its length as 4 little-endian bytes, with a
+  fixed-length HDF5 string's trailing NULs removed first). So compression,
+  chunking and byte order do not change a check.
+- **`dtype`** (binary): the stored type, as a numpy type string; a file whose
+  dataset now has another type raises, even if its bytes hash the same.
 - **`header`** (CSV): SHA-256 of the bytes before the first record. **`labels`**
   (HDF5 text and category columns): SHA-256 of the label strings, hashed as
   above.
-- A check on a range lists every block the range overlaps, whole.
-- Size: about 100 bytes a block, 1.5 KB per million rows of a column.
+- **Shared checks.** CSV columns of one part that come from the same file and
+  range share their blocks: the first carries the check and the others say
+  `"check": {"kind": "sameAs", "column": "x"}`.
+- **Size:** about 100 bytes a block, 1.5 KB per million rows of a file.
 
 ### 6.2 When checks are verified
 
-- **Blocks:** every block, every time it is read, before any of its values are
-  given out. Reading a few rows reads and checks their block (65,536 rows), not
-  the whole array. A block that does not match raises `SourceChangedError`.
-- **Whole file, `path`:** hashed in full at every open. There is no cache keyed
-  by size and modification time, because a file rewritten with its time kept
-  (`rsync -t`, `touch -r`) would pass it. For large files, use blocks:
-  `spec.checked()` adds them.
-- **Whole file, `url`:** at download, into the reader's own download folder,
-  which nothing else writes.
+Every block, every time it is read, before any of its values are given out.
+Reading a few rows reads and checks their block (65,536 rows), not the whole
+array. A block that does not match raises `SourceChangedError`.
 
 So a checked spec gives its values or raises: there is no moment at which a
 changed byte is handed out.
 
 ### 6.3 Every open, and without a check
 
-Every file, checked or not, has its size, modification time and inode
-recorded when it is opened; any later read raises `SourceChangedError` if
-they have changed (for a file a template is following with `"append"`, only
-a shrinking size raises).
+Every file has its size, modification time, change time (`ctime`, which
+`touch -r` and `rsync -t` cannot set) and inode recorded when it is opened,
+**before** any hashing, and compared again once the file is open and before
+each read:
 
-Without a check, that is all: two opens can give different values. It is
+- **An array with an extent** (`rows` or `bytes`, section 5.2): its file may
+  grow; it raises if the file shrinks below the extent's end or is replaced
+  (another inode).
+- **An array without an extent**: any change raises.
+
+Without a check, that is all: two opens can give different values, so it is
 meant for files that are finished. `spec.checked()` reads the files once and
-returns the spec with block checks added. A spec that is signed, or made by a
-scan or by `RecordingWriter`, always has block checks.
+returns the spec with block checks and extents. Specs made by a scan or by
+`RecordingWriter` always have them; a signed spec must.
 
 ### 6.4 The blocks are also the CSV row index
 
@@ -282,9 +288,10 @@ with force.open() as array:          # an ArraySource
 
 `ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) and
 `StatusMap` move here from lightspeed, which re-exports them; their h5py
-import becomes lazy (h5py is an extra). Identity is a separate protocol,
-`IdentifiedArray` (`identity()`), so existing `isinstance(x, ArraySource)`
-checks keep passing.
+import becomes lazy (h5py is an extra). A text, category or calendar-period
+column's `dtype` is its integer codes' type, and `labels()` gives the strings.
+Identity is a separate protocol, `IdentifiedArray` (`identity()`), so
+existing `isinstance(x, ArraySource)` checks keep passing.
 
 ## 7. Level 2: `RecordingSpec`
 
@@ -326,8 +333,9 @@ has two tables.
 **A part** is consecutive rows of every column of its table: `arrays` maps
 each column to a level-1 spec (every column must be given, and all must have
 the same number of rows, or opening raises), `status` (optional) maps a
-column to a level-1 spec of integer codes as long as it, `rowCount` (optional,
-written by a scan) and `start` (optional, section 7.3). A part whose columns
+column to a level-1 spec of integer codes as long as it (section 7.6),
+`rowCount` (optional, written by a scan), and `start` and `startRow`
+(optional, section 7.3). A part whose columns
 come from several files is allowed: the arrays name their own files.
 
 ### 7.2 Time: `start`, `step` and `column`
@@ -381,8 +389,8 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
   runs from local midnight to local midnight (23 or 25 hours on clock-change
   days). Without it, a calendar index is only dates: drawing and comparing by
   date work, and anything that needs the moment a period starts (a UTC axis,
-  data with clock times, `EveryCalendar` rollover) raises, asking for a time
-  zone, rather than assuming UTC.
+  data with clock times) raises, asking for a time zone, rather than assuming
+  UTC.
 - **`gapOver`** (irregularTime, from limelight's planned SES-C2): a duration
   (`"5 s"`); a longer step between rows is drawn as a gap, not a line.
 - Values of a time or calendar column must not decrease, within a part or from
@@ -391,26 +399,33 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
 
 ### 7.3 Parts and time
 
-A part may give **its own `start`**: its rows begin there, with the table's
-step or unit. That is how a recording restarts, a second file begins at its
-own moment, or a pause becomes a gap:
+For regular indexes (`regularTime`, `regularCalendar`, `regularInt`,
+`regularFloat`), a part's row n is at
 
-```json
-"parts": [{"start": "2026-12-18T09:00:00Z", "arrays": {...}},
-          {"start": "2026-12-18T10:06:40Z", "arrays": {...}}]
+```text
+start + (startRow + n) × step
 ```
 
-- A part without a `start` begins where the previous part ends (one `step`
-  after its last row); a first part without one begins at the table's
-  `start`. This is for writing specs by hand.
-- **Every spec seriessource makes** (by `scan`, `after`, `checked()` or
-  `RecordingWriter`) gives every part its `start`, so no part's time depends
-  on another part: dropping or slicing parts never moves a row in time.
-- `start` on a part is allowed for `regularTime`, `regularCalendar`,
-  `regularInt`, `regularFloat`, and `irregularTime` over a numeric column
-  (where it is what the column counts from). For other kinds it raises: a
-  `datetime` or calendar column already says when each row is.
-- A part that begins before the previous part's last row raises.
+where `start` is the part's own (default: the table's) and `startRow` the
+part's (default 0). Nothing depends on another part, so dropping or slicing
+parts never moves a row, and every time is exact, whatever the step: a part
+that begins at row 100,000 of a 44.1 kHz recording says `"startRow": 100000`,
+not a rounded moment.
+
+```text
+"parts": [{"arrays": {...}},                                      // 09:00:00, rows 0…
+          {"startRow": 3600000, "arrays": {...}},                  // straight after
+          {"start": "2026-12-18T10:06:40Z", "arrays": {...}}]      // after a pause
+```
+
+- A part with neither begins at the table's `start`, row 0: so a second part
+  must say where it is, or it overlaps the first, which raises. Parts may not
+  overlap.
+- Scans and `after()` keep each file's `start` and set `startRow`; a new start
+  is written only where the data has one (a writer's rolled file, section
+  12.5).
+- Irregular indexes take every time from their column: their parts have no
+  `start` or `startRow`, and give them raises.
 
 Rows also have a **position**: their number counting through the table's
 parts, from the table's `firstPosition` (default 0). Positions say only how
@@ -444,30 +459,80 @@ in one pass (requirement 4).
 
 Two digests over RFC 8785 canonical JSON:
 
-- **`dataSha256`**: what values depend on: each table's index and its parts'
-  starts, column names and dtypes, and for each array its kind, what it
-  selects (dataset, column, field, CSV column and format), its rows within
-  the file's data, and its content:
-  - with blocks: the `sha256` and `rows` of the blocks it overlaps (and
-    `header`, `labels`);
-  - with only a whole-file check: the file's `sha256`. The same data checked
-    by blocks has another identity, as converted data does (decided
-    2026-12-18);
-  - unchecked: its resolved path, size, modification time and inode, so it has
-    an identity only on this computer and only until the file is touched.
+- **`dataSha256`**: everything values depend on, in a normalised form
+  (defaults filled in, durations as reduced fractions of a second, moments as
+  nanoseconds): each table's index, its parts' `start` and `startRow`, column
+  names, dtypes and `nullable`, status codes and their meanings, and for each
+  array its kind, what it selects (dataset, column, field, CSV column and
+  format), its rows within the file's data, and its content:
+  - checked: the `dtype`, `header`, `labels` and the `rows` and `sha256` of the
+    blocks it overlaps;
+  - a `url`: the file's `sha256`;
+  - unchecked: its resolved path, size, modification time, change time and
+    inode, so it has an identity only on this computer and only until the file
+    is touched.
 
-  Never file paths (of checked files), URLs, byte offsets or `id`, `title`,
-  labels, units, descriptions, provenance, status labels, markers, colours or
+  Never paths of checked files, URLs, byte offsets, `id`, `title`, labels,
+  units, descriptions, provenance, status labels, markers, colours or
   signatures (decided 2026-12-18): copying, moving or renaming a file, or
-  correcting a unit, does not make a cache stale.
+  correcting a unit, does not make a cache stale. The same data checked
+  another way, or converted, is a new source (decided 2026-12-18).
 - **`contentSha256`**: the whole spec.
 
 **Signatures** (limelight's Ed25519 `DocumentSignature`, its digest field
 renamed `dataSha256`) sign `dataSha256`. A spec can be signed only if every
-array has a block or whole-file check, so a signature covers the data
-without the signer re-reading it, and a reader verifies it without
-downloading anything. limelight v1 signatures, which sign a file's SHA-256,
-do not carry over.
+array is checked or a `url`, so a signature covers the data without the
+signer re-reading it, and a reader verifies it without downloading anything.
+limelight v1 signatures, which sign a file's SHA-256, do not carry over.
+
+### 7.6 Status: valid and invalid rows
+
+A column may carry a status code per row, saying whether that row is good.
+The recording lists its codes once in `statusCodes`, each with a `meaning`:
+
+- `valid`: a good row;
+- `skip`: ignore the row, without marking it missing;
+- `absent`: missing. Each `absent` code may have its own `label`, `marker`
+  and `color` ("sensor dropout", "saturated"); at most 30.
+
+A part's `status` maps a column to an integer array of codes as long as it,
+read and checked like any other array. A NaN in a `valid` row of a `double`
+column is missing too. A code not in `statusCodes` raises when read.
+
+**Without codes given**, helpers and the writer use the pair
+`ss.VALID_INVALID`: `0` valid, `1` absent ("invalid").
+
+### 7.7 Making specs: helpers
+
+One function per kind of file, each giving an ordinary `RecordingSpec`
+(decided 2026-12-18):
+
+```python
+spec = ss.load("trial-07.recording.json")      # a saved spec
+spec = ss.load("run.h5")                       # a file holding its own spec (RecordingWriter output)
+
+spec = ss.hdf5("big.h5", "/y", step="1 ms")
+spec = ss.hdf5("run.h5", ["/x", "/force"], step="1 ms", start="2026-12-18T09:00:00Z",
+               status={"/force": "/force_status"})
+spec = ss.npy("y.npy", step="1 ms")
+spec = ss.raw("dump.bin", dtype="<f4", step="20 us")
+spec = ss.csv("trial-07.csv", time="Time (s)")
+spec = ss.csv("trial-07.csv", time="Time (s)", columns=["Force (N)", "State"],
+              types={"State": "category"}, status={"Force (N)": "Force OK"})
+```
+
+- **Time:** `step=` (with `start=`, default `"0 s"`) for evenly spaced rows;
+  `time=` a column of times (with `unit=` and `start=` if it holds numbers);
+  neither for plain row numbers. Both raise.
+- **Column names** come from the data: a dataset's last name (`/force` is
+  `force`) or the CSV header. `names=` renames, `units=` adds units.
+- **CSV** reads every column (or `columns=`) in one pass, as numbers unless
+  `types=` says otherwise. Types are never guessed: a cell that does not parse
+  raises, naming the line.
+- **Status:** `status=` maps a column to the dataset or CSV column of its codes,
+  and `codes=` lists what they mean (default `ss.VALID_INVALID`).
+- Helpers describe files as they are and write nothing; `spec.checked()`
+  freezes a spec with block checks, and `spec.save(path)` writes its JSON.
 
 ## 8. Level 3: `RecordingSpecTemplate`
 
@@ -487,22 +552,26 @@ A template is a `RecordingSpec` whose parts are made by a rule:
 ```
 
 - **`files`**: a `glob` (`*`, `?`, `**`), read in name order, numbers in names
-  compared as numbers (`run-9.csv` before `run-10.csv`).
+  compared as numbers (`run-9.csv` before `run-10.csv`). Names starting with
+  `.` never match: they are temporary files (section 12.1).
 - **`part`**: one level-2 part, with placeholders in file paths: `{file}` (the
   matched file), `{stem}` (its name without the extension) and `{dir}` (its
   folder). So `"{dir}/{stem}.status.csv"` pairs each log with a file beside it.
   Python: `ss.FILE`, `ss.STEM`, `ss.DIR`.
-- **`"part": {"kind": "fromFile"}`**: each matched file holds its own spec
-  (written by `RecordingWriter`, section 12.1), and that spec's parts, with
-  their starts and checks, are used as they are. This is how a template reads
-  a writer's rolled files (section 12.5).
+- **`partsFromFiles: true`**, in place of `tables[].part`: each matched file
+  holds its own spec (written by `RecordingWriter`; for CSV output the glob
+  matches the `*.recording.json` beside each file), and that spec's parts,
+  with their starts and checks, are used as they are. Its `{"kind": "self"}`
+  files become the matched file's path. A file whose tables, columns or index
+  differ from the template's raises. This is how a template reads a writer's
+  rolled files (section 12.5).
 - **`updates`**: section 11.2. Default `"none"`.
 - **`drop`** (optional): `"oldest"` lets a logger delete its oldest files
-  (section 11.2).
+  (section 10).
 - **`templateSha256`**: the digest of the template, as `dataSha256` is of a spec
   (without `id`, titles, labels or units). A follower's state records it.
 
-Every spec a template makes has block checks.
+Every spec a template makes has block checks and extents.
 
 ## 9. Scanning
 
@@ -514,31 +583,37 @@ spec = template.scan(since=previous)      # incremental: previous, plus what is 
 `scan` is a pure function of the template, the files and `previous`. It
 writes nothing. For each file, in order:
 
-- **A new file** gives a new part, with all its rows, its `start` and its
-  blocks.
+- **A new file** gives a new part, with all its rows, its `startRow` (or its
+  own `start`, from its own spec) and its blocks. A CSV whose header line is
+  not complete yet is left for the next scan; if a newer file exists by then,
+  it raises.
 - **A file that grew** (`updates: "append"`) extends **its own part**: its
-  `bytes` (or `rows`) end moves on, its last, short block is re-hashed, and new
-  blocks are added. One file is one part, however often it is scanned, so a log
-  followed every second makes one part, not 86,400 a day.
+  extent moves on, its last, short block is re-hashed, and new blocks are
+  added. One file is one part, however often it is scanned, so a log followed
+  every second makes one part, not 86,400 a day.
+- **A part's row count** is the least of its columns' (a raw file caught in
+  the middle of a record has one more `x` than `y`); the rest waits for the
+  next scan.
 - **A last record without its line end** (`updates: "append"` only) is left for
   the next scan, unless a newer file exists (the logger has moved on), when it
   is a row.
 - A CSV scan reads every new byte to find record ends, so its block hashes
   cost nothing more.
 
-Scanning incrementally, in any number of steps, gives the same spec as one
-scan from scratch: blocks are fixed (section 6.1) and starts are explicit
-(section 7.3). Tests check this (section 16, step 4).
+Without `drop`, scanning incrementally, in any number of steps, gives the
+same spec as one scan from scratch: blocks are fixed (section 6.1) and times
+explicit (section 7.3). Tests check this (section 16, step 4).
 
 **What `scan(since=previous)` checks first**, by `updates`:
 
-- `"append"`: each file still exists, is at least as long as `previous`
-  covers, and its last full block still hashes the same. A change further
-  back is caught when that block is next read (section 6.2).
+- `"append"` and `"none"`: each file `previous` names still exists, is not
+  replaced, is at least as long as `previous` covers, and its header and the
+  last block `previous` holds for it, over the rows `previous` had, still hash
+  the same. So a rewrite anywhere in the part a scan is about to extend is
+  caught; a change further back is caught when that block is next read
+  (section 6.2). Under `"none"`, anything that grew or appeared also raises.
 - `"replace"`: every block of every file is re-hashed. Any difference, however
   small and wherever it is, gives a fresh spec (section 11.2).
-- `"none"`: as for `"append"`, and anything new raises. A change further back
-  raises when it is read.
 
 ## 10. Comparing specs: `after`
 
@@ -550,13 +625,14 @@ new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous
   full block both hold must have the same hash, which is compared without
   reading (a last, short block may have grown). Otherwise it raises
   `SourceRewrittenError`.
-- The result's parts have explicit starts and its tables a `firstPosition`, so
-  read on its own it gives the same times and positions as within `spec`.
-- **Dropped rows:** if `spec` no longer holds rows at the start that `previous`
-  held (`drop: "oldest"`), `after` still works, since positions are kept
-  (section 7.3). If rows that `previous` had **not** reached were dropped, it
-  raises `RowsLostError`: a follower that fell behind is told, not left to
-  skip rows silently.
+- The result's parts keep their `start` and have `startRow` and extents moved
+  on, and its tables a `firstPosition`, so read on its own it gives the same
+  times and positions as within `spec`.
+- **Dropped files** (`drop: "oldest"`): the scan raises `RowsLostError` unless
+  the last file `previous` read still exists, with every row `previous` had of
+  it. So a script that falls so far behind that the logger deleted files it
+  never read is told, not left to skip rows silently. Files before that one
+  may be gone; positions are kept (section 7.3).
 
 ## 11. Following
 
@@ -587,11 +663,10 @@ at `path`, to a temporary name and renamed.
 - **To start again, delete the output and its state together.**
   `new.from_scratch` and `new.reason` say why a read starts from scratch:
   `"first"` (no state file), `"replaced"` (`updates: "replace"` and the files
-  changed), or `"asked"` (`follow(..., from_scratch=True)`).
-  `follow(..., expect_state=True)` raises rather than start from scratch when
-  the state file is missing, for output that must not be rebuilt by accident.
+  changed; `new.spec` is then the whole scanned spec, not `after`), or
+  `"asked"` (`follow(..., from_scratch=True)`).
 - **The same script, run twice at once**, uses the same path: the second waits
-  for the lock, or with `wait=False` raises `FollowerBusyError`.
+  for the lock.
 - **Lost updates are checked, not only locked against.** Saving checks that the
   state file still has the `version` that was loaded, and raises
   `FollowerConflictError` otherwise. This catches a second process where locks
@@ -618,8 +693,8 @@ Decided 2026-12-17.
 
 | `updates` | Files may | A scan with `since` |
 |---|---|---|
-| `"none"` (default) | not change | raises `SourceChangedError` if anything changed or appeared |
-| `"append"` | grow at the end; new files may appear after the last one | extends parts and adds new ones: **incremental** |
+| `"none"` (default) | not change | raises `SourceChangedError` if anything grew or appeared, or the checks of section 9 fail; other changes raise when read |
+| `"append"` | new files may appear after the last one; CSV and raw files may grow at the end | extends parts and adds new ones: **incremental** |
 | `"replace"` | change in any way | re-hashes every block, and gives a fresh spec when anything changed: **from scratch** |
 
 Under `"append"`, these raise `SourceRewrittenError`, naming the file: a file
@@ -641,6 +716,7 @@ with ss.RecordingWriter("results/run.h5") as out:          # one HDF5 file
     out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
               columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
     out.write("t", {"x": xs, "force": forces})              # call as often as data arrives
+    # out.write("t", {...}, status={"force": codes})        # codes per row (section 7.6)
 spec = out.spec                                             # checked; also stored inside run.h5
 ```
 
@@ -648,13 +724,16 @@ spec = out.spec                                             # checked; also stor
   block whatever the size. The block checks (section 6) are computed on the
   way, so the spec is checked at no extra cost.
 - **A file appears only when complete.** It is written under a temporary name
-  and renamed on `close()`; a reader never sees half a file.
-- **A crash** leaves no file and no spec: the temporary file is removed when
-  the writer is next run in that folder, or by hand.
+  starting with `.` (which no template matches) and renamed on `close()`; a
+  reader never sees half a file.
+- **A crash** leaves no file and no spec. A writer holds a lock on its
+  temporary file while writing; a temporary file nobody holds a lock on is
+  left by a crash, and the next writer in that folder removes it. A writer
+  running at the same time is never disturbed.
 - **The spec travels with the data.** In an HDF5 file it is stored inside, as
   the dataset `/seriessource.json` (a dataset, because HDF5 attributes are
   limited to 64 KB and a checked spec can be larger), naming its own file as
-  `{"kind": "self"}`, so the file can be renamed; `ss.open("run.h5")` reads it.
+  `{"kind": "self"}`, so the file can be renamed; `ss.load("run.h5")` reads it.
   For CSV it is written beside the data as `run.recording.json`.
 
 ### 12.2 Options
@@ -662,8 +741,9 @@ spec = out.spec                                             # checked; also stor
 | Option | Values | Default |
 |---|---|---|
 | `format` | `"hdf5"`, `"csv"` | from the file name; `"hdf5"` for a folder |
-| `rollover` | none, `ss.EveryRows(n)`, `ss.Every("1 h")` (of data time), `ss.EveryCalendar("day", time_zone=...)` | none: one file |
-| `name` | a pattern for rolled files: `"run-{n:06d}"`, `"run-{start:%Y%m%d-%H%M%S}"` | `"{stem}-{n:06d}"` |
+| `rollover` | none, `ss.EveryRows(n)`, `ss.Every("1 h")` (of data time) | none: one file |
+| `name` | a pattern for rolled files, numbered: `"run-{n:06d}"` | `"{stem}-{n:06d}"` |
+| `status` | `codes=` for status columns (section 7.6) | `ss.VALID_INVALID` |
 | `hdf5` | `ss.Hdf5Options(compression="gzip", level=4)` | no compression (decided 2026-12-18) |
 | `csv` | `ss.CsvOptions(...)`, 12.4 | comma-separated, UTF-8, `.` decimals, a header, numbers exact (decided 2026-12-18) |
 | `sign` | signers, as limelight's | none |
@@ -695,7 +775,7 @@ under the header (`unitsRow=True`, read back as `skipAfterHeader: 1`).
 | Column | Written as | Read back |
 |---|---|---|
 | `double` stored as `float64` | the shortest text that reads back to the same float64 (`repr`), as limelight writes now | exactly |
-| `double` stored as `float32` | the shortest text for the float32 value; the spec's array says `"store": "float32"` | exactly, parsed to float32 |
+| `double` stored as `float32` | the shortest text that reads back, as float64, to the float32 value widened | exactly (as float64) |
 | NaN | the `missing` text (empty) | NaN |
 | ±infinity | `inf` / `-inf` | ±infinity |
 | `integer`, `natural` | digits | exactly |
@@ -711,24 +791,23 @@ There is no option to round: output is always exact.
 With `rollover`, the writer writes a series of files, each finished and
 renamed into place when the next begins, and each holding its own spec with
 its own `start`. `out.template` is the `RecordingSpecTemplate` that reads them
-all (a glob of the names, with `"part": {"kind": "fromFile"}`), so each file
+all (a glob of the names, with `partsFromFiles`, and `updates: "append"`), so each file
 places itself in time, and a writer stopped and started again leaves a gap,
 not a join. Another process follows the output as it follows a logger's
 (section 11):
 
 ```python
-with ss.RecordingWriter("results/rig/", rollover=ss.Every("1 h"), name="rig-{start:%Y%m%d-%H}") as out:
+with ss.RecordingWriter("results/rig/", rollover=ss.Every("1 h"), name="rig-{n:06d}") as out:
     out.table(...)
     while running:
         out.write("t", read_sensors())
 out.template.save("results/rig.template.json")
 ```
 
-- Rolling by data time (`Every`, `EveryCalendar`) cuts files at row times, so
-  the same data always rolls the same way. `EveryCalendar("day")` needs a time
-  zone to say when a day starts (section 7.2).
-- Names must sort in time order (`{n:06d}` or a date), because a template reads
-  files in name order. A writer started in a folder that already has files
+- Rolling by data time (`Every`) cuts files at row times, so the same data
+  always rolls the same way.
+- Names are numbered, so they sort in time order, as a template reads them. A
+  writer started in a folder that already has files
   continues `n` after the highest, and raises rather than overwrite a name.
 - `RollingWriter` (kept 2026-12-17) is this writer with `rollover` set.
 
@@ -752,13 +831,19 @@ left until a measurement shows the need (review, 2026-12-18).
   rounds:** its anchors are whole microseconds (`TimeAnchor` is a `datetime`,
   saved as `utc_us`), so a `start` with a part of a microsecond raises; its
   `IrregularGrid` needs strictly increasing times, so equal times raise.
-  Steps are read to the float `RegularGrid.dt` holds.
+  Steps are read to the float its `RegularGrid` holds, and a part's
+  `startRow × step` becomes the grid's start offset.
 - `save()` writes a float `dt` as the shortest decimal that reads back to the
   same float (`"0.001 s"`), which is exact as text (section 4.1), so a saved
   grid reads back to the same float.
 - Reanchoring (`reanchor_timebase()`) is a way of viewing times, not data: a
   reanchored series is saved from its real start, and reanchored again after
   it is read (decided 2026-12-18).
+- **Status** (decided 2026-12-18): a `TimeSeriesSegment` gets an optional
+  status, its rows' codes and what they mean (section 7.6); without one, every
+  row is valid. Invalid rows stay in the segment as values, marked, so
+  operations can see, count or exclude them; how each operation treats them
+  is timeseries.basis' own design, to be settled when it is built.
 - Its own HDF5 files still open: reading one makes a `RecordingSpec` of `hdf5`
   arrays. `open_dataset()` is replaced by a one-part spec.
 - It reads rows in any order (`sosfiltfilt` reads the end first;
@@ -774,19 +859,22 @@ left until a measurement shows the need (review, 2026-12-18).
 ### 13.2 lightspeed
 
 - `plot_series(ax, spec, column="force", axis=...)` and `SeriesView(spec,
-  column)`: lightspeed opens the spec, builds a pyramid per part's array from
+  column)`: `column` may be left out when the spec has one column, and
+  raises, naming them, when it has several. lightspeed opens the spec, builds a pyramid per part's array from
   its `ArraySource`, keyed by the array's identity (its block hashes when
   checked), and places each part as a `SeriesPiece` (on the unmerged
   `series-pieces` branch) from its index. `axis` says
   how index values map to x (relative units, UTC days, calendar ordinals), as
   limelight's `time_axis_affine` does now; calendar indexes work for any file.
+- Status codes are drawn as today, through `StatusMap`.
 - `SourceSpec`, `build_or_get_cache(spec)`, `SeriesView(handle, spec)` and
   `ZoomSync` stay as thin wrappers that make a one-column `RecordingSpec`.
 - Keying caches by identity changes the memo key, which cache-format.md defines
   across implementations: a memo version 2 and a cache-format note.
 - The chunk size of its pyramids is lightspeed's setting, not part of the
   spec; limelight's `largeSeriesChunkSize` goes (section 15.1).
-- `write_series` becomes a call to `RecordingWriter`.
+- `write_series` goes: writing is `RecordingWriter`, then plotting is
+  `plot_series` (decided 2026-12-18: two steps).
 
 ### 13.3 lightspeed, files that grow
 
@@ -804,26 +892,32 @@ Section 15.
 
 All proposed API; none of it runs yet.
 
-**1. Plot one HDF5 dataset.**
+**1. Plot 100 million samples.**
+
+Already in a file:
 
 ```python
-spec = ss.RecordingSpec.one_column("force", ss.Hdf5("/data/run.h5", "/force"),
-                                   index=ss.RegularTime(start="0 s", step="1 ms"))
-lightspeed.plot_series(ax, spec, column="force")
+lightspeed.plot_series(ax, ss.hdf5("big.h5", "/y", step="1 ms"))
 ```
+
+In memory: write them, then plot.
+
+```python
+with ss.RecordingWriter("big.h5") as out:
+    out.table("t", time=ss.RegularTime(start="0 s", step="1 ms"), columns=[ss.Column("y", "double")])
+    out.write("t", {"y": y})
+lightspeed.plot_series(ax, out.spec)
+```
+
+The first plot builds lightspeed's pyramid; zooming then reads only what is
+on screen.
 
 **2. Several columns of a finished CSV, in one pass, nothing written.**
 
 ```python
-log = "trial-07.csv"
-spec = ss.RecordingSpec(id="trial-07", tables=[ss.Table(
-    "t",
-    index=ss.IrregularTime(column="time", unit="s", start="2026-12-18T09:00:00Z"),
-    columns=[ss.Column("time", "double", unit="s"), ss.Column("x", "double", unit="mm"),
-             ss.Column("force", "double", unit="N"), ss.Column("state", "category")],
-    parts=[ss.Part(arrays={"time": ss.CsvColumn(log, "Time (s)"), "x": ss.CsvColumn(log, "Position (mm)"),
-                           "force": ss.CsvColumn(log, "Force (N)"), "state": ss.CsvColumn(log, "State")})],
-)])
+spec = ss.csv("trial-07.csv", time="Time (s)", start="2026-12-18T09:00:00Z",
+              names={"Time (s)": "time", "Position (mm)": "x", "Force (N)": "force", "State": "state"},
+              types={"State": "category"}, units={"x": "mm", "force": "N"})
 with ts.Recording.open(spec) as rec:
     running = (rec["state"] == "RUN").windows()
     print(rec["force"].per_window(running).mean())
@@ -889,15 +983,15 @@ and blocks extended (109 full blocks and one of 56,576 rows: the same blocks a
 single scan would give):
 
 ```json
-"parts": [{"rowCount": 7200000, "start": "2026-12-18T09:00:00Z",
+"parts": [{"rowCount": 7200000,
   "arrays": {"x": {"kind": "csv", "file": {"kind": "path", "path": "/data/rig/run.csv"}, "column": "Position (mm)",
                    "bytes": [33, 162470001],
-                   "check": {"kind": "blocks", "header": "5c1d…",
+                   "check": {"kind": "blocks", "header": "5c1d…", "firstBlock": 0, "firstStart": 33,
                              "blocks": [{"end": 1478912, "rows": 65536, "sha256": "9e1f…"},
                                         "… 108 more full blocks …",
                                         {"end": 162470001, "rows": 56576, "sha256": "41ac…"}]}},
              "force": {"kind": "csv", "file": {"kind": "path", "path": "/data/rig/run.csv"}, "column": "Force (N)",
-                       "bytes": [33, 162470001], "check": {"kind": "blocks", "blocks": ["…the same…"]}}}}]
+                       "bytes": [33, 162470001], "check": {"kind": "sameAs", "column": "x"}}}}]
 ```
 
 **7. A logger's new files, each starting at its own moment.**
@@ -974,7 +1068,7 @@ internals may change completely, and its examples are updated with it.
 | `HdfArrayBinding`, `HdfStatusBinding` | `hdf5` arrays in `arrays` and `status` |
 | `StatusCode`, `StatusMeaning`, `StatusMarker` | `statusCodes`, unchanged fields |
 | `path` + `local : Optional LocalFile` + `remote : Optional RemoteFile` | `file`: `path` (bundled: inside the package; local: outside it) or `url` |
-| `fileFingerprints` (`sha256Prefix8`, never checked) | full `sha256` on the file, or blocks; verified on read |
+| `fileFingerprints` (`sha256Prefix8`, never checked) | block checks, verified on every read; `sha256` for `url` files |
 | `header : Bool` (ignored by the app) | `format.header`, honoured |
 | `largeSeriesChunkSize` | goes: lightspeed's setting (section 13.2) |
 | `SourceProvenance`, `DocumentSignature` | `provenance`, `signatures` (signing `dataSha256`; old signatures do not carry over) |
@@ -993,7 +1087,7 @@ rebuild them, as language-v2.md plans: there is no migration (decided
 
 - **Bundled** files are `path`s inside the package; **local** files are `path`s
   outside it, allowed only in a package opened under a `.local` name, never a
-  network path, only a regular file, and always with `sha256` and `sizeBytes`
+  network path, only a regular file, and always with block checks
   (limelight's local-path rules, applied by limelight when it reads a spec);
   **remote** files are `url`s. `LL bundle`, saving a figure and writing a
   dataset package copy the files a spec names, as today. **Every array must
@@ -1067,8 +1161,8 @@ lightspeed/
   doc/seriessource-format.md                  the JSON forms, specified
 ```
 
-1. **Level 1, binary:** files, `hdf5` / `npy` / `raw`, block and whole-file
-   checks, the stat-at-open rule, JSON forms with round-trip tests; `ArraySource`
+1. **Level 1, binary:** files, `hdf5` / `npy` / `raw`, block checks, extents,
+   the stat-at-open rule, `url` downloads, JSON forms with round-trip tests; `ArraySource`
    and `StatusMap` moved here and re-exported by lightspeed, whose tests all
    pass. The Dhall types follow limelight's evaluator (step 6).
 2. **Level 1, CSV:** parsing in place, formats, dtypes, blocks as the row
@@ -1076,7 +1170,7 @@ lightspeed/
    ends, `\r\n`, a BOM, decimal commas, a units row, and a last record without
    its line end.
 3. **Level 2:** tables, columns, every index kind, parts and time, status,
-   `open`, `after`, digests, signatures.
+   `open`, `after`, digests, signatures, the helpers of section 7.7.
 4. **Level 3 and following:** templates, `scan`, `updates`, `drop`, `follow`,
    state. Tested with a logger in another process, scanning in random
    increments: the spec must equal one scan at the end, block for block.
