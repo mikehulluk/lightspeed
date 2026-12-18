@@ -1102,8 +1102,10 @@ the last that grew; a new file that sorts before one already read.
 
 The same specification is the output format (decided 2026-12-18): a writer
 writes arrays to files and gives back the checked `RecordingSpec` that reads
-them. timeseries.basis `save()`, lightspeed's `write_series`, limelight's
-captured datasets and large plots, and recordings made from Python all use it.
+them. timeseries.basis `save()`, limelight's captured datasets and large
+plots, and recordings made from Python all use it. lightspeed's
+`write_series` does not: it is frozen with `SourceSpec`, and deleted with it
+(13.2).
 
 ### 12.1 Using it
 
@@ -1265,31 +1267,123 @@ left until a measurement shows the need (review, 2026-12-18).
 
 ### 13.2 lightspeed
 
-- `plot_series(ax, spec, column="force", axis=...)` and `SeriesView(spec,
-  column)`: `column` may be left out when the spec has one column, and
-  raises, naming them, when it has several. lightspeed opens the spec, builds a pyramid per part's array from
-  its `ArraySource`, keyed by the array's identity (its block hashes when
-  checked), and places each part as a `SeriesPiece` (on the unmerged
-  `series-pieces` branch) from its index. `axis` says
-  how index values map to x (relative units, UTC days, calendar ordinals), as
-  limelight's `time_axis_affine` does now; calendar indexes work for any file.
-- Status codes are drawn through `StatusMap`; a code not declared now raises.
-- `SourceSpec`, `build_or_get_cache(spec)`, `SeriesView(handle, spec)` and
-  `ZoomSync` stay as thin wrappers that make a one-column `RecordingSpec`.
-- Keying caches by identity changes the memo key, which cache-format.md defines
-  across implementations: a memo version 2 and a cache-format note.
-- The chunk size of its pyramids is lightspeed's setting, not part of the
-  spec; limelight's `largeSeriesChunkSize` goes (section 15.1).
-- `write_series` goes: writing is `RecordingWriter`, then plotting is
-  `plot_series` (decided 2026-12-18: two steps).
+Decided 2026-12-18, from a design review of step 5 against lightspeed as it
+is; every recommendation accepted by the owner.
+
+**New entry points take a `RecordingSpec`; the old ones are frozen.**
+`SourceSpec`, `build_or_get_cache(SourceSpec)`, `SeriesView(handle, spec)`,
+`ZoomSync`, `write_series` and memo version 1 stay exactly as they are,
+documented as legacy, until their last users move (limelight in step 6,
+timeseries.basis in step 8); then they are deleted. Rewriting them as
+wrappers would change what they draw (undeclared codes, float `x0`/`dx`,
+HDF5 types and links) and rebuild every cache. Both kinds share the query
+and view code through one internal series protocol.
+
+- `lightspeed.plot_series(ax, spec, column=None, **options)` and
+  `lightspeed.RecordingView(spec, column)`. `column` may be left out when the
+  spec has one column that is not an index column; otherwise, or for a name
+  not there, `ValueError` naming the columns. y columns are `double`,
+  `integer`, `natural`, `boolean`, or `category` (drawn as codes); any other
+  type raises. `plot_series` returns the view, which owns an open
+  `Recording` and its caches' handles, and closes them on `close()` (also in
+  a `with`, and when garbage-collected). The `__lightspeed_plot_series__`
+  hook is called as `hook(spec, column=column, **options)`.
+- **Each (part, column) is one series**: an adapter over the `PartReader`
+  giving what queries already ask of a `SourceSpec` (y, x, status readers,
+  kept open; coordinates; `irregular_x`; status bits). A recording's plot is
+  a `PiecewiseView` of these, whole. The `series-pieces` branch is merged
+  first, extended so a piece may be irregular with x from its source, uses
+  status, and summarises a whole piece from its top pyramid level, never a
+  raw read.
+- **Joins.** Parts that run straight on (a regular index whose next part's
+  first time is the last time plus the step) are joined without a break;
+  otherwise there is a break. With `gapOver` (7.2), a break is also drawn
+  between neighbouring points (buckets or raw samples) further apart than
+  it; a gap inside one bucket widens that bucket.
+- **Empty** columns draw nothing and leave the axis range alone.
+  `progress(done, total)` counts rows over every part being built, `total`
+  from the `rowCount`s scanned and checked specs carry.
+
+**x for each index** (no `axis=` option in step 5; added when a use appears):
+
+| Index | Cache's x | Axis x | Axis kind |
+|---|---|---|---|
+| `regularTime`, a moment | none (uniform) | days since 1970 UTC | `utc` |
+| `regularTime`, elapsed | none | `first + i·step`, in the start's unit | `elapsed <unit>` |
+| `irregularTime`, `datetime` column | int64 ns since 1970 | days since 1970 UTC | `utc` |
+| `irregularTime`, number column | the column's values | the part's `start` + value·unit, as above | `utc` or `elapsed` |
+| `regularInt`, `regularFloat` | none | `first + i·step` | `number` |
+| `none` | none | the position | `number` |
+| `regularCalendar`, `irregularCalendar` | int64 day number of each row's `renderAnchor` point | that day; with `timeZone`, the UTC moment | `dates`, or `utc` |
+| `irregularArray` of numbers | the column's values, not decreasing (`NonMonotonicXError` when built) | the value | `number` |
+| `irregularArray` of anything else | | raises | |
+
+Each Axes records the kind of the first series drawn on it; a series of
+another kind on it, or on Axes sharing its x, raises naming both. `utc` and
+`dates` axes get matplotlib's date locators. On a `utc` axis float64 holds
+about 0.3 µs: MHz data wants an elapsed start.
+
+**Cache key; no memo.** A spec series' pyramid file is `<key>.h5`: `key` is
+the first 32 hex digits of SHA-256 over the canonical JSON of
+`{"lightspeedCache": 4, "chunkSize": n, "y": <identity>, "x": <identity or
+null>, "xFrom": <"values", "ns" or "calendar" with the index's identity and
+the part's first, or null>, "status": <identity or null>, "statusMap":
+<StatusMap.fingerprint() or null>}`. Each identity is
+`ArraySpec.identity(dtype, nullable=)` at the type the array opens as,
+computed without opening the file. A hit is: compute the key, open the file.
+No memo is read or written for spec series: the memo existed because a
+content hash meant reading the file, and an identity does not. Building, or
+opening a reader for raw samples, checks the reader's `identity()` equals
+the key's, or `SourceChangedError`. The build lock is
+`locks/build-<key[:16]>.lock`. Cache files are schema 4: an attribute `key`,
+equal to the file's stem, replaces `content_hash`; all else is schema 3.
+`memo.json` and schema 3 stay for `SourceSpec`. The chunk size is
+lightspeed's setting, not the spec's; limelight's `largeSeriesChunkSize`
+goes (section 15.1).
+
+**Status.** `StatusMap.from_meanings` over the spec's codes in listed order;
+the map's fingerprint is in the key, since two specs listing the same codes
+in another order share `dataSha256` but not mask bits. Each absent code's
+style defaults to `MissingStyle(label=c.label, marker=c.marker or "cross",
+color=c.color or MISSING_MARK_COLOR)`; a caller's `missing_styles` overrides
+it. A status code's `marker` is one of `cross`, `circle`, `square`,
+`triangle`, `diamond`, `none`, or a `SpecError` (seriessource). An
+undeclared code raises when read, so `UNKNOWN_KIND` is used only by the
+frozen `SourceSpec` path.
+
+**Open files.** A plot keeps one `Recording` open for its life. A
+`Recording` keeps at most 64 readers open, closing the least recently used;
+a reader opened again must find its file with the identity it first had, or
+`SourceChangedError`. The columns of one CSV file share one file handle.
+Both are seriessource's: it owns the readers and the rule that values never
+change silently. (A folder of a few hundred files would otherwise pass
+macOS's limit of 256.)
+
+**Errors while drawing.** A `SourceChangedError` or `SourceMissingError` in
+a redraw blanks that series, sets its badge to "<file> changed on disk: plot
+it again", and is raised into matplotlib's callback handler, which prints
+it; the series draws nothing more. Errors while building are raised from
+`plot_series`.
+
+**Cost**, measured: an HDF5 build through seriessource is as fast as today
+or faster, since keying by identity removes lightspeed's hashing pass. CSV
+is new to lightspeed; a 100M-row column costs about 2 minutes to parse at
+first plot (16.4), and columns plotted in separate calls parse again
+(several columns in one pass waits for a use).
+
+**Packaging.** seriessource is published to PyPI before step 5 is released,
+and `lightspeed-series` depends on `seriessource[hdf5]`. While developing,
+`lightspeed/` is a uv workspace of `python/` and `seriessource/`.
 
 ### 13.3 lightspeed, files that grow
 
-A follower gives new parts; finished blocks get ordinary pyramids, and a
-growing part's pyramid is rebuilt from its new blocks (cache schema 4, with
-rolling-series.md section 8). A `RollingSeries` takes regular times only, so a
-live plot of an irregular CSV draws per-part pyramids rather than appending to
-one.
+Not in step 5 (decided 2026-12-18). In step 5 a growing recording is plotted
+again from `template.scan(since=...)`: parts that did not change hit their
+caches, and the grown last part is built again whole, which costs about the
+size of the last file. Later, after rolling-series.md is built, a growing
+part's pyramid is extended from its new blocks (a later cache schema); a
+`RollingSeries` takes regular times only, so a live plot of an irregular CSV
+draws per-part pyramids rather than appending to one.
 
 ### 13.4 limelight
 
@@ -1591,8 +1685,13 @@ lightspeed/
    and with a file grown in random cuts (mid-header, mid-record, across
    blocks): the spec equals one scan at the end, block for block. Examples in
    `seriessource/examples/l3`, written first as the interface to build to.
-5. **lightspeed:** `plot_series(spec)`, pyramids keyed by identity, memo
-   version 2, the `SourceSpec` wrappers.
+5. **lightspeed** (section 13.2): seriessource's reader cap, shared CSV
+   handle and marker names first; `series-pieces` merged and extended;
+   `plot_series(ax, spec)` and `RecordingView`, one series per part and
+   column, x per index kind, pyramids named by key (schema 4, no memo),
+   status styles from the spec. `SourceSpec`, `write_series` and memo
+   version 1 frozen, not rewritten. Growing files are plotted again
+   (13.3). Examples in `python/examples/seriessource`, written first.
 6. **limelight:** the language, the reader, the writer layer, packages,
    `verify`, then every example, compared figure by figure.
 7. **Writing:** `RecordingWriter` for HDF5 and CSV, values written to read
@@ -1763,6 +1862,19 @@ file; `templateSha256` holds the absolute glob and `updates`;
 counts as replaced. Then, from the owner: each saved document has its own
 extension (section 4.3), `.ssrec`, `.sstemplate` and `.ssfollow`; none yet
 for one array.
+
+### 16.6 Settled before step 5
+
+From a design review of sections 13.2 and 13.3 against lightspeed as it is
+(2026-12-18), the owner accepted every recommendation: no memo version 2,
+pyramids named by a key of identities; `SourceSpec` frozen, then deleted
+after steps 6 and 8; `series-pieces` merged and extended; a series that
+fails while drawing is blanked and its error printed; at most 64 readers
+open per `Recording` (seriessource); marker names checked (seriessource); no
+`axis=` in step 5; parts that run straight on joined, `gapOver` breaking
+between points; growing files later (13.3); several CSV columns in one pass
+later; calendar indexes plotted; seriessource on PyPI before step 5 is
+released.
 
 ## 17. Open questions
 
