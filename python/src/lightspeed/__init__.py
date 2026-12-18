@@ -26,6 +26,7 @@ from .exceptions import (
     NonMonotonicXError,
     UnsupportedQueryError,
 )
+from .pieces import PiecewiseView, SeriesPiece, pyramid_in_memory
 from .query import QueryResult, full_x_range, query_range
 from .status import StatusMap
 from .view import Frame, MissingStyle, SeriesView
@@ -43,7 +44,9 @@ __all__ = [
     "MissingStyle",
     "NonMonotonicXError",
     "PLOT_SERIES_HOOK",
+    "PiecewiseView",
     "QueryResult",
+    "SeriesPiece",
     "SeriesView",
     "SourceIdentity",
     "SourceSpec",
@@ -53,6 +56,7 @@ __all__ = [
     "close_cache",
     "full_x_range",
     "open_existing_cache",
+    "pyramid_in_memory",
     "query_range",
     "resolve_cache_dir",
     "write_series",
@@ -60,7 +64,7 @@ __all__ = [
 
 # Named here for convenience, but defined in lightspeed.mpl, which imports
 # matplotlib; loading them on first use keeps `import lightspeed` free of it.
-_MPL_NAMES = ("ZoomSync", "plot_envelope", "plot_series", "update_envelope_artists")
+_MPL_NAMES = ("ZoomSync", "plot_envelope", "plot_pieces", "plot_series", "update_envelope_artists")
 
 
 def __getattr__(name: str) -> Any:

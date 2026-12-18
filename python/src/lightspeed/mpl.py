@@ -8,7 +8,7 @@ plotting library can draw the same picture without this module.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import numpy as np
 from matplotlib.axes import Axes
@@ -18,6 +18,7 @@ from matplotlib.text import Text
 
 from .cache import CacheHandle, SourceSpec, build_or_get_cache
 from .constants import DEFAULT_CHUNK_SIZE, PLOT_SERIES_HOOK
+from .pieces import PiecewiseView, SeriesPiece
 from .query import QueryResult
 from .timing import TimingProbeLike
 from .view import (
@@ -57,6 +58,7 @@ __all__ = [
     "missing_kind_marks",
     "missing_sample_marks",
     "plot_envelope",
+    "plot_pieces",
     "plot_series",
     "series_x_union",
     "update_envelope_artists",
@@ -297,11 +299,15 @@ def series_x_union(ax: Axes, x_start: float, x_end: float) -> tuple[float, float
 
 @dataclass
 class ZoomSync:
-    """Keeps a min/max envelope on an Axes in sync with the current xlim."""
+    """Keeps a min/max envelope on an Axes in sync with the current xlim.
+
+    Draws the series of `handle` and `spec`, or whatever a `view` made
+    beforehand shows, in which case those two are None (see `plot_pieces`).
+    """
 
     ax: Axes
-    handle: CacheHandle
-    spec: SourceSpec
+    handle: CacheHandle | None
+    spec: SourceSpec | None
     # A cap on the buckets across the axes, for a series that need not be
     # drawn at pixel resolution; None draws one bucket per pixel column.
     target_buckets: int | None = None
@@ -324,8 +330,9 @@ class ZoomSync:
     missing_styles: dict[int, MissingStyle] | None = None
     # The series' name in a legend; None leaves it out.
     label: str | None = None
+    view: SeriesView | PiecewiseView | None = None
 
-    _view: SeriesView = field(init=False, repr=False)
+    _view: SeriesView | PiecewiseView = field(init=False, repr=False)
     _line_min: Line2D | None = field(default=None, init=False, repr=False)
     _line_max: Line2D | None = field(default=None, init=False, repr=False)
     _fill: PolyCollection | None = field(default=None, init=False, repr=False)
@@ -339,7 +346,12 @@ class ZoomSync:
                 f"{type(self.ax).__name__} draws large series itself: plot this one with "
                 "lightspeed.mpl.plot_series(ax, spec, ...), which hands it over, rather than ZoomSync"
             )
-        self._view = SeriesView(self.handle, self.spec, target_buckets=self.target_buckets, timing=self.timing)
+        if self.view is not None:
+            self._view = self.view
+        elif self.handle is not None and self.spec is not None:
+            self._view = SeriesView(self.handle, self.spec, target_buckets=self.target_buckets, timing=self.timing)
+        else:
+            raise TypeError("ZoomSync needs a handle and a spec, or a view")
         self._install_initial_artists()
         self._connect()
 
@@ -476,3 +488,20 @@ def plot_series(
         fill_color=fill_color, fill_alpha=fill_alpha, indicator=indicator, indicator_font=indicator_font,
         missing_marker=missing_marker, missing_styles=missing_styles, label=label,
     )
+
+
+def plot_pieces(
+    ax: Axes,
+    pieces: Sequence[SeriesPiece],
+    *,
+    target_buckets: int | None = None,
+    timing: TimingProbeLike | None = None,
+    **options: Any,
+) -> ZoomSync:
+    """Plots several pieces as one series, with one set of artists and one zoom handler.
+
+    The other options are `ZoomSync`'s. An `ax` that draws large series
+    itself (see `plot_series`) takes a whole series only, so it raises TypeError.
+    """
+    view = PiecewiseView(pieces, target_buckets=target_buckets, timing=timing)
+    return ZoomSync(ax, None, None, target_buckets=target_buckets, timing=timing, view=view, **options)
