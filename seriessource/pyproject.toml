@@ -19,7 +19,7 @@ dependencies = [
 hdf5 = ["h5py>=3.10"]
 
 [dependency-groups]
-dev = ["pytest>=8.0", "h5py>=3.10"]
+dev = ["pytest>=8.0", "h5py>=3.10", "hypothesis>=6.100"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
