@@ -1,7 +1,7 @@
 """CSV formats: semicolons and decimal commas, lines before the header, a
 row of units, a byte-order mark, another encoding, no header.
 
-Run: uv run python examples/04_csv_formats.py
+Run: uv run python examples/l1/04_csv_formats.py
 """
 
 import tempfile

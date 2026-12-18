@@ -1,7 +1,7 @@
 """Checks: freeze what an array holds, then read the same values every time,
 or get an error.
 
-Run: uv run python examples/05_checks.py
+Run: uv run python examples/l1/05_checks.py
 """
 
 import tempfile

@@ -1,6 +1,6 @@
 """Read CSV columns in place: as text, or parsed as a type.
 
-Run: uv run python examples/03_csv_columns.py
+Run: uv run python examples/l1/03_csv_columns.py
 """
 
 import tempfile
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Integers with gaps need nullable=True, and come back as floats with NaN.
     gaps = Path(folder) / "gaps.csv"
-    gaps.write_text("count\n1\n\n3\n")
+    gaps.write_text("count,site\n1,A\n,B\n3,C\n")
     try:
         ss.CsvColumn(gaps, "count").open("integer").read_range(0, 3)
     except ss.SourceChangedError as error:

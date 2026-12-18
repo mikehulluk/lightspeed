@@ -110,6 +110,10 @@ Every error is a `seriessource.Error`:
 | `RowsLostError` | rows a follower had not reached were dropped (section 10) |
 | `FollowerConflictError` | a follower's state was changed by another process (section 11.1) |
 
+A CSV cell that does not parse as its column's type, or a record that does
+not fit (section 16.2), is a `SourceChangedError`: the file does not hold
+what the spec says it does.
+
 A file that cannot be read (no permission, a folder) is `SourceMissingError`;
 one that fails while being read is `SourceChangedError`. A caller's own
 mistake, such as rows outside an array, raises Python's `IndexError`,
@@ -165,7 +169,9 @@ first. A level-1 spec's JSON is a fragment of a document, not a document.
 - **Without `bytes`**, a CSV is read from the end of its header to the end of
   the file. A last record without its line end is a row, except while a
   template with `updates: "append"` is scanning it (section 9). This is the
-  only rule for it.
+  only rule for it. An extent that ends with such a record may have caught it
+  half-written, so its file must not grow: any growth raises (found in
+  review, 2026-12-18), where an extent ending with a line end may grow.
 - **The extent.** An array with `rows` or `bytes` has a fixed extent: rows
   added to its file after that end are not part of it (section 6.3).
   `checked()`, scans and `RecordingWriter` always write the extent.
@@ -550,15 +556,16 @@ Two digests over RFC 8785 canonical JSON:
   the value seen), status codes and their meanings, and for each
   array its kind, what it selects (dataset, column, field, CSV column and
   format), its rows within the file's data, and its content:
-  - with block checks (whether a `path` or a `url`): the `dtype`, `header`,
-    and the `rows` and `sha256` of the blocks it overlaps;
+  - with block checks (whether a `path` or a `url`): the `dtype`, and the
+    `rows` and `sha256` of the blocks it overlaps; for a CSV, its `header`,
+    `firstStart` and each block's `end` too, and the column's type as read;
   - a `url` without them: the file's `sha256`;
   - unchecked: its resolved path, size, modification time, change time and
     inode, so it has an identity only on this computer and only until the file
     is touched. An open reader's identity is of the file as it was opened, and
     raises if the file has since changed.
 
-  Never paths of checked files, URLs, byte offsets, `id`, `title`, column
+  Never paths of checked files, URLs, a raw file's byte `offset`, `id`, `title`, column
   labels, units, descriptions, provenance, status labels, markers, colours or
   signatures (decided 2026-12-18): copying, moving or renaming a file, or
   correcting a unit, does not make a cache stale. The same data checked
@@ -1353,11 +1360,19 @@ lightspeed/
   (nanoseconds since 1970 cannot hold it). `true` and `false` are read in any
   case. Text, categories and periods are strings.
 - **Records.** A line end is `\n` or `\r\n` outside quotes; a lone `\r` is
-  text. A record with more or fewer cells than the header (or than the first
-  record, without one) raises, so does an empty line, a quote inside an
-  unquoted cell, text after a closing quote, and a file that ends inside
-  quotes. `format.missing` applies to unquoted cells: a quoted cell is always
-  text.
+  text. A record with more or fewer cells than the header (or, without one,
+  than the first record of the first block read) raises, so does a quote
+  inside an unquoted cell, text after a closing quote, and a file that ends
+  inside quotes (naming the line where the quote opened). `format.missing`
+  applies to unquoted cells: a quoted cell is always text. Header names are
+  always text as written.
+- **An empty line raises**, even in a file of one column, where it would
+  otherwise be a cell with no value: a stray blank line, often at the end of
+  a file, would silently add a row. A one-column file writes no value as its
+  `missing` text (decided 2026-12-18, after review).
+- **Digits are ASCII** in every type: Python would read `１２` or `١٢` as 12.
+  A calendar period must exist (`2024-13`, `2023-W53` and `2024-02-30`
+  raise). `decimal` and `delimiter` must differ.
 - **Where records are found.** The bytes of a whole chunk at once: a line end
   is a record's end when the quotes before it are even. An unchecked column
   finds every record when opened (its row index); a checked one reads only
@@ -1366,9 +1381,18 @@ lightspeed/
   ends), the column, and the format with its defaults filled in. A reader
   opened with a type adds the type, so text and numbers from one column
   differ.
-- **Not yet:** several columns in one pass (level 2, step 3), `sameAs`
-  checks (level 2), and the append rule for a last record without its line
-  end (templates, step 4).
+- **Trusted, not verified:** a check's `firstBlock` and `firstStart` say how
+  many records come before its first block. The bytes from there on are
+  verified, so values never differ; but a rewrite before `firstStart` that
+  keeps its length would shift the file's row numbers unseen. Level 2 must
+  not take time from file rows of a CSV whose check starts after block 0.
+- **Memory.** Reading keeps at most the kept verified blocks (32 MB) and,
+  unchecked, the last two parsed blocks; a scan looks at 4 MB at a time.
+- **Not yet:** several columns in one pass (level 2, step 3: one reader per
+  file and range, its blocks verified once and split into every column),
+  `sameAs` checks (level 2), the append rule for a last record without its
+  line end (templates, step 4), and a faster path for blocks with quotes
+  (about 5 times slower than without).
 
 ## 17. Open questions
 

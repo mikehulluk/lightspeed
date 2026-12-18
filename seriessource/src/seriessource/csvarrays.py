@@ -15,6 +15,7 @@ cell that does not parse, naming the file, line and column.
 from __future__ import annotations
 
 import codecs
+import datetime
 import hashlib
 import os
 import re
@@ -51,7 +52,7 @@ _ENCODINGS = {"utf-8", "ascii", "iso8859-1", "cp1252"}
 _BOM = b"\xef\xbb\xbf"
 
 # Bytes looked at a time when finding records.
-_SCAN_BYTES = 16 << 20
+_SCAN_BYTES = 4 << 20
 
 # The most a header (with the lines around it) may take.
 _HEADER_LIMIT = 16 << 20
@@ -96,6 +97,9 @@ class CsvFormat:
                             f"not {r['encoding']!r}: records are found by their bytes")
         if r["decimal"] not in (".", ","):
             raise SpecError(f"a CSV's decimal is '.' or ',', not {r['decimal']!r}")
+        if r["decimal"] == r["delimiter"]:
+            raise SpecError(f"a CSV's decimal and delimiter are both {r['decimal']!r}: an unquoted 1{r['decimal']}5 "
+                            "would be two cells")
         for name in ("skip_lines", "skip_after_header"):
             if not _plain_int(r[name]) or r[name] < 0:
                 raise SpecError(f"a CSV's {self._JSON[name]} is a whole number from 0")
@@ -144,6 +148,8 @@ class CsvBlock:
     def __post_init__(self) -> None:
         if not _plain_int(self.rows) or not _plain_int(self.end) or self.end < 0:
             raise SpecError("a CSV block's rows and end are whole numbers")
+        object.__setattr__(self, "rows", int(self.rows))
+        object.__setattr__(self, "end", int(self.end))
         if not isinstance(self.sha256, str) or not _SHA256.match(self.sha256):
             raise SpecError("a block's sha256 is 64 lower-case hex digits")
 
@@ -165,6 +171,8 @@ class CsvCheck:
             raise SpecError("a check's firstBlock is a whole number from 0")
         if not _plain_int(self.first_start) or self.first_start < 0:
             raise SpecError("a check's firstStart is a whole number of bytes from 0")
+        object.__setattr__(self, "first_block", int(self.first_block))
+        object.__setattr__(self, "first_start", int(self.first_start))
         if not isinstance(self.header, str) or not _SHA256.match(self.header):
             raise SpecError("a CSV check's header is a sha256: 64 lower-case hex digits")
         start = self.first_start
@@ -356,7 +364,12 @@ class _Parser:
     def _cell(self, text: str) -> str | None:
         return None if text == "" or text == self.missing else text
 
-    def _split_quoted(self, record: str, index: int) -> list[str | None]:
+    @staticmethod
+    def _literal(text: str) -> str:
+        return text
+
+    def _split_quoted(self, record: str, index: int, cell: Any = None) -> list[str | None]:
+        cell = cell or self._cell
         q, d = self.quote, self.delimiter
         cells: list[str | None] = []
         pos, n = 0, len(record)
@@ -373,7 +386,7 @@ class _Parser:
                 text = record[pos:stop]
                 if q in text:
                     raise _RecordError(index, f"a quote inside an unquoted cell: {text!r}")
-                cells.append(self._cell(text))
+                cells.append(cell(text))
                 pos = stop
             if pos == n:
                 return cells
@@ -381,12 +394,14 @@ class _Parser:
                 raise _RecordError(index, "text after a closing quote")
             pos += 1
 
-    def records(self, data: bytes) -> tuple[list[list[str | None]], bool]:
+    def records(self, data: bytes, literal: bool = False) -> tuple[list[list[str | None]], bool]:
         """The cells of each record in `data` (whole records, the last
         perhaps without its line end), and whether they are raw: as written,
-        with no value not yet told apart (no cell was quoted)."""
+        with no value not yet told apart (no cell was quoted). `literal`:
+        every cell is text as written (a header). An empty line raises."""
         if not data:
             return [], False
+        cell = self._literal if literal else self._cell
         if data.find(bytes([self.quote_byte])) < 0:
             text = data.decode(self.encoding)
             if "\r" in text:
@@ -394,8 +409,10 @@ class _Parser:
             lines = text.split("\n")
             if lines[-1] == "":
                 lines.pop()
+            if "" in lines:
+                raise _RecordError(lines.index(""), "is an empty line")
             d = self.delimiter
-            return [line.split(d) for line in lines], True
+            return [line.split(d) for line in lines], not literal
         ends, _ = _record_ends(data, self.quote_byte, False)
         bounds = [0, *ends.tolist()]
         if bounds[-1] < len(data):
@@ -405,10 +422,12 @@ class _Parser:
             record = data[start:end].decode(self.encoding)
             if record.endswith("\n"):
                 record = record[:-2] if record.endswith("\r\n") else record[:-1]
+            if record == "":
+                raise _RecordError(index, "is an empty line")
             if self.quote not in record:
-                out.append([self._cell(text) for text in record.split(self.delimiter)])
+                out.append([cell(text) for text in record.split(self.delimiter)])
             else:
-                out.append(self._split_quoted(record, index))
+                out.append(self._split_quoted(record, index, cell))
         return out, False
 
     def column(self, data: bytes, index: int, fields: int) -> list[str] | None:
@@ -436,7 +455,10 @@ class _Parser:
         if text.endswith("\n"):
             text = text[:-1]
         if fields == 1:
-            return text.split("\n")
+            cells = text.split("\n")
+            if "" in cells:  # with one column, an empty line still raises
+                raise _RecordError(cells.index(""), "is an empty line")
+            return cells
         return text.replace("\n", self.delimiter).split(self.delimiter)[index::fields]
 
     def no_value(self, cells: list[str | None]) -> list[str | None]:
@@ -450,12 +472,30 @@ class _Parser:
 # --- cells to values --------------------------------------------------------
 
 _NUMBER = r"[+-]?(?:\d+(?:{d}\d*)?|{d}\d+)(?:[eE][+-]?\d+)?"
-_SPECIAL = re.compile(r"[+-]?(?:inf|nan)", re.I)
-_INTEGER = re.compile(r"[+-]?\d+")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Digits are ASCII only (re.ASCII): Python would also take ١٢ or １２.
+_SPECIAL = re.compile(r"[+-]?(?:inf|nan)", re.I | re.ASCII)
+_INTEGER = re.compile(r"[+-]?\d+", re.ASCII)
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _DATETIME = re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?"
-                       r"(Z|[+-]\d{2}(?::?\d{2})?)")
-_PERIOD = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?|-W\d{2}|-Q[1-4])?")
+                       r"(Z|[+-]\d{2}(?::?\d{2})?)", re.ASCII)
+_PERIOD = re.compile(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?|-W(\d{2})|-Q([1-4]))?", re.ASCII)
+
+
+def _period_exists(text: str) -> bool:
+    match = _PERIOD.fullmatch(text)
+    if match is None:
+        return False
+    year, month, day, week, _quarter = match.groups()
+    try:
+        if day is not None:
+            datetime.date(int(year), int(month), int(day))
+        elif month is not None:
+            return 1 <= int(month) <= 12
+        elif week is not None:
+            datetime.date.fromisocalendar(int(year), int(week), 1)
+    except ValueError:
+        return False
+    return True
 
 _ONE_NUMBER: dict[str, re.Pattern[str]] = {}
 
@@ -464,7 +504,7 @@ def _one_number(decimal: str) -> re.Pattern[str]:
     """Matches a number, inf or nan."""
     if decimal not in _ONE_NUMBER:
         _ONE_NUMBER[decimal] = re.compile(
-            "(?:" + _NUMBER.format(d=re.escape(decimal)) + r"|[+-]?(?:[iI][nN][fF]|[nN][aA][nN]))")
+            "(?:" + _NUMBER.format(d=re.escape(decimal)) + r"|[+-]?(?:[iI][nN][fF]|[nN][aA][nN]))", re.ASCII)
     return _ONE_NUMBER[decimal]
 
 
@@ -506,8 +546,8 @@ def _convert(cells: list[str | None], dtype: str | None, nullable: bool, decimal
         for index, cell in enumerate(cells):
             if cell is None:
                 missing_allowed(index)
-            elif not _PERIOD.fullmatch(cell):
-                raise bad(index, "a calendar period (2024-01-15, 2024-W03, 2024-01, 2024-Q1 or 2024)")
+            elif not _period_exists(cell):
+                raise bad(index, "a calendar period that exists (2024-01-15, 2024-W03, 2024-01, 2024-Q1 or 2024)")
         return np.asarray(cells, dtype=object) if cells else np.empty(0, dtype=object)
     if dtype == "double":
         texts = ["nan" if cell is None else cell for cell in cells]
@@ -515,7 +555,7 @@ def _convert(cells: list[str | None], dtype: str | None, nullable: bool, decimal
             if decimal == ",":
                 texts = [text.replace(",", ".") for text in texts]
             return np.array(texts, dtype=np.float64) if texts else np.empty(0, dtype=np.float64)
-        number = re.compile(_NUMBER.format(d=re.escape(decimal)))
+        number = re.compile(_NUMBER.format(d=re.escape(decimal)), re.ASCII)
         texts = []
         for index, cell in enumerate(cells):
             if cell is None:
@@ -625,7 +665,10 @@ class _CsvCore(_Core):
         self.stored_dtype = _type_of(dtype, nullable)
         self._format = spec.resolved_format()
         self._parser = _Parser(self._format)
-        self._record_starts: dict[int, np.ndarray] = {}  # of verified blocks
+        # Unchecked reads keep the last blocks they parsed, so reading in
+        # small pieces parses each block once; checked reads keep theirs
+        # verified (arrays._Core._kept).
+        self._parsed: dict[int, np.ndarray] = {}
         super().__init__(spec, path)
 
     @property
@@ -677,6 +720,12 @@ class _CsvCore(_Core):
                                          "spec reads")
         else:
             self._scan()
+        # An extent whose last record has no line end may have caught that
+        # record half-written: the file must then not grow (section 5.2).
+        start = spec.byte_range[0] if spec.byte_range is not None else self._header_end
+        self._open_ended = self._byte_end > start and self._pread(self._byte_end - 1, self._byte_end) != b"\n"
+        if self._open_ended and self._size != self._byte_end:
+            raise SourceChangedError(self._grew_message())
         self.file_rows = 0  # not used: the extent is the records'
 
     def _read_header(self) -> tuple[int, list[str] | None]:
@@ -703,7 +752,7 @@ class _CsvCore(_Core):
                                          + (" within 16 MB" if limit < self._size else ""))
             line = data[pos:pos + int(ends[0])]
             try:
-                (names,), _ = self._parser.records(line)
+                (names,), _ = self._parser.records(line, literal=True)
             except (_RecordError, UnicodeDecodeError) as error:
                 raise SourceChangedError(f"{self.path}'s header cannot be read: {error}") from None
             names = ["" if name is None else name for name in names]
@@ -744,7 +793,8 @@ class _CsvCore(_Core):
                 last_end = int(ends[-1])
             pos += len(data)
         if odd:
-            raise SourceChangedError(f"{self.path} ends inside a quoted cell")
+            raise SourceChangedError(f"{self.path}, line {self._line_at(last_end)}: a quote is not closed before "
+                                     "the end of the file (or of the bytes the spec reads)")
         if last_end < end:
             if end != self._size:
                 raise SourceChangedError(f"the bytes the spec reads end at {end}, inside a record of {self.path}")
@@ -780,6 +830,11 @@ class _CsvCore(_Core):
         start, end = spec.byte_range
         first_row = check.first_block * BLOCK_ROWS
         if end == start:
+            if start != check.first_start:  # confirm it is a record start, from the block's start
+                ends, odd = _record_ends(self._pread(check.first_start, start), self._parser.quote_byte, False)
+                if odd or not ends.size or int(ends[-1]) != start - check.first_start:
+                    raise SourceChangedError(f"the bytes the spec reads start at {start}, which is not the start "
+                                             f"of a record of {self.path}")
             return first_row, first_row
         rows = sum(block.rows for block in check.blocks)
         if start == check.first_start:
@@ -787,7 +842,7 @@ class _CsvCore(_Core):
         # The extent's first record: found by parsing the block holding it,
         # which is read and verified anyway (section 5.2).
         self._block(check.first_block)
-        starts = self._record_starts[check.first_block]
+        starts, self._first_starts = self._first_starts, None
         at = int(np.searchsorted(starts, start))
         if at == starts.size or int(starts[at]) != start:
             raise SourceChangedError(f"the bytes the spec reads start at {start}, which is not the start of a "
@@ -801,10 +856,23 @@ class _CsvCore(_Core):
         return {"bytes": [self._byte_start, self._byte_end]}
 
     def _read_as(self) -> dict[str, Any] | None:
-        return None if self._as is None else {"dtype": self._as, "nullable": self._nullable}
+        # Only what changes the values: text and categories are the same
+        # strings; nullable changes only the type integers and booleans have.
+        dtype = "text" if self._as in (None, "category") else self._as
+        obj: dict[str, Any] = {"dtype": dtype}
+        if self._nullable and dtype in ("integer", "natural", "boolean"):
+            obj["nullable"] = True
+        return obj
+
+    def _grew_message(self) -> str:
+        return (f"{self.path} has grown past byte {self._byte_end}, where the spec's last record ends without a "
+                "line end: that record may have been half-written")
 
     def _holds(self, end: int) -> bool:
-        return os.fstat(self._handle.fileno()).st_size >= self._byte_end
+        size = os.fstat(self._handle.fileno()).st_size
+        if self._open_ended and size != self._byte_end:
+            raise SourceChangedError(self._grew_message())
+        return size >= self._byte_end
 
     # -- reading
 
@@ -846,22 +914,28 @@ class _CsvCore(_Core):
             raise SourceChangedError(f"{self.path}, line {line}, column {column}: {error}") from None
 
     def _first_record(self) -> list[str | None]:
-        start = self._header_end
+        """The first record: of the file, or, checked, of its first block,
+        which is then verified when read."""
+        check = self.spec.check
+        start = check.first_start if check is not None else self._header_end
         data = self._pread(start, min(self._size, start + _HEADER_LIMIT))
         ends, _ = _record_ends(data, self._parser.quote_byte, False)
         return self._parser.records(data[:int(ends[0])] if ends.size else data)[0][0]
+
+    def _line_at(self, offset: int) -> int:
+        """The line number, from 1, of the line starting at byte `offset`."""
+        lines, pos = 1, 0
+        while pos < offset:
+            chunk = self._pread(pos, min(pos + _SCAN_BYTES, offset))
+            lines += chunk.count(b"\n")
+            pos += len(chunk)
+        return lines
 
     def _line_of(self, start: int, data: bytes, record: int) -> int:
         """The line number, from 1, of record `record` of a block at byte `start`."""
         ends, _ = _record_ends(data, self._parser.quote_byte, False)
         offset = 0 if record == 0 else int(ends[record - 1])
-        lines = data[:offset].count(b"\n") + 1
-        pos = 0
-        while pos < start:
-            chunk = self._pread(pos, min(pos + _SCAN_BYTES, start))
-            lines += chunk.count(b"\n")
-            pos += len(chunk)
-        return lines
+        return self._line_at(start) + data[:offset].count(b"\n")
 
     def _load(self, number: int, verify: bool) -> np.ndarray:
         start, end, rows = self._bounds(number)
@@ -870,8 +944,9 @@ class _CsvCore(_Core):
             if hashlib.sha256(data).hexdigest() != self.spec.check.bounds(number)[2].sha256:
                 raise SourceChangedError(f"block {number} of {self.path} (bytes {start} to {end}) is not what its "
                                          "check says")
-            ends, _ = _record_ends(data, self._parser.quote_byte, False)
-            self._record_starts[number] = np.concatenate([[start], ends[ends < len(data)] + start])
+            if number == self.spec.check.first_block and not hasattr(self, "extent"):
+                ends, _ = _record_ends(data, self._parser.quote_byte, False)
+                self._first_starts = np.concatenate([[start], ends[ends < len(data)] + start])
         return self._parse_block(number, data, start, rows)
 
     def _fetch_verified(self, number: int) -> np.ndarray:
@@ -882,10 +957,16 @@ class _CsvCore(_Core):
             return np.empty(0, dtype=self.stored_dtype)
         pieces = []
         for number in range(start // BLOCK_ROWS, (end - 1) // BLOCK_ROWS + 1):
-            values = self._load(number, False)
+            values = self._parsed.get(number)
+            if values is None:
+                values = self._load(number, False)
+                values.flags.writeable = False
+                if len(self._parsed) >= 2:
+                    self._parsed.pop(next(iter(self._parsed)))
+                self._parsed[number] = values
             first = number * BLOCK_ROWS
             pieces.append(values[max(start, first) - first:min(end, first + len(values)) - first])
-        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+        return pieces[0].copy() if len(pieces) == 1 else np.concatenate(pieces)
 
     def make_check(self) -> dict[str, Any]:
         first_row, end_row = self.extent

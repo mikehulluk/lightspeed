@@ -1,6 +1,6 @@
 """Read arrays from .npy and raw binary files where they lie.
 
-Run: uv run python examples/01_binary_files.py
+Run: uv run python examples/l1/01_binary_files.py
 """
 
 import tempfile

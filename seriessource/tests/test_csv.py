@@ -160,7 +160,8 @@ def test_missing_text(tmp_path):
 
 
 def _column(tmp_path, cells, name="c.csv"):
-    return ss.CsvColumn(_write(tmp_path / name, "v\n" + "".join(f"{c}\n" for c in cells)), "v")
+    # A second column, so an empty cell is not an empty line.
+    return ss.CsvColumn(_write(tmp_path / name, "v,k\n" + "".join(f"{c},0\n" for c in cells)), "v")
 
 
 def test_double(tmp_path):
@@ -169,7 +170,7 @@ def test_double(tmp_path):
     assert values.dtype == np.float64
     np.testing.assert_array_equal(values[:7], [0.1, -1e-300, 1.0, 0.5, 3.0, np.inf, -np.inf])
     assert np.isnan(values[7:]).all()
-    for bad in ["1_000", " 1", "0x10", "1e", "infinity", '"1,5"']:
+    for bad in ["1_000", " 1", "0x10", "1e", "infinity", '"1,5"', "１２", "\u0661"]:
         with pytest.raises(ss.SourceChangedError, match="line 3, column 'v'.*not a number"):
             _read(_column(tmp_path, ["1", bad], name="bad.csv"), "double")
 
@@ -232,7 +233,7 @@ def test_calendar_periods_and_text(tmp_path):
     ("x,y\n1,2\n3\n", "line 3: the record has 1 cells, not the 2"),
     ("x,y\n1,2\n3,4,5\n", "line 3: the record has 3"),
     ("x,y\n1,2\n\n", "line 3: the record has 1"),
-    ('x,y\n1,"2\n', "inside a quoted cell"),
+    ('x,y\n1,"2\n', "line 2: a quote is not closed"),
     ('x,y\n1,"2"3\n', "text after a closing quote"),
     ('x,y\n1,2"3"\n', "quote inside an unquoted cell"),
 ])
@@ -345,3 +346,138 @@ def test_many_columns_one_block_size_reads(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "_SCAN_BYTES", 7)
     assert ss.CsvColumn(path, "b").checked() == whole
     np.testing.assert_array_equal(_read(whole, "integer"), np.arange(5000))
+
+
+# --- found in the step-2 review ----------------------------------------------
+
+
+def test_append_after_a_record_without_its_line_end_raises(tmp_path):
+    path = _write(tmp_path / "a.csv", "a\n1\n2")
+    checked = ss.CsvColumn(path, "a").checked()
+    ranged = ss.CsvColumn(path, "a", byte_range=checked.byte_range)
+    with checked.open("double") as reader:
+        with open(path, "a") as handle:
+            handle.write("5\n3\n")  # the "2" was half of "25"
+        os.utime(path, ns=(1, 1))
+        with pytest.raises(ss.SourceChangedError, match="half-written"):
+            reader.read_range(0, 2)
+    for spec in (checked, ranged):  # unchecked, the scan finds the range ends inside a record
+        with pytest.raises(ss.SourceChangedError, match="half-written|inside a record"):
+            spec.open()
+    np.testing.assert_array_equal(_read(ss.CsvColumn(path, "a"), "double"), [1, 25, 3])
+
+
+def test_an_append_after_a_line_end_is_fine(tmp_path):
+    path = _write(tmp_path / "a.csv", "a\n1\n2\n")
+    checked = ss.CsvColumn(path, "a").checked()
+    with open(path, "a") as handle:
+        handle.write("3")
+    np.testing.assert_array_equal(_read(checked, "double"), [1, 2])
+
+
+@pytest.mark.parametrize("dtype, cell", [("integer", "１２"), ("date", "２０２４-01-01"),
+                                         ("datetime", "2024-01-15T09:30:00.\u0661Z"),
+                                         ("datetime", "2024-01-15T09:30:00+\u0660\u0661:00"),
+                                         ("calendarPeriod", "２０２４")])
+def test_only_ascii_digits(tmp_path, dtype, cell):
+    with pytest.raises(ss.SourceChangedError, match="is not"):
+        _read(_column(tmp_path, [cell]), dtype)
+
+
+@pytest.mark.parametrize("text", ["x\n1\n2\n\n", "x\n1\n\n2\n", "x\r\n1\r\n\r\n", '"x"\n"1"\n\n'])
+def test_an_empty_line_raises_with_one_column_too(tmp_path, text):
+    with pytest.raises(ss.SourceChangedError, match="empty line"):
+        _read(ss.CsvColumn(_write(tmp_path / "a.csv", text), "x"), "double")
+
+
+def test_one_column_missing_values_use_the_missing_text(tmp_path):
+    path = _write(tmp_path / "a.csv", "x\n1\nNA\n2\n")
+    np.testing.assert_array_equal(_read(ss.CsvColumn(path, "x", format=ss.CsvFormat(missing="NA")), "double"),
+                                  [1, np.nan, 2])
+
+
+@pytest.mark.parametrize("period", ["2024-13", "2024-00", "2024-W54", "2023-W53", "2024-02-30"])
+def test_periods_must_exist(tmp_path, period):
+    with pytest.raises(ss.SourceChangedError, match="exists"):
+        _read(_column(tmp_path, [period]), "calendarPeriod")
+    assert _read(_column(tmp_path, ["2020-W53"], name="ok.csv"), "calendarPeriod") == ["2020-W53"]
+
+
+def test_header_names_are_literal(tmp_path):
+    path = _write(tmp_path / "a.csv", '"x",NA\n1,2\n')
+    fmt = ss.CsvFormat(missing="NA")
+    assert _read(ss.CsvColumn(path, "NA", format=fmt), "integer").tolist() == [2]
+
+
+def test_numpy_integers_in_a_check(tmp_path):
+    path = _write(tmp_path / "a.csv", "x\n1\n2\n")
+    check = ss.CsvColumn(path, "x").checked().check
+    block = check.blocks[0]
+    numpyish = ss.CsvCheck(np.int64(0), np.int64(check.first_start), check.header,
+                           (ss.CsvBlock(np.int64(block.rows), np.int64(block.end), block.sha256),))
+    spec = ss.CsvColumn(path, "x", byte_range=(np.int64(2), np.int64(block.end)), check=numpyish)
+    assert spec.identity() == ss.CsvColumn(path, "x").checked().identity()
+    assert ss.array_from_json(spec.to_json()) == spec
+
+
+def test_decimal_and_delimiter_must_differ():
+    with pytest.raises(ss.SpecError, match="two cells"):
+        ss.CsvFormat(decimal=",")
+
+
+def test_empty_checked_extent_must_be_at_a_record_start(tmp_path):
+    path = _write(tmp_path / "a.csv", "x\n10\n20\n")
+    check = ss.CsvColumn(path, "x", byte_range=(5, 5)).checked().check
+    assert _read(ss.CsvColumn(path, "x", byte_range=(5, 5), check=check), "double").size == 0
+    with pytest.raises(ss.SourceChangedError, match="not the start of a record"):
+        ss.CsvColumn(path, "x", byte_range=(4, 4), check=check).open()
+
+
+def test_reading_in_small_pieces_parses_each_block_once(big, monkeypatch):
+    import seriessource.csvarrays as module
+    calls = []
+    original = module._CsvCore._parse_block
+    monkeypatch.setattr(module._CsvCore, "_parse_block", lambda self, *a: (calls.append(a[0]), original(self, *a))[1])
+    with ss.CsvColumn(big, "x").open("double") as array:
+        for piece in array.iter_blocks(1000):
+            pass
+    assert sorted(set(calls)) == calls == [0, 1, 2, 3]
+
+
+def test_reader_identity_ignores_what_does_not_change_values(big):
+    spec = ss.CsvColumn(big, "x").checked()
+    with spec.open() as a, spec.open("text") as b, spec.open("category") as c:
+        assert a.identity() == b.identity() == c.identity()
+    with spec.open("double") as a, spec.open("double", nullable=True) as b:
+        assert a.identity() == b.identity()
+    with spec.open("integer") as a, spec.open("integer", nullable=True) as b:
+        assert a.identity() != b.identity()
+
+
+def test_random_quoted_records_across_blocks_and_ranges(tmp_path, monkeypatch):
+    """Quoted cells with line ends, across block boundaries, in ranges, with
+    tiny scan chunks, against Python's csv module."""
+    import seriessource.csvarrays as module
+    rng = random.Random(11)
+    alphabet = ["a", ",", '"', "\n", "\r\n", "é", "1"]
+    rows = [["".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 5))), str(i)] for i in range(B + 300)]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n", quoting=csv.QUOTE_ALL)
+    writer.writerow(["text", "n"])
+    writer.writerows(rows)
+    path = _write(tmp_path / "r.csv", buffer.getvalue())
+    whole = ss.CsvColumn(path, "text").checked()
+    assert _read(whole) == [row[0] for row in rows]
+    monkeypatch.setattr(module, "_SCAN_BYTES", 13)
+    assert ss.CsvColumn(path, "text").checked() == whole
+    data = path.read_bytes()
+    offsets, pos = [], whole.byte_range[0]  # each record's start, as the csv module wrote it
+    for row in rows:
+        offsets.append(pos)
+        pos += len(('"' + '","'.join(cell.replace('"', '""') for cell in row) + '"\r\n').encode())
+    assert pos == len(data)
+    for first, last in [(B - 2, B + 2), (5, 6), (B + 299, B + 300)]:
+        end = offsets[last] if last < len(offsets) else len(data)
+        part = ss.CsvColumn(path, "n", byte_range=(offsets[first], end))
+        assert _read(part, "integer").tolist() == list(range(first, last))
+        assert _read(part.checked(), "integer").tolist() == list(range(first, last))

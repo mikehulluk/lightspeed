@@ -1,7 +1,7 @@
 """Read HDF5 datasets: a 1-D dataset, a column of a 2-D one, a field of a
 compound one, and strings.
 
-Needs h5py. Run: uv run --with h5py python examples/02_hdf5.py
+Needs h5py. Run: uv run --with h5py python examples/l1/02_hdf5.py
 """
 
 import tempfile

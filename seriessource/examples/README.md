@@ -1,12 +1,15 @@
 # seriessource examples
 
 Each script makes its own small files in a temporary folder and prints what
-it reads. Run them from `seriessource/`:
+it reads. They are grouped by level: `l1/` for single arrays (level 1).
+Run them from `seriessource/`:
 
 ```
-uv run python examples/01_binary_files.py
-uv run --with h5py python examples/02_hdf5.py
+uv run python examples/l1/01_binary_files.py
+uv run --with h5py python examples/l1/02_hdf5.py
 ```
+
+## `l1/`: arrays
 
 | Script | Shows |
 |---|---|
@@ -17,6 +20,6 @@ uv run --with h5py python examples/02_hdf5.py
 | `05_checks.py` | `checked()`: appends are fine, edits raise; identity follows content, not location |
 | `06_json.py` | saving specs as JSON with relative paths, and reading them back |
 
-These cover level 1 (single arrays), the part built so far. Recordings
-(level 2), templates and following (level 3), and the writer come with later
-steps of `doc/seriessource.md`, section 16.
+Level 1 is the part built so far. Recordings (level 2, `l2/`), templates
+and following (level 3, `l3/`), and the writer come with later steps of
+`doc/seriessource.md`, section 16.

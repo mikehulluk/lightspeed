@@ -1,7 +1,7 @@
 """Save a spec as JSON and read it back. Paths are written relative to the
 folder the JSON goes in, so the folder can be moved.
 
-Run: uv run python examples/06_json.py
+Run: uv run python examples/l1/06_json.py
 """
 
 import json
