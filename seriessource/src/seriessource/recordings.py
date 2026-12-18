@@ -311,6 +311,11 @@ class Table:
         parts = tuple(self.parts)
         if not all(isinstance(p, Part) for p in parts):
             raise SpecError(f"{where}: parts are ss.Part")
+        # A part's start given as a datetime, timedelta, date or number: as
+        # the text its index holds.
+        parts = tuple(part if part.start is None else
+                      replace(part, start=self.index.start_text(part.start, f"{where}, part {number}'s start"))
+                      for number, part in enumerate(parts))
         object.__setattr__(self, "parts", parts)
         if self.first_position is not None and (not _plain_int(self.first_position) or self.first_position < 0):
             raise SpecError(f"{where}: firstPosition is a whole number from 0")

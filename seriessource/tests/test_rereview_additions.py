@@ -393,6 +393,94 @@ def test_array_identity_is_the_identity_level_2_reads(tmp_path):
         table.array_identity(-1, "arrays", "v")
 
 
+# --------------------------------------------------------------- index constructors
+
+
+def test_time_indexes_take_datetimes_and_timedeltas():
+    moment = dt.datetime(2026, 12, 18, 10, 0, 0, 250_000, tzinfo=dt.timezone(dt.timedelta(hours=1)))
+    index = ss.RegularTime(start=moment, step=dt.timedelta(milliseconds=1))
+    assert index.to_json() == {"kind": "regularTime", "start": "2026-12-18T09:00:00.25Z", "step": "1 ms"}
+    assert ss.RegularTime(start=np.datetime64("2026-12-18T09:00:00.000000001"),
+                          step=np.timedelta64(90, "s")).to_json() == {
+        "kind": "regularTime", "start": "2026-12-18T09:00:00.000000001Z", "step": "90 s"}
+    assert ss.RegularTime(start=np.datetime64("2026-12"), step=np.timedelta64(2, "h")).start == "2026-12-01T00:00:00Z"
+    assert ss.RegularTime(start=dt.timedelta(seconds=-3), step=np.timedelta64(250, "us")).to_json() == {
+        "kind": "regularTime", "start": "-3 s", "step": "250 us"}
+    assert ss.RegularTime(start=dt.timedelta(0), step=np.timedelta64(1, "ps")).step == "1/1000000000000 s"
+    assert ss.IrregularTime(column="t", unit="ms", start=dt.datetime(2026, 1, 1, tzinfo=UTC),
+                            gap_over=dt.timedelta(minutes=2)).to_json() == {
+        "kind": "irregularTime", "column": "t", "unit": "ms", "start": "2026-01-01T00:00:00Z", "gapOver": "2 min"}
+
+
+def test_a_naive_datetime_and_a_bare_number_are_refused():
+    with pytest.raises(ss.SpecError, match="give it a tz"):
+        ss.RegularTime(start=dt.datetime(2026, 1, 1), step="1 s")
+    with pytest.raises(ss.SpecError, match="bare number"):
+        ss.RegularTime(step=0.001)
+    with pytest.raises(ss.SpecError, match="fixed length"):
+        ss.RegularTime(step=np.timedelta64(1, "M"))
+    with pytest.raises(ss.SpecError, match="NaT"):
+        ss.RegularTime(start=np.datetime64("NaT"), step="1 s")
+    with pytest.raises(ss.SpecError, match="nanoseconds"):
+        ss.RegularTime(start=np.datetime64("2026-01-01T00:00:00.000000000001"), step="1 s")
+
+
+def test_calendars_take_dates():
+    assert ss.RegularCalendar(start=dt.date(2024, 4, 1), step="1 quarter").start == "2024-Q2"
+    assert ss.RegularCalendar(start=dt.date(2024, 1, 15), step="1 day").start == "2024-01-15"
+    assert ss.RegularCalendar(start=dt.date(2024, 12, 30), step="1 week").start == "2025-W01"
+    assert ss.RegularCalendar(start=np.datetime64("2024-03-01"), step="2 month").start == "2024-03"
+    assert ss.RegularCalendar(start=dt.date(2024, 1, 1), step="1 year").start == "2024"
+    with pytest.raises(ss.SpecError, match="not the first day of a month"):
+        ss.RegularCalendar(start=dt.date(2024, 1, 2), step="1 month")
+    with pytest.raises(ss.SpecError, match="not a datetime"):
+        ss.RegularCalendar(start=dt.datetime(2024, 1, 1, tzinfo=UTC), step="1 day")
+
+
+@pytest.mark.parametrize(("value", "text"), [
+    (0.1, "0.1"), (1e-05, "0.00001"), (1e20, "100000000000000000000"), (2.5, "2.5"), (-0.0, "0"), (3, "3"),
+    (np.float32(0.1), "0.1"), (Fraction(1, 8), "0.125"), (Fraction(1, 3), "1/3"), (Fraction(-7, 2), "-3.5"),
+    (decimal.Decimal("1.50"), "1.5"), (np.int64(4), "4"), (5e-324, None)])
+def test_regular_float_takes_numbers_exactly(value, text):
+    index = ss.RegularFloat(start=value, step=value if value > 0 else 1)
+    if text is not None:
+        assert index.start == text
+    if isinstance(value, float):
+        assert float(index.start) == value
+
+
+def test_regular_float_refuses_what_is_not_finite():
+    with pytest.raises(ss.SpecError, match="finite"):
+        ss.RegularFloat(step=float("nan"))
+    with pytest.raises(ss.SpecError, match="finite"):
+        ss.RegularFloat(step=float("inf"))
+
+
+def test_regular_int_keeps_plain_ints():
+    index = ss.RegularInt(start=np.int64(3), step=np.int32(2))
+    assert type(index.start) is int and type(index.step) is int
+    assert json.dumps(index.to_json())
+
+
+def test_a_parts_start_takes_the_same_values(tmp_path):
+    a, b = _npys(tmp_path, 3, 3)
+    time = ss.Table("t", ss.RegularTime(start=dt.datetime(2026, 1, 1, tzinfo=UTC), step=dt.timedelta(seconds=1)),
+                    [ss.Column("v", "double")],
+                    [ss.Part({"v": ss.Npy(a)}),
+                     ss.Part({"v": ss.Npy(b)}, start=np.datetime64("2026-01-01T00:01:00"))])
+    assert time.parts[1].start == "2026-01-01T00:01:00Z"
+    assert time.to_json()["parts"][1]["start"] == "2026-01-01T00:01:00Z"
+    calendar = ss.Table("c", ss.RegularCalendar(start="2024-01", step="1 month"), [ss.Column("v", "double")],
+                        [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)}, start=dt.date(2024, 6, 1))])
+    assert calendar.parts[1].start == "2024-06"
+    number = ss.Table("n", ss.RegularFloat(step=0.5), [ss.Column("v", "double")],
+                      [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)}, start=10.25)])
+    assert number.parts[1].start == "10.25"
+    with pytest.raises(ss.SpecError, match="give it a tz"):
+        ss.Table("t", ss.RegularTime(step="1 s"), [ss.Column("v", "double")],
+                 [ss.Part({"v": ss.Npy(a)}, start=dt.datetime(2026, 1, 1))])
+
+
 # --------------------------------------------------------------- write_json_atomic
 
 

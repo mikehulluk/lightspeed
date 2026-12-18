@@ -10,10 +10,13 @@ an ordinal, so stepping by periods is integer arithmetic.
 from __future__ import annotations
 
 import datetime as _dt
+import decimal as _decimal
 import re
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
+
+import numpy as np
 
 from .arrays import _expect_object, _optional, _plain_int
 from .errors import SpecError
@@ -102,6 +105,184 @@ def parse_start(text: Any, what: str) -> TimePoint:
     if _MOMENT.match(text) or re.match(r"^\d{4}-", text):
         return TimePoint(True, parse_moment(text, what))
     return TimePoint(False, parse_duration(text, what))
+
+
+# --- Python and numpy values, as the text a spec holds ------------------------
+#
+# Index fields are text ("2026-12-18T09:00:00Z", "1 ms", "0.25", "2024-01").
+# Constructors also take the Python and numpy values that say the same thing
+# exactly, and write them as that text, so the JSON form is unchanged.
+
+_NUMPY_UNITS = {"W": Fraction(604800), "D": Fraction(86400), "h": Fraction(3600), "m": Fraction(60),
+                "s": Fraction(1), "ms": Fraction(1, 10**3), "us": Fraction(1, 10**6), "ns": Fraction(1, 10**9),
+                "ps": Fraction(1, 10**12), "fs": Fraction(1, 10**15), "as": Fraction(1, 10**18)}
+_UTC_EPOCH = _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+
+
+def _numpy_seconds(value: Any, what: str) -> Fraction:
+    """A numpy datetime64 (seconds since 1970, taken as UTC) or timedelta64
+    (seconds), exactly."""
+    if np.isnat(value):
+        raise SpecError(f"{what} is NaT, which is no time")
+    unit, multiple = np.datetime_data(value.dtype)
+    if unit in ("Y", "M"):
+        if isinstance(value, np.timedelta64):
+            raise SpecError(f"{what}: {value!r} is in years or months, which are not a fixed length")
+        value = value.astype("datetime64[D]")
+        unit, multiple = "D", 1
+    if unit not in _NUMPY_UNITS:
+        raise SpecError(f"{what}: {value!r} has no unit")
+    return int(value.astype(np.int64)) * multiple * _NUMPY_UNITS[unit]
+
+
+def _moment_seconds(value: Any, what: str) -> Fraction | None:
+    """An aware datetime or a datetime64 (UTC) as seconds since 1970; None
+    for anything else. A naive datetime raises."""
+    if isinstance(value, _dt.datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise SpecError(f"{what}: {value!r} has no time zone, so it is not a moment: give it a tz, such as "
+                            "datetime.timezone.utc")
+        delta = value - _UTC_EPOCH
+        return Fraction(delta.days * 86400 + delta.seconds) + Fraction(delta.microseconds, 10**6)
+    if isinstance(value, np.datetime64):
+        return _numpy_seconds(value, what)
+    return None
+
+
+def _duration_seconds(value: Any, what: str) -> Fraction | None:
+    """A timedelta or timedelta64 as seconds; None for anything else."""
+    if isinstance(value, _dt.timedelta):
+        return Fraction(value.days * 86400 + value.seconds) + Fraction(value.microseconds, 10**6)
+    if isinstance(value, np.timedelta64):
+        return _numpy_seconds(value, what)
+    return None
+
+
+def moment_text(seconds: Fraction, what: str) -> str:
+    """Seconds since 1970 as a moment's text: UTC, ending Z, the fraction
+    of a second to the nanosecond with no trailing zeros."""
+    days, rest = divmod(Fraction(seconds), 86400)
+    try:
+        day = _dt.date.fromordinal(_EPOCH + int(days))
+    except (ValueError, OverflowError):
+        raise SpecError(f"{what}: the moment is outside the years 1 to 9999") from None
+    whole = int(rest)
+    nanoseconds = (rest - whole) * 10**9
+    if nanoseconds.denominator != 1:
+        raise SpecError(f"{what}: the moment is not a whole number of nanoseconds")
+    text = f"{day.isoformat()}T{whole // 3600:02d}:{whole // 60 % 60:02d}:{whole % 60:02d}"
+    if nanoseconds:
+        text += f".{int(nanoseconds):09d}".rstrip("0")
+    return text + "Z"
+
+
+def duration_text(seconds: Fraction) -> str:
+    """Seconds as a duration's text: a whole number of the largest unit that
+    holds it exactly ("90 s", "2 h", "250 us"), else a fraction of a second
+    ("1/3 s")."""
+    seconds = Fraction(seconds)
+    if seconds == 0:
+        return "0 s"
+    for unit in ("h", "min", "s", "ms", "us", "ns"):
+        count = seconds / SECONDS[unit]
+        if count.denominator == 1:
+            return f"{count.numerator} {unit}"
+    return f"{exact(seconds)} s"
+
+
+def number_text(value: Any, what: str) -> Any:
+    """A number as the text a regularFloat holds: an int as it is; a float
+    as the shortest decimal that reads back as it (repr: float(text) ==
+    value; for a numpy float32, its own shortest, "0.1"); a
+    Fraction or Decimal exactly, as a decimal if it has a finite one, else
+    "p/q". Text, and anything else, as it was (checked when parsed)."""
+    if isinstance(value, (bool, np.bool_)) or isinstance(value, str):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    if isinstance(value, (float, np.floating)):
+        if not np.isfinite(value):
+            raise SpecError(f"{what} is a finite number, not {value!r}")
+        return _decimal_text(_decimal.Decimal(np.format_float_positional(value, unique=True, trim="-")))
+    if isinstance(value, _decimal.Decimal):
+        if not value.is_finite():
+            raise SpecError(f"{what} is a finite number, not {value!r}")
+        return _decimal_text(value)
+    if isinstance(value, Fraction):
+        denominator = value.denominator
+        twos = fives = 0
+        while denominator % 2 == 0:
+            denominator //= 2
+            twos += 1
+        while denominator % 5 == 0:
+            denominator //= 5
+            fives += 1
+        if denominator != 1:
+            return exact(value)
+        places = max(twos, fives)
+        return _decimal_text(_decimal.Decimal(value.numerator * 10**places // value.denominator).scaleb(-places))
+    return value
+
+
+def _decimal_text(value: _decimal.Decimal) -> str:
+    """A finite Decimal as plain digits: no exponent, no trailing zeros
+    after the point, no "-0"."""
+    if value == 0:
+        return "0"
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def time_text(value: Any, what: str) -> Any:
+    """A start as the text a time index holds: an aware datetime or a
+    datetime64 (taken as UTC) as a moment; a timedelta or timedelta64 as
+    an elapsed time. Text, and anything else, as it was."""
+    moment = _moment_seconds(value, what)
+    if moment is not None:
+        return moment_text(moment, what)
+    elapsed = _duration_seconds(value, what)
+    if elapsed is not None:
+        return duration_text(elapsed)
+    return value
+
+
+def duration_value_text(value: Any, what: str) -> Any:
+    """A step or gapOver as a duration's text: a timedelta or timedelta64.
+    Text, and anything else, as it was."""
+    if isinstance(value, (_dt.datetime, np.datetime64)):
+        raise SpecError(f"{what} is a duration, such as \"1 ms\" or a timedelta, not a moment ({value!r})")
+    seconds = _duration_seconds(value, what)
+    if seconds is not None:
+        return duration_text(seconds)
+    if isinstance(value, (int, float, Fraction, _decimal.Decimal, np.number)) and not isinstance(value, bool):
+        raise SpecError(f"{what} is a duration with its unit, such as \"1 ms\" or a timedelta, not the bare "
+                        f"number {value!r}")
+    return value
+
+
+def period_text(value: Any, kind: str | None, what: str) -> Any:
+    """A calendar start as a period's text: a `date` (or a datetime64 of a
+    whole day) as the period of `kind` it is the first day of, else
+    SpecError. Text, and anything else, as it was."""
+    if isinstance(value, np.datetime64) and not np.isnat(value):
+        day = value.astype("datetime64[D]")
+        if day != value:
+            raise SpecError(f"{what} is a day, and {value!r} has a time of day")
+        value = _dt.date.fromordinal(_EPOCH + int(day.astype(np.int64)))
+    if isinstance(value, _dt.datetime):
+        raise SpecError(f"{what} is a calendar period or a date, not a datetime ({value!r}): give a date")
+    if not isinstance(value, _dt.date):
+        return value
+    kind = kind or "day"
+    texts = {"day": value.isoformat(), "week": "{0:04d}-W{1:02d}".format(*value.isocalendar()[:2]),
+             "month": f"{value.year:04d}-{value.month:02d}",
+             "quarter": f"{value.year:04d}-Q{(value.month - 1) // 3 + 1}", "year": f"{value.year:04d}"}
+    text = texts[kind]
+    if parse_period(text, what).first_day() != value:
+        raise SpecError(f"{what}: {value} is not the first day of a {kind}, so it names no {kind}")
+    return text
 
 
 # --- calendar periods -------------------------------------------------------
@@ -265,6 +446,11 @@ class Index:
 
     # -- parts (section 7.3)
 
+    def start_text(self, value: Any, where: str) -> Any:
+        """A part's `start` as the index holds it: Python and numpy values
+        converted as the index's own start is (Table does this)."""
+        return value
+
     def check_part(self, start: Any, start_row: Any, where: str) -> None:
         """A part's own `start` and `startRow`, or SpecError."""
         if start is not None or start_row is not None:
@@ -337,12 +523,17 @@ class RegularTime(_Regular):
     def __post_init__(self) -> None:
         if self.step is None:
             raise SpecError("a regularTime index needs a step, such as \"1 ms\"")
+        object.__setattr__(self, "step", duration_value_text(self.step, "a regularTime index's step"))
+        object.__setattr__(self, "start", self.start_text(self.start, "a regularTime index's start"))
         self._start_value(self._table_start(), "a regularTime index's start")
         if self._step() <= 0:
             raise SpecError(f"a regularTime index's step must be more than 0, not {self.step!r}")
 
     def _table_start(self) -> str:
         return "0 s" if self.start is None else self.start
+
+    def start_text(self, value: Any, where: str) -> Any:
+        return time_text(value, where)
 
     def _step(self) -> Fraction:
         return parse_duration(self.step, "a regularTime index's step")
@@ -384,6 +575,8 @@ class IrregularTime(Index):
             raise SpecError("an irregularTime index names its column")
         if self.unit is not None and self.unit not in SECONDS:
             raise SpecError(f"an irregularTime index's unit is one of {', '.join(SECONDS)}, not {self.unit!r}")
+        object.__setattr__(self, "start", self.start_text(self.start, "an irregularTime index's start"))
+        object.__setattr__(self, "gap_over", duration_value_text(self.gap_over, "gapOver"))
         if self.start is not None:
             if self.unit is None:
                 raise SpecError("an irregularTime index over a column of date-times has no start: each value is "
@@ -391,6 +584,9 @@ class IrregularTime(Index):
             parse_start(self.start, "an irregularTime index's start")
         if self.gap_over is not None and parse_duration(self.gap_over, "gapOver") <= 0:
             raise SpecError("gapOver must be more than 0")
+
+    def start_text(self, value: Any, where: str) -> Any:
+        return time_text(value, where)
 
     def _start(self, start: Any) -> TimePoint:
         return parse_start(start if start is not None else (self.start or "0 s"), "start")
@@ -443,13 +639,17 @@ class RegularCalendar(_Regular):
         if self.start is None or self.step is None:
             raise SpecError("a regularCalendar index needs a start (a period, such as \"2024-01\") and a step "
                             "(such as \"1 month\")")
-        start = parse_period(self.start, "a regularCalendar index's start")
         count, kind = parse_calendar_step(self.step, "a regularCalendar index's step")
+        object.__setattr__(self, "start", period_text(self.start, kind, "a regularCalendar index's start"))
+        start = parse_period(self.start, "a regularCalendar index's start")
         if kind != start.kind:
             raise SpecError(f"a regularCalendar index's step is in its start's periods: {start.kind}s, not "
                             f"{kind}s ({self.step!r})")
         _anchor(self.render_anchor, "a regularCalendar index")
         _time_zone(self.time_zone, "a regularCalendar index's timeZone")
+
+    def start_text(self, value: Any, where: str) -> Any:
+        return period_text(value, parse_calendar_step(self.step, "step")[1], where)
 
     def _start_value(self, text: Any, where: str) -> Period:
         return parse_period(text, where)
@@ -544,12 +744,17 @@ class RegularInt(_RegularNumber):
         for name in ("start", "step"):
             if getattr(self, name) is not None and not _plain_int(getattr(self, name)):
                 raise SpecError(f"a regularInt index's {name} is a whole number")
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, int(getattr(self, name)))
         if self._step() <= 0:
             raise SpecError("a regularInt index's step must be more than 0")
         _label(self.unit, "a regularInt index")
 
     def _table_start(self) -> int:
         return 0 if self.start is None else self.start
+
+    def start_text(self, value: Any, where: str) -> Any:
+        return int(value) if _plain_int(value) else value
 
     def _start_value(self, text: Any, where: str) -> Fraction:
         if not _plain_int(text):
@@ -574,6 +779,8 @@ class RegularFloat(_RegularNumber):
     def __post_init__(self) -> None:
         if self.step is None:
             raise SpecError("a regularFloat index needs a step, such as \"0.25\"")
+        object.__setattr__(self, "step", number_text(self.step, "a regularFloat index's step"))
+        object.__setattr__(self, "start", number_text(self.start, "a regularFloat index's start"))
         parse_number(self._table_start(), "a regularFloat index's start")
         if self._step() <= 0:
             raise SpecError("a regularFloat index's step must be more than 0")
@@ -581,6 +788,9 @@ class RegularFloat(_RegularNumber):
 
     def _start_value(self, text: Any, where: str) -> Fraction:
         return parse_number(text, where)
+
+    def start_text(self, value: Any, where: str) -> Any:
+        return number_text(value, where)
 
     def _table_start(self) -> str:
         return "0" if self.start is None else self.start
