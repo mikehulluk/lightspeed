@@ -84,7 +84,7 @@ def test_nullable_text_round_trip_csv(tmp_path, values):
 
 
 @SETTINGS
-@given(values=st.lists(st.one_of(st.none(), st.text(st.characters(blacklist_characters="\x00"), min_size=1,
+@given(values=st.lists(st.one_of(st.none(), st.text(st.characters(blacklist_characters="\x00", blacklist_categories=("Cs",)), min_size=1,
                                                      max_size=8)), max_size=30))
 def test_nullable_text_round_trip_hdf5(tmp_path, values):
     spec = write(tmp_path / "run.h5", [ss.Column("s", "text", nullable=True)], {"s": np.array(values, dtype=object)})
@@ -613,3 +613,10 @@ def test_categories_round_trip(tmp_path, name):
     spec = write(tmp_path / name, [labelled, plain], {"s": ["run", None], "p": given})
     assert np.array_equal(column(spec, "s"), [3.0, np.nan], equal_nan=True)
     assert column(spec, "p").tolist() == given
+
+
+@pytest.mark.parametrize("name", FORMATS)
+def test_invalid_unicode_refused(tmp_path, name):
+    with pytest.raises(ValueError, match="not valid Unicode"):
+        write(tmp_path / name, [ss.Column("s", "text", nullable=True), ss.Column("n", "integer")],
+              {"s": np.array(["\ud800"], dtype=object), "n": np.arange(1)})
