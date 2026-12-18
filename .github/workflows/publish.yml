@@ -34,9 +34,6 @@ jobs:
         working-directory: python
     steps:
       - uses: actions/checkout@v7
-        with:
-          # setuptools-scm reads the version from the tags.
-          fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v10.1.0
 
@@ -44,11 +41,12 @@ jobs:
         run: uv run pytest -q
 
       - name: Build the sdist and wheel
-        run: uv build
+        # In the workspace uv builds into the root's dist/; keep python/dist.
+        run: uv build --out-dir dist
 
-      # The version comes from the tag, so a mismatch here means the tag is
-      # not on a clean release commit. Better to stop than to upload a
-      # 0.0.2.dev0 that can never be removed.
+      # The version is pyproject.toml's, so a mismatch here means the tag is
+      # not on the release commit. Better to stop than to upload a version
+      # that can never be removed.
       - name: Check the built version matches the tag
         run: |
           expected="lightspeed_series-${GITHUB_REF_NAME#python-v}"

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "setuptools-scm>=8"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,11 +7,10 @@ build-backend = "setuptools.build_meta"
 # light-speed project, so the distribution is lightspeed-series; the import
 # name stays lightspeed.
 name = "lightspeed-series"
-# The version is the latest python-v* git tag (python-v0.0.1 -> 0.0.1);
-# commits after it get a .devN suffix. The Haskell package is tagged
-# haskell-v* and released on its own. See [tool.setuptools_scm].
-dynamic = ["version"]
-description = "Fast, zoomable plots of very large series, from min/max level-of-detail pyramids cached in HDF5."
+# Released by pushing the tag python-v<version>, which must match this; the
+# Haskell package is tagged haskell-v* and released on its own.
+version = "0.1.0"
+description = "Fast, zoomable plots of very large recordings described by seriessource specs, from min/max level-of-detail pyramids cached in HDF5."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -30,12 +29,14 @@ classifiers = [
     "Typing :: Typed",
 ]
 # The core needs no plotting library: building and querying caches, and
-# lightspeed.view, which any plotting tool draws from. Drawing with
-# matplotlib (lightspeed.mpl) is the `mpl` extra.
+# lightspeed.RecordingView, which any plotting tool draws from. Drawing with
+# matplotlib (lightspeed.mpl) is the `mpl` extra. Recordings are described
+# by seriessource specs.
 dependencies = [
     "filelock>=3.12",
     "h5py>=3.10",
     "numpy>=1.26",
+    "seriessource[hdf5]",
 ]
 
 [project.optional-dependencies]
@@ -49,21 +50,16 @@ Homepage = "https://github.com/mikehulluk/lightspeed"
 Source = "https://github.com/mikehulluk/lightspeed"
 Issues = "https://github.com/mikehulluk/lightspeed/issues"
 
-[tool.setuptools_scm]
-# The git repository is the directory above this one.
-root = ".."
-fallback_version = "0.0.0"
-# Only python-v* tags count, so a Haskell release does not move this version.
-tag_regex = "^python-v(?P<version>[0-9]+(?:\\.[0-9]+)*(?:[-.+].*)?)$"
-
-[tool.setuptools_scm.scm.git]
-describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "python-v*"]
-
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 lightspeed = ["py.typed"]
+
+# While developing, the seriessource beside this package (lightspeed/ is a
+# uv workspace of python/ and seriessource/).
+[tool.uv.sources]
+seriessource = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

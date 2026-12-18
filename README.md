@@ -9,6 +9,7 @@ This repository holds two implementations of the same library:
 |---|---|---|
 | [`python/`](python/) | Python | `lightspeed-series` on PyPI (`import lightspeed`) |
 | [`haskell/`](haskell/) | Haskell | `lightspeed` (cabal) - not yet implemented |
+| [`seriessource/`](seriessource/) | Python | `seriessource`: the specs of recordings lightspeed plots ([doc/seriessource.md](doc/seriessource.md)) |
 
 Both read and write the same HDF5 cache file format: a cache built by one is
 read by the other. The format is the contract between them, written down in
@@ -20,18 +21,18 @@ implementations, and its `schema_version` bumped, together.
 - **Rolling series**: live data arriving while the series is plotted, with the
   pyramid extended as samples come in rather than rebuilt. Proposed design:
   [doc/rolling-series.md](doc/rolling-series.md).
-- **seriessource**: a separate package, beside this one, that describes source
-  recordings (HDF5, raw, CSV, logs that grow) for lightspeed and other tools,
-  read from scratch or incrementally. Proposed design:
-  [doc/seriessource.md](doc/seriessource.md).
 
 ## Python
+
+`python/` (lightspeed) and `seriessource/` are one uv workspace
+(`pyproject.toml` here), so lightspeed is developed against the seriessource
+beside it:
 
 ```sh
 cd python
 uv sync
 uv run pytest
-uv build          # sdist and wheel into python/dist/
+uv build --out-dir dist   # sdist and wheel into python/dist/
 ```
 
 ## Haskell
@@ -49,7 +50,7 @@ bug fix to one does not need a release of the other:
 
 | Package | Tag | Version comes from |
 |---|---|---|
-| Python | `python-v0.0.4` | the tag (setuptools-scm; other tags are ignored) |
+| Python | `python-v0.1.0` | `version` in `python/pyproject.toml`; the publish workflow checks it matches the tag |
 | Haskell | `haskell-v0.0.2` | `version:` in `haskell/lightspeed.cabal`; `haskell/check-release.sh` checks it matches the tag |
 
 What makes the two work together is the cache file's `schema_version`, not the
@@ -62,8 +63,8 @@ builds, checks the built version matches the tag, and uploads to PyPI through
 Trusted Publishing (no token):
 
 ```sh
-git tag -a python-v0.0.4 -m "lightspeed (Python) 0.0.4"
-git push origin python-v0.0.4
+git tag -a python-v0.1.0 -m "lightspeed (Python) 0.1.0"
+git push origin python-v0.1.0
 ```
 
 To release Haskell: set `version:` in `haskell/lightspeed.cabal`, commit, then
