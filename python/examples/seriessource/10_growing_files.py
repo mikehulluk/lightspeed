@@ -1,0 +1,49 @@
+"""Files that grow: plot again from a newer scan.
+
+See doc/seriessource.md, section 13.3.
+
+A growing recording is plotted again from template.scan(since=...): the
+parts that did not change are found in the cache, and the grown last part
+is built again, whole.
+
+Run: uv run python examples/seriessource/10_growing_files.py
+"""
+
+import tempfile
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+import lightspeed
+import seriessource as ss
+
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    cache = folder / "cache"
+    for n in (1, 2):
+        (folder / f"log-{n}.csv").write_text("value\n" + "".join(f"{i % 9}\n" for i in range(1000)))
+
+    template = ss.RecordingSpecTemplate(
+        files=ss.Glob(folder / "log-*.csv"), id="logs", updates="append",
+        tables=[ss.TableTemplate("t", index=ss.RegularTime(start="0 s", step="10 ms"),
+                                 columns=[ss.Column("value", "double")],
+                                 part=ss.Part(arrays={"value": ss.CsvColumn(ss.FILE, "value")}))])
+
+    def plot(spec):
+        built = [(0, 0)]
+        fig, ax = plt.subplots()
+        lightspeed.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append((done, total)))
+        return built[-1], ax.get_xlim()
+
+    spec = template.scan()
+    print(plot(spec))           # ((2000, 2000), (0.0, 19.99)): both files built
+
+    with open(folder / "log-2.csv", "a") as f:
+        f.write("".join(f"{i % 9}\n" for i in range(500)))
+    spec = template.scan(since=spec)
+    print(plot(spec))           # ((1500, 1500), (0.0, 24.99)): only the grown file built again
+
+    plt.close("all")
