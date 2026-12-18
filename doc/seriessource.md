@@ -135,7 +135,7 @@ Every level-1 spec names a file:
 
 | Kind | Python | Fields (optional in *italics*) |
 |---|---|---|
-| `hdf5` | `ss.Hdf5(file, "/x")` | `file`, `dataset`; *`column`* (of a 2-D dataset), *`field`* (of a compound dataset), *`labels`* (a dataset of label strings that integer codes index, for text and category columns), *`rows`*, *`check`* |
+| `hdf5` | `ss.Hdf5(file, "/x")` | `file`, `dataset`; *`column`* (of a 2-D dataset), *`field`* (of a compound dataset), *`rows`*, *`check`* |
 | `npy` | `ss.Npy(file)` | `file`; *`rows`*, *`check`* |
 | `raw` | `ss.Raw(file, dtype="<f4")` | `file`, `dtype`; *`offset`* (bytes before the first value, default 0), *`stride`* (bytes from one value's start to the next's, default the item size), *`rows`*, *`check`* |
 | `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, and `column` (a header name) or `columnNumber` (from 0, for a file without a header); *`format`*, *`bytes`*, *`check`* |
@@ -173,7 +173,7 @@ In a CSV, the column's `dtype` says how to parse the text:
 | `double` | a decimal number with an optional exponent (`format.decimal` may be `,`), or `inf`, `-inf`, `nan` in any case; nothing else | NaN |
 | `integer`, `natural` | a whole number | raises, unless the column is `nullable`: then the column is read as float64 with NaN, and a value beyond ±2^53 raises, since float64 cannot hold it exactly |
 | `boolean` | `true` / `false` | raises, unless `nullable`: then read as float64 1, 0 and NaN |
-| `text`, `category` | as it is; a quoted `""` is empty text | absent |
+| `text`, `category` | as it is; a quoted `""` is empty text. A category column with `categories` holds whole-number codes | absent |
 | `date` | ISO 8601 date | raises, unless `nullable` |
 | `datetime` | ISO 8601 date and time **with** `Z` or an offset; without one, raises (a clock time with no zone is not a moment) | raises, unless `nullable` |
 | `calendarPeriod` | an ISO period: `2024-01-15`, `2024-W03`, `2024-01`, `2024-Q1`, `2024` (section 7.2) | raises, unless `nullable` |
@@ -183,11 +183,13 @@ A cell that does not parse raises, naming the file, line and column.
 In binary files, values are stored as: `double` float64 or float32;
 `integer` and `natural` any integer type; `boolean` uint8 0 / 1; `datetime`
 int64 nanoseconds since 1970-01-01T00:00:00Z; `date` int32 days since
-1970-01-01; `text`, `category` and `calendarPeriod` integer codes into a
-`labels` dataset of UTF-8 strings (HDF5 only).
+1970-01-01; `category` any integer type (section 7.1); `text` and
+`calendarPeriod` UTF-8 strings (HDF5 only), periods written as in a CSV.
 
-An `ArraySource` gives numbers. A text, category or calendar-period column
-gives its integer codes, and `labels()` gives the strings they stand for.
+An `ArraySource` gives numbers. A category column gives its integer codes,
+and `labels()` the strings they stand for (section 7.1). A text or
+calendar-period column gives codes numbered in order of first appearance,
+and `labels()` the strings.
 
 ### 5.4 CSV format
 
@@ -235,9 +237,7 @@ or scanned.
   chunking and byte order do not change a check.
 - **`dtype`** (binary): the stored type, as a numpy type string; a file whose
   dataset now has another type raises, even if its bytes hash the same.
-- **`header`** (CSV): SHA-256 of the bytes before the first record. **`labels`**
-  (HDF5 text and category columns): SHA-256 of the label strings, hashed as
-  above.
+- **`header`** (CSV): SHA-256 of the bytes before the first record.
 - **Shared checks.** CSV columns of one part that come from the same file and
   range share their blocks: the first carries the check and the others say
   `"check": {"kind": "sameAs", "column": "x"}`.
@@ -288,7 +288,7 @@ with force.open() as array:          # an ArraySource
 
 `ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) and
 `StatusMap` move here from lightspeed, which re-exports them; their h5py
-import becomes lazy (h5py is an extra). A text, category or calendar-period
+import becomes lazy (h5py is an extra). A category, text or calendar-period
 column's `dtype` is its integer codes' type, and `labels()` gives the strings.
 Identity is a separate protocol, `IdentifiedArray` (`identity()`), so
 existing `isinstance(x, ArraySource)` checks keep passing.
@@ -329,6 +329,29 @@ existing `isinstance(x, ArraySource)` checks keep passing.
 false), `parts`, and `firstPosition` (optional, section 7.3). Column names are unique across the recording, so a
 reference names a column without its table. A recording sampled at two rates
 has two tables.
+
+**Categories as integers** (decided 2026-12-18). Data often gives a category
+as a number: `3` means "running". A `category` column may list what its codes
+mean:
+
+```json
+{"name": "state", "dtype": "category",
+ "categories": [{"code": 0, "label": "idle"},
+                {"code": 3, "label": "running"},
+                {"code": 7, "label": "fault"}]}
+```
+
+- The column's arrays are any integers: HDF5, `.npy`, raw, or a CSV column of
+  whole numbers. Nothing in the file changes.
+- Codes need not be consecutive; the order listed is the order categories are
+  shown in.
+- A code not listed raises when read, naming the code and the row.
+- Without `categories`, a category column of integers has one category per
+  distinct number, named by it (trial numbers); a CSV category column of text
+  has one per distinct text, in order of first appearance.
+- An HDF5 enum dataset gives its own mapping: `ss.hdf5` fills `categories` in
+  from it, and a mapping that disagrees with the enum raises.
+- Status codes (section 7.6) are the same idea for whether a row is good.
 
 **A part** is consecutive rows of every column of its table: `arrays` maps
 each column to a level-1 spec (every column must be given, and all must have
@@ -462,10 +485,11 @@ Two digests over RFC 8785 canonical JSON:
 - **`dataSha256`**: everything values depend on, in a normalised form
   (defaults filled in, durations as reduced fractions of a second, moments as
   nanoseconds): each table's index, its parts' `start` and `startRow`, column
-  names, dtypes and `nullable`, status codes and their meanings, and for each
+  names, dtypes and `nullable`, category codes and their labels (the label is
+  the value seen), status codes and their meanings, and for each
   array its kind, what it selects (dataset, column, field, CSV column and
   format), its rows within the file's data, and its content:
-  - checked: the `dtype`, `header`, `labels` and the `rows` and `sha256` of the
+  - checked: the `dtype`, `header`, and the `rows` and `sha256` of the
     blocks it overlaps;
   - a `url`: the file's `sha256`;
   - unchecked: its resolved path, size, modification time, change time and
@@ -529,6 +553,9 @@ spec = ss.csv("trial-07.csv", time="Time (s)", columns=["Force (N)", "State"],
 - **CSV** reads every column (or `columns=`) in one pass, as numbers unless
   `types=` says otherwise. Types are never guessed: a cell that does not parse
   raises, naming the line.
+- **Categories:** `categories={"state": {0: "idle", 3: "running"}}` makes an
+  integer column a category column with those labels; `types={"state":
+  "category"}` alone names each category by its number or text.
 - **Status:** `status=` maps a column to the dataset or CSV column of its codes,
   and `codes=` lists what they mean (default `ss.VALID_INVALID`).
 - Helpers describe files as they are and write nothing; `spec.checked()`
@@ -754,8 +781,9 @@ spec = out.spec                                             # checked; also stor
   codes at `/<table>/<column>.status`. A column is readable alone, by any
   HDF5 tool, and datasets grow as rows are written.
 - **Stored types:** as given (`float32` stays `float32`), and as section 5.3
-  for the other types; text, category and calendar-period columns as integer
-  codes plus `/<table>/<column>.labels`.
+  for the other types: a category column as its integer codes, its labels in
+  the spec stored in the file (section 7.1), or as an HDF5 enum when written
+  from strings, so other HDF5 tools see the labels too.
 - **Compression:** `none` (the default), or `gzip` at a level from 1 to 9 with
   the shuffle filter, which every HDF5 library reads without plugins. LZF and
   other plugin filters are not offered, since a reader in another language
