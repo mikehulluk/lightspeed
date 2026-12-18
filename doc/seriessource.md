@@ -315,7 +315,15 @@ Decided 2026-12-18. A table says when its rows are in one of two ways:
   `"2024"`; `step` as `"1 day"`, `"1 month"` and so on. A calendar column holds
   `calendarPeriod` values written the same way, or `date`s with a `unit`.
   `renderAnchor` (`periodStart`, the default, `periodMidpoint` or `periodEnd`)
-  says where in its period a reading is drawn.
+  says where in its period a reading is drawn. Weeks start on Monday, as ISO
+  weeks do.
+- **`timeZone`** (optional, calendar indexes; decided 2026-12-18): an IANA
+  name, such as `"Europe/London"`, saying where a day begins. With it, a day
+  runs from local midnight to local midnight (23 or 25 hours on clock-change
+  days). Without it, a calendar index is only dates: drawing and comparing by
+  date work, and anything that needs the moment a period starts (a UTC axis,
+  data with clock times, `EveryCalendar` rollover) raises, asking for a time
+  zone, rather than assuming UTC.
 - **`gapOver`** (irregularTime, from limelight's planned SES-C2): a duration
   (`"5 s"`); a longer step between rows is drawn as a gap, not a line.
 - Values of a time or calendar column must not decrease, within a part or from
@@ -645,7 +653,7 @@ out.template.save("results/rig.template.json")
 
 - Rolling by data time (`Every`, `EveryCalendar`) cuts files at row times, so
   the same data always rolls the same way. `EveryCalendar("day")` needs a time
-  zone to say when a day starts (section 17).
+  zone to say when a day starts (section 7.2).
 - Names must sort in time order (`{n:06d}` or a date), because a template reads
   files in name order.
 - `RollingWriter` (kept 2026-12-17) is this writer with `rollover` set.
@@ -989,14 +997,5 @@ lightspeed/
 
 ## 17. Open questions
 
-1. **Calendar indexes.** Kept (2026-12-18): saying "these are daily readings"
-   or "monthly" needs `regularCalendar` / `irregularCalendar`, and
-   `calendarPeriod` is the type of an irregular calendar index's column, so
-   language-v2.md's question whether to drop it is answered: no. Downstream
-   libraries that cannot use them yet raise a clear error. Proposed, not yet
-   agreed: an optional `timeZone` (IANA name) saying which zone a day is in,
-   needed to place a period on a UTC axis and for `EveryCalendar` rollover;
-   and weeks starting on Monday, as ISO weeks do. (`start` written as a period
-   is in section 7.2.)
-2. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
+1. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
    not covered; `"append"` covers CSV and raw files only.
