@@ -1,0 +1,49 @@
+"""Readings for a whole day or month, on a calendar index.
+
+See doc/seriessource.md, sections 7.2 and 13.2 (x for each index).
+
+A calendar index draws each reading on the day its renderAnchor names (the
+period's start, by default). Without a time zone it is only dates: the axis
+shows dates. With one, a day runs from local midnight, so the axis is UTC.
+
+Run: uv run python examples/seriessource/05_calendar.py
+"""
+
+import tempfile
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
+
+import lightspeed
+import seriessource as ss
+
+with tempfile.TemporaryDirectory() as folder:
+    folder = Path(folder)
+    cache = folder / "cache"
+    (folder / "monthly.csv").write_text("month,rain (mm)\n2024-01,81.2\n2024-02,60.4\n2024-03,55.0\n")
+    (folder / "daily.csv").write_text("value\n" + "".join(f"{i % 5}\n" for i in range(60)))
+
+    # A column of periods: each month drawn at its first day.
+    spec = ss.from_csv(folder / "monthly.csv", time="month", types={"month": "calendarPeriod"})
+    print(lightspeed.axis_kind(spec.tables[0].index))      # dates
+    fig, ax = plt.subplots()
+    plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
+    print([mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()])
+    # ['2024-01-01', '2024-02-01', '2024-03-01']
+
+    # Evenly spaced days, in London: x is the UTC moment each local day begins.
+    spec = ss.from_csv(folder / "daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
+    print(lightspeed.axis_kind(spec.tables[0].index))      # utc
+    fig, ax = plt.subplots()
+    plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
+    for x in plot.lines[0].get_xdata()[:3]:
+        print(mdates.num2date(x))
+    # 2024-03-30 00:00:00+00:00
+    # 2024-03-31 00:00:00+00:00
+    # 2024-03-31 23:00:00+00:00     (clocks went forward: local midnight is 23:00 UTC)
+
+    plt.close("all")

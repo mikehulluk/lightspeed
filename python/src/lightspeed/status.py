@@ -14,9 +14,9 @@ per sample - and a table saying what each code means:
 
 Each kind of missing is a bit of a per-bucket mask, so the pyramid can say,
 at every zoom, which kinds of missing a bucket holds. Bit 0 is a NaN under a
-valid code (or in a series with no status at all), bit 1 a code the table
-does not name, and the declared missing codes take the bits after that, in
-the order they are declared.
+valid code (or in a series with no status at all); bit 1 is not used (it was
+a code the table does not name, which now raises); the declared missing
+codes take the bits from 2, in the order they are declared.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ VALID = -1
 SKIP = -2
 
 NAN_KIND = 0
-UNKNOWN_KIND = 1
 FIRST_DECLARED_KIND = 2
 MASK_DTYPE = np.uint32
 MAX_KINDS = 32
@@ -42,7 +41,7 @@ MEANINGS = ("valid", "skip", "absent")
 
 @dataclass(frozen=True)
 class StatusMap:
-    """Status code -> VALID, SKIP or a missing kind's bit; any other code is UNKNOWN_KIND."""
+    """Status code -> VALID, SKIP or a missing kind's bit; any other code raises."""
 
     codes: tuple[int, ...]
     kinds: tuple[int, ...]
@@ -69,19 +68,23 @@ class StatusMap:
         ordered = sorted(pairs)
         return cls(codes=tuple(ordered), kinds=tuple(pairs[code] for code in ordered))
 
+    def kind_of(self, code: int) -> int:
+        return self.kinds[self.codes.index(code)]
+
     def classify(self, status: np.ndarray) -> np.ndarray:
-        """Each code's kind (VALID, SKIP or a missing bit), as int8."""
+        """Each code's kind (VALID, SKIP or a missing bit), as int8; ValueError
+        for a code the map does not name."""
         status = np.asarray(status)
-        result = np.full(status.shape, UNKNOWN_KIND, dtype=np.int8)
-        if not self.codes or status.size == 0:
-            return result
+        if status.size == 0:
+            return np.empty(status.shape, dtype=np.int8)
         codes = np.asarray(self.codes, dtype=np.int64)
         kinds = np.asarray(self.kinds, dtype=np.int8)
         values = status.astype(np.int64, copy=False)
-        positions = np.clip(np.searchsorted(codes, values), 0, len(codes) - 1)
-        known = codes[positions] == values
-        result[known] = kinds[positions[known]]
-        return result
+        positions = np.clip(np.searchsorted(codes, values), 0, max(len(codes) - 1, 0))
+        known = codes[positions] == values if len(codes) else np.zeros(values.shape, dtype=bool)
+        if not known.all():
+            raise ValueError(f"status code {int(values[np.argmin(known)])} is not declared")
+        return kinds[positions]
 
     def fingerprint(self) -> str:
         """Stable text naming this mapping, for cache identity."""

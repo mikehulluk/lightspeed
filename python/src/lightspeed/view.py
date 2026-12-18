@@ -4,14 +4,12 @@
 buckets". Drawing it well takes a few decisions more, the same whatever
 draws it: how many buckets a view of a given pixel width needs, when the
 view has not changed and need not be drawn again, when to stop drawing an
-envelope and draw the raw line, and where to mark missing samples. This
-module makes those decisions and hands back plain numpy arrays, so a plot
-in matplotlib (`lightspeed.mpl`), Qt, a browser or anything else draws the
-same picture from the same `Frame`.
+envelope and draw the raw line, and where to mark missing samples. These
+are made by `RecordingView` and `PiecewiseView`, which hand back a `Frame`
+of plain numpy arrays, so a plot in matplotlib (`lightspeed.mpl`), Qt, a
+browser or anything else draws the same picture::
 
-A `SeriesView` follows one series as its view changes::
-
-    view = SeriesView(handle, spec)
+    view = RecordingView(spec, "force")
     x0, x1 = view.full_x_range()
     frame = view.frame(x0, x1, width_px=800)
     # draw frame.x / frame.y_min / frame.y_max as a band (frame.envelope) or
@@ -24,14 +22,12 @@ Nothing here imports a plotting library.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
-from .cache import CacheHandle, SourceSpec
-from .query import QueryResult, full_x_range, query_range
-from .status import NAN_KIND, UNKNOWN_KIND, kinds_in_mask
-from .timing import TimingProbeLike
+from .query import QueryResult
+from .status import NAN_KIND, kinds_in_mask
 
 # Buckets across the view when its pixel width is not known (a figure that
 # has not been laid out yet); once it is, one bucket per pixel column.
@@ -59,12 +55,9 @@ class MissingStyle:
     color: str = MISSING_MARK_COLOR
 
 
-# The two kinds every series can have. A plain NaN is a red cross, unnamed;
-# a status code no one declared is grey.
-DEFAULT_MISSING_STYLES: dict[int, MissingStyle] = {
-    NAN_KIND: MissingStyle(),
-    UNKNOWN_KIND: MissingStyle(label="Unknown status", color="#7f7f7f"),
-}
+# The kind every series can have: a plain NaN is a red cross, unnamed. A
+# recording's status codes say how theirs are drawn (RecordingView).
+DEFAULT_MISSING_STYLES: dict[int, MissingStyle] = {NAN_KIND: MissingStyle()}
 
 
 def missing_styles(styles: dict[int, MissingStyle] | None = None) -> dict[int, MissingStyle]:
@@ -165,48 +158,3 @@ class Frame:
                 else:
                     rug[kind] = np.asarray(result.x[has_kind], dtype=np.float64)
         return cls(result=result, marks=marks, rug=rug, label=indicator_label(result))
-
-
-@dataclass
-class SeriesView:
-    """One series, followed through the views a plot shows of it.
-
-    Call `frame` whenever the plot's x range or width changes; it returns
-    what to draw, or None when that is what was drawn last.
-    """
-
-    handle: CacheHandle
-    spec: SourceSpec
-    # A cap on the buckets across the view, for a series that need not be
-    # drawn at pixel resolution; None draws one bucket per pixel column.
-    target_buckets: int | None = None
-    timing: TimingProbeLike | None = None
-
-    # The (x_start, x_end, buckets) of the last frame, so asking again for
-    # what is already drawn costs nothing.
-    _drawn: tuple[float, float, int] | None = field(default=None, init=False, repr=False)
-
-    def full_x_range(self) -> tuple[float, float]:
-        """The series' whole x extent, on the axis (after `x0`/`dx`)."""
-        return full_x_range(self.handle, self.spec)
-
-    def buckets_for(self, width_px: float | None) -> int:
-        """How many buckets a view `width_px` pixels wide needs: one per pixel
-        column, `DEFAULT_TARGET_BUCKETS` when the width is not known, and no
-        more than `target_buckets`."""
-        buckets = max(1, int(width_px)) if width_px and width_px > 1 else DEFAULT_TARGET_BUCKETS
-        if self.target_buckets is not None:
-            buckets = min(buckets, max(1, self.target_buckets))
-        return buckets
-
-    def frame(self, x_start: float, x_end: float, width_px: float | None = None, *, force: bool = False) -> Frame | None:
-        """What to draw for x from `x_start` to `x_end` across `width_px`
-        pixels; None if that is the view the last frame was for (unless
-        `force`)."""
-        buckets = self.buckets_for(width_px)
-        drawn = (x_start, x_end, buckets)
-        if not force and self._drawn == drawn:
-            return None
-        result = query_range(self.handle, self.spec, x_start, x_end, buckets, timing=self.timing)
-        self._drawn = drawn
-        return Frame.of(result)

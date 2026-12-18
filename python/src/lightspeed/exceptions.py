@@ -2,11 +2,11 @@ class LightspeedError(Exception):
     """Base error for every error lightspeed raises."""
 
 
-class InvalidSourceSpecError(LightspeedError):
-    """Raised when a SourceSpec is internally inconsistent."""
+class InvalidSeriesError(LightspeedError):
+    """Raised when a series or piece is internally inconsistent."""
 
 
-class NonMonotonicXError(InvalidSourceSpecError):
+class NonMonotonicXError(InvalidSeriesError):
     """Raised when an irregular x array is not sorted, which the cache relies on."""
 
 

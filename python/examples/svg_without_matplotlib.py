@@ -1,7 +1,7 @@
 """Draw a large series as SVG, with no plotting library: lightspeed.view only.
 
 The same few lines are what any other tool - Qt, a browser canvas, a
-terminal - needs: ask a SeriesView for a Frame at the view's x range and
+terminal - needs: ask a RecordingView for a Frame at the view's x range and
 pixel width, and draw its band (or line) and its missing-sample marks.
 
     python examples/svg_without_matplotlib.py   # writes _build/series.svg
@@ -14,7 +14,9 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from lightspeed import SeriesView, SourceSpec, build_or_get_cache, close_cache
+import seriessource as ss
+
+import lightspeed
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "_build" / "svg-source.h5"
@@ -61,17 +63,13 @@ def to_svg(frame, x_start: float, x_end: float) -> str:
 def main() -> None:
     if not SOURCE.exists():
         make_source()
-    spec = SourceSpec.uniform(SOURCE, "/y", x0=0.0, dx=1.0)
-    handle = build_or_get_cache(spec, cache_dir=ROOT / "_build" / "cache")
-    try:
-        view = SeriesView(handle, spec)
+    spec = ss.from_hdf5(SOURCE, "/y")
+    with lightspeed.RecordingView(spec, cache_dir=ROOT / "_build" / "cache") as view:
         x_start, x_end = view.full_x_range()
         frame = view.frame(x_start, x_end, width_px=WIDTH)
         out = ROOT / "_build" / "series.svg"
         out.write_text(to_svg(frame, x_start, x_end), encoding="utf-8")
         print(f"{len(frame.x)} points ({frame.label}) -> {out}")
-    finally:
-        close_cache(handle)
 
 
 if __name__ == "__main__":

@@ -2,28 +2,38 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import h5py
 import matplotlib
-
-matplotlib.use("Agg")
-
 import matplotlib.pyplot as plt
 import numpy as np
+import seriessource as ss
+from conftest import npy_spec
 
-from lightspeed.cache import SourceSpec, build_or_get_cache, close_cache
-from lightspeed.mpl import ZoomSync, plot_envelope, update_envelope_artists
+import lightspeed
+from lightspeed.mpl import SeriesPlot, plot_envelope, plot_series, update_envelope_artists
 from lightspeed.query import query_range
 
+# The RecordingSpec each test piece was made from, for plot_series.
+_SPECS: dict[int, ss.RecordingSpec] = {}
 
-def _build_handle(tmp_path: Path, n: int = 4096, chunk_size: int = 8):
-    source_path = tmp_path / "source.h5"
-    values = np.sin(np.linspace(0, 20, n))
-    with h5py.File(source_path, "w") as handle:
-        handle.create_dataset("/y", data=values)
 
-    spec = SourceSpec.uniform(source_path, "/y", x0=0.0, dx=1.0)
-    cache_handle = build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=chunk_size)
-    return spec, cache_handle
+def _build_handle(tmp_path: Path, n: int = 4096, chunk_size: int = 8, values: np.ndarray | None = None, name="y"):
+    """(piece, handle) of a spec's one part; the piece places rows at x = row."""
+    values = np.sin(np.linspace(0, 20, n)) if values is None else values
+    spec = npy_spec(tmp_path, values, name=name)
+    view = lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache", chunk_size=chunk_size)
+    piece = view.pieces[0]
+    _SPECS[id(piece)] = spec
+    return piece, piece.handle
+
+
+def ZoomSync(ax, handle, spec, **options) -> SeriesPlot:  # noqa: N802 - as the tests named it
+    """plot_series of the spec the piece `spec` was made from."""
+    return plot_series(ax, _SPECS[id(spec)], cache_dir=Path(handle.path).parent, chunk_size=handle.chunk_size,
+                       **options)
+
+
+def close_cache(handle) -> None:
+    pass  # the views close their pyramids
 
 
 def test_plot_envelope_creates_exactly_four_artists(tmp_path: Path) -> None:
@@ -77,7 +87,7 @@ def test_zoom_sync_creates_one_artist_set_and_updates_in_place(tmp_path: Path) -
         assert len(ax.lines) == 2  # min, max; nothing missing, so no marks
         assert len(ax.collections) == 1
     finally:
-        sync.disconnect()
+        sync.close()
         plt.close(fig)
         close_cache(handle)
 
@@ -87,11 +97,11 @@ def test_zoom_sync_disconnect_stops_updates(tmp_path: Path) -> None:
     fig, ax = plt.subplots()
     try:
         sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50)
-        sync.disconnect()
+        sync.close()
 
-        before_x = np.array(sync._line_min.get_xdata())
+        before_x = np.array(sync.lines[0].get_xdata())
         ax.set_xlim(2000, 2100)
-        after_x = np.array(sync._line_min.get_xdata())
+        after_x = np.array(sync.lines[0].get_xdata())
 
         np.testing.assert_array_equal(before_x, after_x)
     finally:
@@ -124,9 +134,9 @@ def test_plot_envelope_fill_colour_and_alpha_are_configurable(tmp_path: Path) ->
         assert tuple(fill.get_facecolor()[0]) == (0.0, 0.0, 1.0, 0.25)
 
         sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50, color="green", fill_alpha=0.5)
-        assert matplotlib.colors.to_rgb(sync._line_min.get_color()) == matplotlib.colors.to_rgb("green")
-        assert tuple(sync._fill.get_facecolor()[0]) == matplotlib.colors.to_rgb("green") + (0.5,)
-        sync.disconnect()
+        assert matplotlib.colors.to_rgb(sync.lines[0].get_color()) == matplotlib.colors.to_rgb("green")
+        assert tuple(sync.fill.get_facecolor()[0]) == matplotlib.colors.to_rgb("green") + (0.5,)
+        sync.close()
     finally:
         plt.close(fig)
         close_cache(handle)
@@ -164,16 +174,16 @@ def test_zoom_sync_indicator_tracks_raw_vs_envelope(tmp_path: Path) -> None:
     fig, ax = plt.subplots()
     try:
         sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50)
-        assert sync._indicator is not None
-        assert sync._indicator.get_text().startswith("min/max")
+        assert sync.badge is not None
+        assert sync.badge.get_text().startswith("min/max")
 
         ax.set_xlim(2000, 2020)
-        assert sync._indicator.get_text().startswith("raw")
+        assert sync.badge.get_text().startswith("raw")
 
         ax.set_xlim(0, 8191)
-        assert sync._indicator.get_text().startswith("min/max")
+        assert sync.badge.get_text().startswith("min/max")
     finally:
-        sync.disconnect()
+        sync.close()
         plt.close(fig)
         close_cache(handle)
 
@@ -183,10 +193,10 @@ def test_zoom_sync_indicator_can_be_disabled(tmp_path: Path) -> None:
     fig, ax = plt.subplots()
     try:
         sync = ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50, indicator=False)
-        assert sync._indicator is None
+        assert sync.badge is None
         assert len(ax.texts) == 0
     finally:
-        sync.disconnect()
+        sync.close()
         plt.close(fig)
         close_cache(handle)
 
@@ -198,11 +208,11 @@ def test_target_buckets_caps_the_pixel_resolution(tmp_path: Path) -> None:
     try:
         # Drawn: one bucket per pixel column of the axes.
         sync = ZoomSync(ax=ax, handle=handle, spec=spec)
-        assert sync._estimate_target_buckets() == int(ax.get_window_extent().width)
-        sync.disconnect()
+        assert sync.view.buckets_for(sync._width_px()) == int(ax.get_window_extent().width)
+        sync.close()
         # A cap lower than the width wins; one higher does nothing.
-        assert ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50)._estimate_target_buckets() == 50
-        assert ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=10_000)._estimate_target_buckets() == int(
+        assert ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=50).view.buckets_for(sync._width_px()) == 50
+        assert ZoomSync(ax=ax, handle=handle, spec=spec, target_buckets=10_000).view.buckets_for(sync._width_px()) == int(
             ax.get_window_extent().width
         )
     finally:
@@ -211,7 +221,7 @@ def test_target_buckets_caps_the_pixel_resolution(tmp_path: Path) -> None:
 
 
 def test_missing_sample_marks_sit_at_the_last_good_value() -> None:
-    from lightspeed.mpl import missing_sample_marks
+    from lightspeed.view import missing_sample_marks
 
     x = np.arange(8, dtype=np.float64)
     y = np.array([np.nan, 1.0, 2.0, np.nan, np.nan, 5.0, np.nan, 7.0])
@@ -225,13 +235,9 @@ def test_missing_sample_marks_sit_at_the_last_good_value() -> None:
 
 
 def test_missing_samples_are_ticked_zoomed_out_and_marked_zoomed_in(tmp_path: Path) -> None:
-    h5 = tmp_path / "gaps.h5"
     y = np.sin(np.arange(20_000) / 50.0)
     y[::30] = np.nan
-    with h5py.File(h5, "w") as f:
-        f["/y"] = y
-    spec = SourceSpec.uniform(h5, "/y", x0=0.0, dx=1.0)
-    handle = build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=1024)
+    spec, handle = _build_handle(tmp_path, chunk_size=1024, values=y)
     fig, ax = plt.subplots()
     try:
         envelope = query_range(handle, spec, 0, 19_999, target_buckets=20)
@@ -264,18 +270,18 @@ def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: P
     already on them - and every panel sharing them. They are being told the
     range they are already drawn at, so there is nothing for them to do.
     """
-    from lightspeed import view as view_module
+    from lightspeed import pieces as pieces_module
 
     spec, handle = _build_handle(tmp_path)
 
     queries = {"count": 0}
-    original = view_module.query_range
+    original = pieces_module.query_range
 
     def counting(*args, **kwargs):
         queries["count"] += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(view_module, "query_range", counting)
+    monkeypatch.setattr(pieces_module, "query_range", counting)
 
     figure = plt.figure()
     top, bottom = figure.subplots(2, 1, sharex=True)
@@ -286,7 +292,7 @@ def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: P
     queries["count"] = 0
     top.set_xlim(10, 20)
     assert queries["count"] == len(syncs)
-    assert all(sync._line_min.get_xdata()[0] >= 10 for sync in syncs)
+    assert all(sync.lines[0].get_xdata()[0] >= 10 for sync in syncs)
 
     # Asking again for what is drawn costs nothing.
     queries["count"] = 0
@@ -297,11 +303,9 @@ def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: P
     close_cache(handle)
 
 
-def _recording(tmp_path: Path, name: str, x0: float) -> SourceSpec:
-    path = tmp_path / f"{name}.h5"
-    with h5py.File(path, "w") as handle:
-        handle["/y"] = np.sin(np.arange(5_000) / 50.0)
-    return SourceSpec.uniform(path, "/y", x0=x0, dx=0.1)
+def _recording(tmp_path: Path, name: str, x0: float) -> ss.RecordingSpec:
+    np.save(tmp_path / f"{name}.npy", np.sin(np.arange(5_000) / 50.0))
+    return ss.from_npy(tmp_path / f"{name}.npy", step="100 ms", start=f"{x0:g} s")
 
 
 def test_several_series_on_one_axes_all_show(tmp_path: Path) -> None:
@@ -309,43 +313,34 @@ def test_several_series_on_one_axes_all_show(tmp_path: Path) -> None:
     each series widens the axes to include itself, and none is emptied."""
     specs = [_recording(tmp_path, f"rec{k}", x0) for k, x0 in enumerate([0.0, 900.0, 2400.0])]
     fig, ax = plt.subplots()
-    handles = [build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=64) for spec in specs]
     try:
-        syncs = [ZoomSync(ax=ax, handle=h, spec=s, indicator=False) for h, s in zip(handles, specs)]
+        syncs = [plot_series(ax, s, indicator=False, chunk_size=64) for s in specs]
         assert ax.get_xlim() == (0.0, 2400.0 + 4_999 * 0.1)
-        for sync, spec in zip(syncs, specs):
-            x = np.asarray(sync._line_min.get_xdata())
-            assert x.size and spec.x0 <= x.min() and x.max() <= spec.x0 + 500.0
+        for sync, x0 in zip(syncs, [0.0, 900.0, 2400.0]):
+            x = np.asarray(sync.lines[0].get_xdata())
+            assert x.size and x0 <= x.min() and x.max() <= x0 + 500.0
     finally:
         plt.close(fig)
-        for handle in handles:
-            close_cache(handle)
 
 
 def test_panels_sharing_x_open_on_every_series_in_them(tmp_path: Path) -> None:
     early, late = _recording(tmp_path, "early", 0.0), _recording(tmp_path, "late", 3_000.0)
     fig, (top, bottom) = plt.subplots(2, 1, sharex=True)
-    handles = [build_or_get_cache(spec, cache_dir=tmp_path / "cache", chunk_size=64) for spec in (early, late)]
     try:
-        first = ZoomSync(ax=top, handle=handles[0], spec=early, indicator=False)
-        ZoomSync(ax=bottom, handle=handles[1], spec=late, indicator=False)
+        first = plot_series(top, early, indicator=False, chunk_size=64)
+        plot_series(bottom, late, indicator=False, chunk_size=64)
         assert top.get_xlim() == bottom.get_xlim() == (0.0, 3_000.0 + 4_999 * 0.1)
-        assert len(first._line_min.get_xdata())
+        assert len(first.lines[0].get_xdata())
     finally:
         plt.close(fig)
-        for handle in handles:
-            close_cache(handle)
 
 
 def test_plot_series_builds_the_cache_and_draws_a_labelled_envelope(tmp_path: Path) -> None:
-    from lightspeed import write_series
-    from lightspeed.mpl import plot_series
-
-    spec = write_series(tmp_path / "s.h5", np.sin(np.linspace(0, 50, 20_000)))
+    spec = npy_spec(tmp_path, np.sin(np.linspace(0, 50, 20_000)))
     fig, ax = plt.subplots()
     try:
         sync = plot_series(ax, spec, label="signal", color="C3", cache_dir=tmp_path / "cache")
-        assert isinstance(sync, ZoomSync)
+        assert isinstance(sync, SeriesPlot)
         line_min, line_max = sync.lines
         assert line_min.get_label() == "signal"
         handles, labels = ax.get_legend_handles_labels()
@@ -353,7 +348,7 @@ def test_plot_series_builds_the_cache_and_draws_a_labelled_envelope(tmp_path: Pa
         # Envelope, not 20k raw points.
         assert len(line_min.get_xdata()) < 5000
     finally:
-        sync.disconnect()
+        sync.close()
         plt.close(fig)
 
 
@@ -369,22 +364,23 @@ class _Recording:
 
 
 def test_plot_series_hands_the_series_to_an_axes_that_draws_it_itself(tmp_path: Path) -> None:
-    from lightspeed import write_series
-    from lightspeed.mpl import plot_series
-
-    spec = write_series(tmp_path / "s.h5", np.arange(10.0))
+    spec = npy_spec(tmp_path, np.arange(10.0))
     target = _Recording()
     assert plot_series(target, spec, label="x", fill_alpha=0.3) == "drawn by the hook"
-    [(given_spec, options)] = target.calls
+    assert lightspeed.plot_series(target, spec, "y") == "drawn by the hook"
+    [(given_spec, options), (_, named)] = target.calls
     assert given_spec is spec
+    assert options["column"] is None and named["column"] == "y"
     assert options["label"] == "x" and options["fill_alpha"] == 0.3
     # Nothing was built: the hook decides.
     assert not (tmp_path / "cache").exists()
 
 
-def test_zoomsync_refuses_an_axes_with_the_hook(tmp_path: Path) -> None:
+def test_plot_pieces_refuses_an_axes_with_the_hook(tmp_path: Path) -> None:
     import pytest
+
+    from lightspeed.mpl import plot_pieces
 
     spec, handle = _build_handle(tmp_path)
     with pytest.raises(TypeError, match="plot_series"):
-        ZoomSync(_Recording(), handle, spec)  # type: ignore[arg-type]
+        plot_pieces(_Recording(), [spec])  # type: ignore[arg-type]

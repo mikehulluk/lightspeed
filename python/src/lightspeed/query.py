@@ -1,16 +1,35 @@
+"""Asking a pyramid what is in an x range, at about so many buckets.
+
+`query_range(handle, piece, ...)` reads the pyramid `handle` and, zoomed in
+far enough, the samples themselves through `piece` (a `SeriesPiece`), which
+also says where on x each sample goes.
+"""
+
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 import numpy as np
 
-from .cache import CacheHandle, SourceSpec
 from .constants import MINMAX_DTYPE
 from .exceptions import UnsupportedQueryError
-from .pyramid import nan_bits, reduce_bits_to_buckets, reduce_block_to_buckets
-from .status import MASK_DTYPE, SKIP
+from .pyramid import reduce_bits_to_buckets, reduce_block_to_buckets
+from .status import MASK_DTYPE
 from .timing import TimingProbeLike
+
+
+class Placement(Protocol):
+    """What a query reads samples through: a `SeriesPiece`."""
+
+    def read_samples(self, start: int, stop: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]: ...
+
+    def read_coords(self, start: int, stop: int) -> np.ndarray | None: ...
+
+    def x_of_coord(self, coord: Any) -> Any: ...
+
+    def coord_of_x(self, x: float) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -30,6 +49,10 @@ class QueryResult:
     # for skipped samples, and buckets of nothing but skipped samples, are
     # left out altogether, so the line joins across them.
     missing: np.ndarray | None = None
+    # Per point, the x of the first and last sample it stands for: a raw
+    # point's own x, a bucket's extent.
+    x_lo: np.ndarray | None = None
+    x_hi: np.ndarray | None = None
 
 
 def _without_skipped(result_fields: dict, keep: np.ndarray) -> dict:
@@ -46,30 +69,41 @@ def _skipped_buckets(y_min: np.ndarray, missing: np.ndarray) -> np.ndarray:
     return np.isnan(y_min) & (missing == 0)
 
 
+def _empty() -> QueryResult:
+    empty = np.array([], dtype=MINMAX_DTYPE)
+    return QueryResult(x=empty, y_min=empty, y_max=empty, level=-1, from_cache=False,
+                       missing=np.array([], dtype=MASK_DTYPE), x_lo=empty, x_hi=empty)
+
+
 def query_range(
-    handle: CacheHandle,
-    spec: SourceSpec,
+    handle: Any,
+    piece: Placement,
     x_start: float,
     x_end: float,
     target_buckets: int,
     *,
+    rows: tuple[int, int] | None = None,
     timing: TimingProbeLike | None = None,
 ) -> QueryResult:
+    """The samples from `x_start` to `x_end`, reduced to about `target_buckets` buckets.
+
+    With `rows`, only the samples from the first row up to (not including) the
+    second are seen. A cached bucket that also holds samples outside them is
+    worked out again from the samples inside.
+    """
     if target_buckets <= 0:
         raise UnsupportedQueryError("target_buckets must be positive")
     if x_start > x_end:
         raise UnsupportedQueryError(f"x_start ({x_start}) must be <= x_end ({x_end})")
 
     start = timing.start() if timing is not None else None
-
-    i0, i1 = sample_index_range_for_x(handle, spec, x_start, x_end)
-    i0 = max(0, i0)
-    i1 = min(handle.source_length, i1)
+    length = handle.source_length
+    i0, i1 = sample_index_range_for_x(handle, piece, x_start, x_end)
+    first_row, stop_row = rows if rows is not None else (0, length)
+    i0 = max(0, first_row, i0)
+    i1 = min(length, stop_row, i1)
     if i0 >= i1:
-        empty = np.array([], dtype=MINMAX_DTYPE)
-        result = QueryResult(
-            x=empty, y_min=empty, y_max=empty, level=-1, from_cache=False, missing=np.array([], dtype=MASK_DTYPE)
-        )
+        result = _empty()
     else:
         requested_samples = i1 - i0
         target_bucket_width = requested_samples / target_buckets
@@ -92,19 +126,33 @@ def query_range(
             missing = np.asarray(group["missing"][bucket_id0:bucket_id1])
 
             if handle.irregular_x:
-                x_min = np.asarray(group["x_min"][bucket_id0:bucket_id1])
-                x_max = np.asarray(group["x_max"][bucket_id0:bucket_id1])
-                x = spec.x_of_coord((x_min.astype(np.float64) + x_max.astype(np.float64)) / 2.0)
+                x_min = np.asarray(group["x_min"][bucket_id0:bucket_id1]).astype(np.float64)
+                x_max = np.asarray(group["x_max"][bucket_id0:bucket_id1]).astype(np.float64)
+                x = np.asarray(piece.x_of_coord((x_min + x_max) / 2.0), dtype=np.float64)
+                x_lo = np.asarray(piece.x_of_coord(x_min), dtype=np.float64)
+                x_hi = np.asarray(piece.x_of_coord(x_max), dtype=np.float64)
             else:
-                centers = (np.arange(bucket_id0, bucket_id1, dtype=np.float64) + 0.5) * bucket_width
-                x = spec.x_of_coord(centers)
+                ids = np.arange(bucket_id0, bucket_id1, dtype=np.float64)
+                x = np.asarray(piece.x_of_coord((ids + 0.5) * bucket_width), dtype=np.float64)
+                x_lo = np.asarray(piece.x_of_coord(ids * bucket_width), dtype=np.float64)
+                x_hi = np.asarray(piece.x_of_coord(np.minimum((ids + 1) * bucket_width, length) - 1), dtype=np.float64)
+
+            if rows is not None:
+                for position in sorted({0, bucket_id1 - bucket_id0 - 1}):
+                    bucket_start = (bucket_id0 + position) * bucket_width
+                    bucket_stop = min(bucket_start + bucket_width, length)
+                    start_row, end_row = max(bucket_start, first_row), min(bucket_stop, stop_row)
+                    if (start_row, end_row) != (bucket_start, bucket_stop):
+                        (x[position], y_min[position], y_max[position], missing[position], x_lo[position],
+                         x_hi[position]) = summarise_rows(handle, piece, start_row, end_row)
 
             fields = _without_skipped(
-                {"x": x, "y_min": y_min, "y_max": y_max, "missing": missing}, ~_skipped_buckets(y_min, missing)
+                {"x": x, "y_min": y_min, "y_max": y_max, "missing": missing, "x_lo": x_lo, "x_hi": x_hi},
+                ~_skipped_buckets(y_min, missing),
             )
             result = QueryResult(level=level, from_cache=True, sample_count=requested_samples, **fields)
         else:
-            result = _raw_fallback(handle, spec, i0, i1, target_buckets)
+            result = _raw_fallback(piece, i0, i1, target_buckets)
 
     if timing is not None and start is not None:
         timing.log(
@@ -123,96 +171,89 @@ def query_range(
     return result
 
 
-def _raw_fallback(
-    handle: CacheHandle,
-    spec: SourceSpec,
-    i0: int,
-    i1: int,
-    target_buckets: int,
-) -> QueryResult:
-    y_array = spec.open_y()
-    try:
-        y_raw = y_array.read_range(i0, i1)
-    finally:
-        y_array.close()
+def summarise_rows(handle: Any, piece: Placement, start: int, stop: int) -> tuple[float, float, float, int, float, float]:
+    """(x, y_min, y_max, missing, x_lo, x_hi) of some rows as one bucket.
 
-    status_array = spec.open_status()
-    if status_array is not None:
-        try:
-            kinds, bits, y_values = spec.bits_and_values(y_raw, status_array.read_range(i0, i1))
-        finally:
-            status_array.close()
-        not_skipped = kinds != SKIP
+    Whole chunks are taken from level 0, so at most two chunks of samples are read.
+    """
+    chunk = handle.chunk_size
+    first_chunk, stop_chunk = -(-start // chunk), stop // chunk
+    if first_chunk < stop_chunk:
+        raw_ranges = [(start, first_chunk * chunk), (stop_chunk * chunk, stop)]
     else:
-        bits = nan_bits(y_raw)
-        y_values = y_raw.astype(MINMAX_DTYPE, copy=False)
-        not_skipped = np.ones(y_raw.shape[0], dtype=bool)
+        raw_ranges = [(start, stop)]
 
-    x_raw = None
-    x_array = spec.open_x()
-    if x_array is not None:
-        try:
-            x_raw = x_array.read_range(i0, i1)
-        finally:
-            x_array.close()
+    parts = [_raw_fallback(piece, a, b, 1) for a, b in raw_ranges if a < b]
+    lows = [part.y_min for part in parts]
+    highs = [part.y_max for part in parts]
+    masks = [part.missing for part in parts]
+    if first_chunk < stop_chunk:
+        group = handle.level_group(0)
+        lows.append(np.asarray(group["y_min"][first_chunk:stop_chunk]))
+        highs.append(np.asarray(group["y_max"][first_chunk:stop_chunk]))
+        masks.append(np.asarray(group["missing"][first_chunk:stop_chunk]))
+    low, high = np.concatenate(lows), np.concatenate(highs)
 
-    sample_count = y_raw.shape[0]
-
-    if x_raw is not None:
-        x = spec.x_of_coord(x_raw.astype(np.float64, copy=False))
+    coords = piece.read_coords(start, start + 1)
+    if coords is not None:
+        first, last = float(coords[0]), float(piece.read_coords(stop - 1, stop)[0])
     else:
-        x = spec.x_of_coord(np.arange(i0, i1, dtype=np.float64))
+        first, last = float(start), float(stop - 1)
+    return (
+        float(piece.x_of_coord((first + last) / 2.0)),
+        float(np.fmin.reduce(low)) if low.size else np.nan,
+        float(np.fmax.reduce(high)) if high.size else np.nan,
+        int(np.bitwise_or.reduce(np.concatenate(masks))) if masks else 0,
+        float(piece.x_of_coord(first)),
+        float(piece.x_of_coord(last)),
+    )
+
+
+def _raw_fallback(piece: Placement, i0: int, i1: int, target_buckets: int) -> QueryResult:
+    values, bits, kept = piece.read_samples(i0, i1)
+    coords = piece.read_coords(i0, i1)
+    sample_count = values.shape[0]
+    places = coords.astype(np.float64) if coords is not None else np.arange(i0, i1, dtype=np.float64)
+    x = np.asarray(piece.x_of_coord(places), dtype=np.float64)
 
     if sample_count <= target_buckets:
-        fields = _without_skipped({"x": x, "y_min": y_values, "y_max": y_values, "missing": bits}, not_skipped)
+        fields = _without_skipped(
+            {"x": x, "y_min": values, "y_max": values, "missing": bits, "x_lo": x, "x_hi": x}, kept)
         return QueryResult(level=-1, from_cache=False, raw=True, sample_count=sample_count, **fields)
 
     bucket_width = -(-sample_count // target_buckets)  # ceil division
-    y_min, y_max, x_min, x_max = reduce_block_to_buckets(y_values, x_raw, bucket_width)
+    y_min, y_max, x_min, x_max = reduce_block_to_buckets(values, places if coords is not None else None, bucket_width)
     missing = reduce_bits_to_buckets(bits, bucket_width)
 
-    if x_raw is not None and x_min is not None and x_max is not None:
-        bucket_x = spec.x_of_coord((x_min.astype(np.float64) + x_max.astype(np.float64)) / 2.0)
+    if coords is not None:
+        bucket_x = np.asarray(piece.x_of_coord((x_min + x_max) / 2.0), dtype=np.float64)
+        x_lo = np.asarray(piece.x_of_coord(x_min), dtype=np.float64)
+        x_hi = np.asarray(piece.x_of_coord(x_max), dtype=np.float64)
     else:
         n_buckets = y_min.shape[0]
-        bucket_centers = (np.arange(n_buckets, dtype=np.float64) + 0.5) * bucket_width
-        bucket_x = spec.x_of_coord(i0 + bucket_centers)
+        firsts = np.arange(n_buckets, dtype=np.float64) * bucket_width
+        lasts = np.minimum(firsts + bucket_width, sample_count) - 1
+        bucket_x = np.asarray(piece.x_of_coord(i0 + (firsts + lasts + 1) / 2.0), dtype=np.float64)
+        x_lo = np.asarray(piece.x_of_coord(i0 + firsts), dtype=np.float64)
+        x_hi = np.asarray(piece.x_of_coord(i0 + lasts), dtype=np.float64)
 
     fields = _without_skipped(
-        {"x": bucket_x, "y_min": y_min, "y_max": y_max, "missing": missing}, ~_skipped_buckets(y_min, missing)
+        {"x": bucket_x, "y_min": y_min, "y_max": y_max, "missing": missing, "x_lo": x_lo, "x_hi": x_hi},
+        ~_skipped_buckets(y_min, missing),
     )
     return QueryResult(level=-1, from_cache=False, sample_count=sample_count, **fields)
 
 
-def full_x_range(handle: CacheHandle, spec: SourceSpec) -> tuple[float, float]:
-    if handle.source_length == 0:
-        return (0.0, 1.0)
-
+def sample_index_range_for_x(handle: Any, piece: Placement, x_start: float, x_end: float) -> tuple[int, int]:
     if not handle.irregular_x:
-        return (float(spec.x_of_coord(0)), float(spec.x_of_coord(handle.source_length - 1)))
-
-    top_level = handle.n_levels - 1
-    group = handle.level_group(top_level)
-    x_min = np.asarray(group["x_min"])
-    x_max = np.asarray(group["x_max"])
-    return (float(spec.x_of_coord(float(x_min[0]))), float(spec.x_of_coord(float(x_max[-1]))))
-
-
-def sample_index_range_for_x(
-    handle: CacheHandle,
-    spec: SourceSpec,
-    x_start: float,
-    x_end: float,
-) -> tuple[int, int]:
-    if not handle.irregular_x:
-        i0 = math.floor(spec.coord_of_x(x_start))
-        i1 = math.ceil(spec.coord_of_x(x_end)) + 1
+        i0 = math.floor(piece.coord_of_x(x_start))
+        i1 = math.ceil(piece.coord_of_x(x_end)) + 1
         return i0, i1
 
     # The cache and the file hold raw coordinates; the axis range is mapped
     # back onto them once here, and every search below is in raw terms.
-    x_start = spec.coord_of_x(x_start)
-    x_end = spec.coord_of_x(x_end)
+    x_start = piece.coord_of_x(x_start)
+    x_end = piece.coord_of_x(x_end)
 
     # Level 0's per-chunk x bounds locate the range to chunk precision; the
     # top level's buckets are far too coarse (a handful per series) to zoom
@@ -232,29 +273,23 @@ def sample_index_range_for_x(
     if i0 >= i1:
         return i0, i1
 
-    x_array = spec.open_x()
-    if x_array is None:
-        return i0, i1
-    try:
-        head = x_array.read_range(i0, min(i0 + chunk_size, i1))
-        i0 += int(np.searchsorted(head, x_start, side="left"))
-        tail_start = max(i1 - chunk_size, i0)
-        tail = x_array.read_range(tail_start, i1)
-        i1 = tail_start + int(np.searchsorted(tail, x_end, side="right"))
-    finally:
-        x_array.close()
+    head = piece.read_coords(i0, min(i0 + chunk_size, i1))
+    i0 += int(np.searchsorted(head, x_start, side="left"))
+    tail_start = max(i1 - chunk_size, i0)
+    tail = piece.read_coords(tail_start, i1)
+    i1 = tail_start + int(np.searchsorted(tail, x_end, side="right"))
     return i0, i1
 
 
-def level0_x_bounds(handle: CacheHandle) -> tuple[np.ndarray, np.ndarray]:
+def level0_x_bounds(handle: Any) -> tuple[np.ndarray, np.ndarray]:
     """Level 0's (x_min, x_max) per chunk, read once per handle.
 
-    One float pair per chunk_size samples, so a few hundred KB for the
-    largest series; cheap to keep and consulted on every pan and zoom.
+    One pair per chunk_size samples, so a few hundred KB for the largest
+    series; cheap to keep and consulted on every pan and zoom.
     """
     bounds = handle._memo.get("level0_x_bounds")
     if bounds is None:
         group = handle.level_group(0)
-        bounds = (np.asarray(group["x_min"]), np.asarray(group["x_max"]))
+        bounds = (np.asarray(group["x_min"]).astype(np.float64), np.asarray(group["x_max"]).astype(np.float64))
         handle._memo["level0_x_bounds"] = bounds
     return bounds
