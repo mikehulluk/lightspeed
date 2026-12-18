@@ -812,47 +812,84 @@ spec = spec.renamed({"Force (N)": "force", "State": "state"})
 
 ## 8. Level 3: `RecordingSpecTemplate`
 
-A template is a `RecordingSpec` whose parts are made by a rule:
+A template is a `RecordingSpec` whose parts are made by a rule: a glob of
+files, and in each table one part written with file patterns. `scan()`
+fills the part in for every matched file and gives an ordinary, checked
+`RecordingSpec`.
 
 ```json
 {"seriessource": 1,
  "kind": "template",
- "files": {"glob": "/data/rig/run-*.csv"},
+ "files": {"kind": "glob", "glob": "run-*.csv"},
  "updates": "append",
  "id": "rig",
- "statusCodes": [],
+ "statusCodes": [...],
  "tables": [{"name": "t",
              "index": {...},
              "columns": [...],
-             "part": {...a level-2 part, with "{file}" for the file...}}]}
+             "part": {"arrays": {"x": {"kind": "csv", "file": {"kind": "pattern", "pattern": "{file}"},
+                                       "column": "Position (mm)"}}}}]}
 ```
 
-- **`files`**: a `glob` (`*`, `?`, `**`), read in name order, numbers in names
-  compared as numbers (`run-9.csv` before `run-10.csv`). Names starting with
-  `.` never match: they are temporary files (section 12.1).
-- **`part`**: one level-2 part, with placeholders in file paths: `{file}` (the
-  matched file), `{stem}` (its name without the extension) and `{dir}` (its
-  folder). So `"{dir}/{stem}.status.csv"` pairs each log with a file beside it.
-  Python: `ss.FILE`, `ss.STEM`, `ss.DIR`.
-- **`partsFromFiles: true`**, in place of `tables[].part`: each matched file
-  holds its own spec (written by `RecordingWriter`; for CSV output the glob
-  matches the `*.recording.json` beside each file), and that spec's parts,
-  with their starts and checks, are used as they are. Its `{"kind": "self"}`
-  files become the matched file's path, and its table's `start` becomes each
-  of its parts' `start`. A file whose tables, columns or index (apart from
-  `start`) differ from the template's raises. This is how a template reads a writer's
-  rolled files (section 12.5).
-- **`updates`**: section 11.2. Default `"none"`.
-- **`drop`** (optional): `"oldest"` lets a logger delete its oldest files
-  (section 10). Only for templates whose files carry their own times: an
-  irregular index, or `partsFromFiles`. With a regular index and a plain
-  `part`, each file's `startRow` counts the rows of the files before it, so a
-  scan from scratch after a deletion would place every row too early: that is
-  a `SpecError`.
-- **`templateSha256`**: the digest of the template, as `dataSha256` is of a spec
-  (without `id`, titles, column labels or units). A follower's state records it.
+```python
+template = ss.RecordingSpecTemplate(
+    files=ss.Glob("run-*.csv"), updates="append", id="rig",
+    tables=[ss.TableTemplate("t", index=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")],
+                             part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)")}))])
+```
 
-Every spec a template makes has block checks and extents.
+`ss.RecordingSpecTemplate(files, tables, id, updates="none", drop=None,
+title=, provenance=, status_codes=)`; `ss.TableTemplate(name, index,
+columns, part)`; `ss.Glob(pattern)`; `ss.FilePattern(text)`, and `ss.FILE`,
+which is `ss.FilePattern("{file}")` (decided 2026-12-18, from the reviewed
+examples in `examples/l3`).
+
+- **`files`: a glob** (decided 2026-12-18, after review). Only `*`, `?` and
+  `**` are special; everything else, `[` included, is literal, with no
+  escapes. `*` and `?` never match `/`; `**` is a whole path segment matching
+  zero or more folders, without following links to folders. A wildcard never
+  matches a name starting with `.` (temporary files, section 12.1); a
+  literal segment may. Only files match (or links to files), by case. In
+  Python a relative glob is made absolute from the current folder; in JSON
+  it is relative to the document's folder. **Order:** each path, relative
+  to the glob's fixed leading folders, compared segment by segment, each
+  segment split into runs of ASCII digits and of other characters; a digit
+  run compares by its value and before text, text by code point; a full tie
+  by the paths themselves. So `run-9.csv` comes before `run-10.csv`. **A glob
+  that matches no file** raises `SourceMissingError`, so a typo cannot pass
+  as an empty recording.
+- **`part`: one level-2 part, with file patterns** (decided 2026-12-18,
+  after review). Every array's `file` is a pattern (`{"kind": "pattern",
+  "pattern": ...}`): `{file}` is the matched file's absolute path, `{dir}`
+  its folder, `{stem}` its name without its last extension. A pattern
+  begins with `{file}` or `{dir}/`, and holds no other braces. So
+  `ss.FilePattern("{dir}/{stem}.status.csv")` pairs each log with a file
+  beside it. At least one array's pattern is `{file}`: that is how a part is
+  matched to its file. The template's part has no `check`, `rows`, `bytes`,
+  `rowCount`, `start` or `startRow`: `scan` gives them. A pattern anywhere
+  but a template, or a level-1 `open()` of one, is a `SpecError`.
+- **`updates`**: section 11.2. Default `"none"`.
+- **`drop: "oldest"`** (optional) lets a logger delete its oldest files
+  (section 11.2). Only with `updates: "append"`, and only where every table's
+  index takes its times from a column (`irregularTime`, `irregularCalendar`,
+  `irregularArray`): with a regular index, or none, a file's `startRow`
+  counts the rows of the files before it, so a scan after a deletion would
+  move every row. Otherwise a `SpecError`.
+- **Files that hold their own spec** (`partsFromFiles`, for a writer's
+  rolled files, section 12.5) come with the writer, in step 7 (decided
+  2026-12-18).
+- **`templateSha256`** (`template.identity()`), exactly (decided 2026-12-18,
+  after review): the canonical JSON of `{"files": <the glob, absolute>,
+  "updates", "drop", "statusCodes": [{"code", "meaning"}] sorted by code,
+  "tables": [{"name", "index": <every field, start included, as written>,
+  "columns": [<as in dataSha256>], "part": <its JSON, CSV formats
+  resolved>}] sorted by name}`. Never `id`, titles, provenance, column
+  labels, units, descriptions, or status labels, markers and colours: a
+  follower's state survives correcting them. Moving the files, or changing
+  what they may do, starts a follower again.
+
+Every spec a template makes has block checks and extents, a `rowCount` on
+every part, and a `startRow` (0 included) on every part of a regular index.
 
 ## 9. Scanning
 
@@ -862,43 +899,48 @@ spec = template.scan(since=previous)      # incremental: previous, plus what is 
 ```
 
 `scan` is a pure function of the template, the files and `previous`. It
-writes nothing. For each file, in order:
+writes nothing. Each matched file gives one part in every table, in order.
 
-- **A new file** gives a new part, with all its rows, its `startRow` (or its
-  own `start`, from its own spec) and its blocks. A CSV whose header line is
-  not complete yet is left for the next scan; if a newer file exists by then,
-  it raises.
-- **A file that grew** (`updates: "append"`) extends **its own part**: its
-  extent moves on, its last, short block is re-hashed, and new blocks are
-  added. One file is one part, however often it is scanned, so a log followed
-  every second makes one part, not 86,400 a day.
-- **The last file, while growing** (`updates: "append"`): its part's row count
-  is the least of its columns' (a raw file caught in the middle of a record
-  has one more `x` than `y`); the rest waits for the next scan. In any other
-  file, columns of different lengths raise.
-- **Only the last file may grow.** Under `"append"`, an earlier file whose size
-  is no longer its extent's end raises `SourceRewrittenError`.
-- **A last record without its line end** (`updates: "append"` only) is left for
-  the next scan, unless a newer file exists (the logger has moved on), when it
-  is a row.
-- A CSV scan reads every new byte to find record ends, so its block hashes
-  cost nothing more.
+**The open part** (decided 2026-12-18, after review) is the last matched
+file's part under `updates: "append"`: the one file still being written.
+Only the open part:
 
-Without `drop`, scanning incrementally, in any number of steps, gives the
-same spec as one scan from scratch: blocks are fixed (section 6.1) and times
-explicit (section 7.3). Tests check this (section 16, step 4).
+- **waits** for a CSV header not yet complete (every line before the first
+  record, each with its line end), and for a paired file not there yet: the
+  file is left out, for the next scan. Anywhere else these raise;
+- **leaves out a last record without its line end**, for the next scan.
+  Once a newer file exists the logger has moved on, and it is a row;
+- **has the least row count of its arrays** (status and paired files
+  included), and every extent is cut to that count: a raw file caught in the
+  middle of a record has one more `x` than `y`. Anywhere else, arrays of
+  different lengths raise;
+- **may grow**, in its CSV and raw files: an HDF5 or `.npy` file that grew
+  raises.
 
-**What `scan(since=previous)` checks first**, by `updates`:
+**`scan(since=previous)`**, by `updates`:
 
-- `"append"` and `"none"`: each file `previous` names still exists with the
-  same inode and holds its extent (section 6.3); for the last file, the one a
-  scan may extend, its header and the last block `previous` holds of it, over
-  the rows `previous` had, still hash the same. So a rewrite anywhere in the
-  part a scan is about to extend is caught, at the cost of one block a scan; a
-  change further back is caught when that block is next read (section 6.2).
-  Under `"none"`, anything that grew or appeared also raises.
-- `"replace"`: every block of every file is re-hashed. Any difference, however
-  small and wherever it is, gives a fresh spec (section 11.2).
+- `"append"`: every file of `previous` still exists (or was dropped,
+  section 11.2), in the same order, and no new file sorts before the last of
+  them. The files before `previous`'s last part are as they were: their CSV
+  and raw files end where their extents end. `previous`'s last part may have
+  grown: its last, short block is re-read and must hash as before, its
+  header too, and its checks are extended from there to the new end (to the
+  file's end, last record included, if a newer file now exists). New files
+  give new parts. So a scan reads one block and the new bytes, and a log
+  followed every second is one part, not 86,400 a day. A change further
+  back is caught when that block is next read (section 6.2).
+- `"none"`: the same files, each CSV and raw file ending where its extent
+  ends; `previous` is returned as it is. A file that appeared or grew raises
+  `SourceChangedError`, one that went `SourceMissingError`.
+- `"replace"`: the same as `scan()`.
+
+Blocks are fixed (section 6.1) and extents and times explicit (section 7.3),
+so scanning incrementally, in any number of steps, gives the same spec as
+one scan from scratch, block for block, without `drop`. Tests check this
+with a logger in another process (section 16, step 4).
+
+`previous` must be this template's: its parts are the template's part
+filled in for its files, or `scan` raises `SpecError`.
 
 ## 10. Comparing specs: `after`
 
@@ -906,30 +948,30 @@ explicit (section 7.3). Tests check this (section 16, step 4).
 new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous, by position
 ```
 
-- By position, table by table. `previous` must be a prefix of `spec`: its
-  parts equal `spec`'s parts over the same positions, its last part perhaps
-  a prefix of `spec`'s (the same files, format and selection, an extent that
-  ends no later), and every full block both hold must have the same hash,
-  which is compared without reading. The result's `firstPosition` is where
-  `previous` ends.
+- **By position**, table by table (decided 2026-12-18, after review).
+  `previous`'s parts whose rows all lie before `spec`'s `firstPosition` were
+  dropped (`drop: "oldest"`); a part `spec`'s `firstPosition` falls inside
+  raises `SourceRewrittenError`. The rest of `previous` must be a prefix of
+  `spec`: its parts equal `spec`'s first parts, its last perhaps a prefix of
+  `spec`'s (the same files, format and selection, an extent that ends no
+  later), and every full block both hold must have the same hash, which is
+  compared without reading. `previous`'s last, short block may have grown,
+  so `after` re-reads it, verified against `previous`'s check (one block);
+  otherwise it raises `SourceRewrittenError`. The result's `firstPosition`
+  is where `previous` ends.
 - **What it needs** (decided 2026-12-18, after review): every array of both
   specs has block checks and an extent, or `SpecError`. Tables match by
-  name, columns and index (all but `start`); parts are compared with paths
-  resolved (relative or absolute alike) and CSV formats resolved, ignoring
-  the last part's `rowCount`.
+  name, columns (as in `dataSha256`: names, types, `nullable`, categories;
+  never labels or units) and index (all but `start`); parts are compared
+  with paths resolved and CSV formats resolved, ignoring the last part's
+  `rowCount`.
 - **The order of times** where the increment begins: an irregular index's
-  first new row's time is checked against `previous`'s last row's time (7.2), reading at
-  most one more block; a decrease raises `SourceChangedError`. `previous`'s last, short block may have grown, so `after` re-hashes
-  that block's rows as `previous` had them, from the file (one block).
-  Otherwise it raises `SourceRewrittenError`.
+  first new row's time is checked against `previous`'s last row's time
+  (7.2), reading at most one more block; a decrease raises
+  `SourceChangedError`.
 - The result's parts keep their `start` and have `startRow` and extents moved
   on, and its tables a `firstPosition`, so read on its own it gives the same
   times and positions as within `spec`.
-- **Dropped files** (`drop: "oldest"`): `scan(since=previous)` raises `RowsLostError` unless
-  the last file `previous` read still exists, with every row `previous` had of
-  it. So a script that falls so far behind that the logger deleted files it
-  never read is told, not left to skip rows silently. Files before that one
-  may be gone; positions are kept (section 7.3).
 
 ## 11. Following
 
@@ -944,41 +986,51 @@ it.
 with template.follow(state="results/peaks.state.json") as new:   # a path, required
     if new.from_scratch:
         peaks.clear()
-    for part in new.spec.open().table_of("force").parts():
-        peaks.extend(find_peaks(part.arrays["force"], first=part.positions[0]))
+    with new.spec.open() as recording:
+        for part in recording.table_of("force").parts():
+            peaks.extend(find_peaks(part.arrays["force"], first=part.positions[0]))
     peaks.save("results/peaks.csv")
 # the state is saved here, only if the block did not raise
 ```
 
-`follow(state=path)` takes the lock `path + ".lock"`, loads the spec saved at
-`path`, runs `template.scan(since=saved)`, gives
-`new.spec = scanned.after(saved)`, and when the block succeeds saves `scanned`
-at `path`, to a temporary name and renamed.
+`template.follow(state, from_scratch=False)` takes the lock `state +
+".lock"` (waiting for it, with no time limit), loads the state, scans, and
+gives `new` (decided 2026-12-18, after review):
+
+- `new.spec`: the rows to read: `scanned.after(saved)`, or all of `scanned`
+  when starting from scratch;
+- `new.scanned`: the whole scanned spec, which is saved;
+- `new.from_scratch` and `new.reason`: `"asked"` (`from_scratch=True`),
+  else `"first"` (no state file), else `"replaced"` (`updates: "replace"`
+  and the scanned spec differs from the saved one in any way, growth
+  included), else `None`.
+
+When the block ends without raising, the state is saved, to a temporary
+name and renamed. If it raises, nothing is saved, and the same rows come
+next time.
 
 - **No shared folder, no names.** Two scripts, or two outputs of one script,
   give two paths, so they cannot share a position by accident.
-- **To start again, delete the output and its state together.**
-  `new.from_scratch` and `new.reason` say why a read starts from scratch:
-  `"first"` (no state file), `"replaced"` (`updates: "replace"` and the files
-  changed; `new.spec` is then the whole scanned spec, not `after`), or
-  `"asked"` (`follow(..., from_scratch=True)`).
+- **To start again, delete the output and its state together**, or use
+  `from_scratch=True`.
 - **The same script, run twice at once**, uses the same path: the second waits
   for the lock.
-- **Lost updates are checked, not only locked against.** Saving checks that the
-  state file still has the `version` that was loaded, and raises
-  `FollowerConflictError` otherwise. This catches a second process where locks
+- **Lost updates are checked, not only locked against.** The state's
+  `version` is 1 when first saved (a missing file counts as 0); just before
+  saving, the file is read again, and a version other than the one loaded
+  raises `FollowerConflictError`. This catches a second process where locks
   do not hold (network file systems), and a script that saved state by hand.
-  Locks are lightspeed's (cache-format.md, section 7): `flock` /
-  `msvcrt.locking` through filelock, let go when the process ends.
+  Locks are filelock's (`flock` / `msvcrt.locking`), let go when the process
+  ends.
 - **The state file** is `{"seriessource": 1, "kind": "followerState",
-  "template": <templateSha256>, "version": n, "spec": <the scanned spec>}`. A
-  state saved for another template raises, rather than being read as a
-  position in these files. A template whose title or units change keeps its
-  state.
-- If the block raises, nothing is saved; the same rows come next time. A crash
-  after the output is saved but before the state is gives the same rows again;
-  each `PartReader` carries its positions, so output that records its last position
-  skips them.
+  "template": <templateSha256>, "version": n, "spec": <the scanned spec,
+  paths absolute>}`: absolute, since the state lives beside the output, not
+  the data. A state saved for another template raises, rather than being
+  read as a position in these files. `ss.load(state)` gives its spec
+  (decided 2026-12-18).
+- A crash after the output is saved but before the state is gives the same
+  rows again; each `PartReader` carries its positions, so output that
+  records its last position skips them.
 
 **Without a state file:** a caller that holds its own spec reads
 incrementally with `template.scan(since=my_spec)` and `.after(my_spec)`,
@@ -990,14 +1042,23 @@ Decided 2026-12-17.
 
 | `updates` | Files may | A scan with `since` |
 |---|---|---|
-| `"none"` (default) | not change | raises `SourceChangedError` if anything grew or appeared, or the checks of section 9 fail; other changes raise when read |
-| `"append"` | new files may appear after the last one; CSV and raw files may grow at the end | extends parts and adds new ones: **incremental** |
-| `"replace"` | change in any way | re-hashes every block, and gives a fresh spec when anything changed: **from scratch** |
+| `"none"` (default) | not change | checks sizes; raises if anything grew, appeared or went (section 9) |
+| `"append"` | new files may appear after the last one; the last file's CSV and raw files may grow at the end | extends the last part and adds new ones: **incremental** |
+| `"replace"` | change in any way | scans again; a follower starts from scratch when anything changed: **from scratch** |
 
 Under `"append"`, these raise `SourceRewrittenError`, naming the file: a file
-shorter than `previous` covers, or whose last block changed; a new file that
-sorts before one already read; a file in `previous` that is gone, unless the
-template has `drop: "oldest"` and only files before every remaining one went.
+shorter than `previous` covers, or whose last block changed; a file before
+the last that grew; a new file that sorts before one already read.
+
+**Files gone** (decided 2026-12-18, after review), checked in this order:
+
+1. `previous`'s last file is gone: `RowsLostError`, since rows the follower
+   had not read yet may have gone with it.
+2. Without `drop`, any file of `previous` gone: `SourceRewrittenError`.
+3. With `drop: "oldest"`, a file gone while an earlier one remains:
+   `SourceRewrittenError`. Otherwise the gone files are the oldest: their
+   parts are dropped, and the table's `firstPosition` rises by their
+   `rowCount`s, so every remaining row keeps its position (section 7.3).
 
 ## 12. Writing
 
@@ -1272,7 +1333,7 @@ recording's `statusCodes` saying what its codes mean.
 ```python
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("/data/rig/run.csv"), updates="append", id="rig",
-    tables=[ss.Table("t",
+    tables=[ss.TableTemplate("t",
         index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
         columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")],
         part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)"),
@@ -1291,7 +1352,7 @@ and blocks extended (109 full blocks and one of 56,576 rows: the same blocks a
 single scan would give):
 
 ```json
-"parts": [{"rowCount": 7200000,
+"parts": [{"rowCount": 7200000, "startRow": 0,
   "arrays": {"x": {"kind": "csv", "file": {"kind": "path", "path": "/data/rig/run.csv"}, "column": "Position (mm)",
                    "bytes": [33, 162470001],
                    "check": {"kind": "blocks", "header": "5c1d…", "firstBlock": 0, "firstStart": 33,
@@ -1307,7 +1368,7 @@ single scan would give):
 ```python
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("/data/rig/run-*.csv"), updates="append", drop="oldest", id="rig",
-    tables=[ss.Table("t",
+    tables=[ss.TableTemplate("t",
         index=ss.IrregularTime(column="time", unit="s", start="1970-01-01T00:00:00Z"),   # the column holds Unix time
         columns=[ss.Column("time", "double"), ss.Column("force", "double", unit="N")],
         part=ss.Part(arrays={"time": ss.CsvColumn(ss.FILE, "Unix time (s)"),
@@ -1641,6 +1702,23 @@ template's own normal form for `templateSha256` (section 8).
   its own spec (step 7), and faster CSV conversion: four checked columns of
   a million rows read in 3 s in step, against 0.8 s for `numpy.loadtxt`;
   converting cells, not reading or splitting them, is now most of it.
+
+### 16.5 Settled before step 4
+
+From a review of sections 8 to 11 against the reviewed examples in
+`examples/l3` and the built level 2 (2026-12-18), the owner accepted every
+recommendation: the Python names `ss.TableTemplate` and `ss.FilePattern`
+(`ss.STEM` and `ss.DIR` dropped); JSON forms for globs and patterns; exact
+glob rules and order; what a template's part holds; the open part and its
+rules; what `scan(since=)` reads under each `updates`, and that
+`"replace"` simply scans again; `after()` aligned by position across dropped
+files and comparing columns as `dataSha256` does; files gone, in one order;
+`follow`'s object, lock, version and absolute state; the exact
+`templateSha256`. Decided by the owner: a glob matching nothing raises;
+`ss.load` of a state file gives its spec; the open part waits for a paired
+file; `templateSha256` holds the absolute glob and `updates`;
+`partsFromFiles` waits for the writer (step 7); under `"replace"`, growth
+counts as replaced.
 
 ## 17. Open questions
 

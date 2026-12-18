@@ -38,19 +38,31 @@ with tempfile.TemporaryDirectory() as folder:
     except ss.SourceChangedError as error:
         print("none:", error)              # run-2.csv grew, but the template says its files do not change
 
-    # "append": growth is fine; an edit to rows already read is not.
+    # "append": the last file may grow; an earlier one may not.
     growing = template(folder, "append")
     before = growing.scan()
-    (folder / "run-1.csv").write_text("v\n1\n9\n")       # an earlier file rewritten
+    with open(folder / "run-1.csv", "a") as out:       # an earlier file grew
+        out.write("5\n")
     try:
         growing.scan(since=before)
     except ss.SourceRewrittenError as error:
-        print("append:", error)            # run-1.csv was rewritten: only the last file may grow
-    (folder / "run-0.csv").write_text("v\n0\n")           # a new file that sorts before those read
+        print("append:", error)            # run-1.csv grew: only the last file may grow
+    (folder / "run-1.csv").write_text("v\n1\n2\n")       # put back as it was
+
+    # An edit to the rows of the last file, read before, is caught.
+    (folder / "run-2.csv").write_text("v\n8\n4\n")       # the same size, its first row changed
     try:
         growing.scan(since=before)
     except ss.SourceRewrittenError as error:
-        print("append:", error)
+        print("append:", error)            # run-2.csv's last block is not what was read
+    (folder / "run-2.csv").write_text("v\n3\n4\n")
+
+    # A new file that sorts before files already read.
+    (folder / "run-0.csv").write_text("v\n0\n")
+    try:
+        growing.scan(since=before)
+    except ss.SourceRewrittenError as error:
+        print("append:", error)            # run-0.csv is new, but sorts before run-2.csv, already read
 
     # To start again, follow from scratch (and rebuild the output).
     state = folder / "out.state.json"

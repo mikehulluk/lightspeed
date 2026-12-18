@@ -43,14 +43,15 @@ with tempfile.TemporaryDirectory() as folder:
     with later.after(first).open() as recording:
         print([p.positions for p in recording.table_of("value").parts()])   # [(18, 24)]: only run-3
 
-    # Fall too far behind: run-1 and run-2 deleted before this follower read run-2's last rows.
+    # Fall too far behind: the last file this follower read is deleted. Rows
+    # written to it after the follower's last scan may have gone with it.
     write_hour(folder, 4)
     (folder / "run-1.csv").unlink()
     (folder / "run-2.csv").unlink()
     try:
         template.scan(since=first)
     except ss.RowsLostError as error:
-        print("raised:", error)       # run-2.csv, the last file read, is gone: its rows were never all read
+        print("raised:", error)       # run-2.csv, the last file read, is gone: rows may have been lost
 
     # A regular index with drop="oldest" is refused: each file's startRow counts
     # the rows before it, so a scan after a deletion would move every row.
