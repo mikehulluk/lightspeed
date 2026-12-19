@@ -2526,3 +2526,9 @@ Decisions beyond the proposal, made while building:
 
 1. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
    not covered; `"append"` covers CSV and raw files only.
+2. **N-dimensional data** (raised 2026-12-19, deferred): images, a
+   spectrogram as one matrix, 3-D volumes. A column is one value per row, so
+   these are not covered; a multichannel dataset gives one column per
+   channel. An `ArrayND` (an array of shape per row, or one N-D array with
+   named axes and coordinates) may be added later, for input and plotting
+   (lightspeed and limelight). Not designed yet.
