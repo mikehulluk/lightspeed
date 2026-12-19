@@ -128,7 +128,7 @@ class StatusCode:
                    color=_optional(obj, "color", str, "status code"))
 
 
-VALID_INVALID = (StatusCode(0, "valid", label="valid"), StatusCode(1, "absent", label="invalid"))
+VALID_ABSENT = (StatusCode(0, "valid", label="valid"), StatusCode(1, "absent", label="absent"))
 
 
 @dataclass(frozen=True)
@@ -720,7 +720,7 @@ class RecordingSpec:
                                         "a template holds: scan the template for a spec")
                 if part.status and self.status_codes is None:
                     raise SpecError(f"{where} gives status, so the recording lists what its codes mean "
-                                    "(status_codes, such as ss.VALID_INVALID)")
+                                    "(status_codes, such as ss.VALID_ABSENT)")
                 _check_groups(table, part, where)
         for name in ("title",):
             if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
@@ -1205,4 +1205,4 @@ def _load_hdf5(path: str, confine: bool | str) -> "RecordingSpec":
     return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine, self_path=path)
 
 
-__all__ = ["Column", "Columns", "Part", "RecordingSpec", "StatusCode", "Table", "VALID_INVALID", "load"]
+__all__ = ["Column", "Columns", "Part", "RecordingSpec", "StatusCode", "Table", "VALID_ABSENT", "load"]

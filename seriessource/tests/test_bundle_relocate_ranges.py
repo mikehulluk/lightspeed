@@ -113,7 +113,7 @@ def test_files_leaves_out_urls_and_refuses_an_unknown_self(tmp_path):
 def test_files_names_a_writers_own_file_once_loaded(tmp_path):
     path = tmp_path / "w.h5"
     with ss.RecordingWriter(path, id="w") as writer:
-        writer.table("w", x=ss.Range("0", "1"), x_name="t", columns=[ss.Column("x", "double")])
+        writer.table("w", step="1", start="0", x="t", columns=[ss.Column("t", "double"), ss.Column("x", "double")])
         writer.write("w", {"x": np.arange(5.0)})
     spec = ss.load(path)
     assert spec.files() == [str(path)]
@@ -172,7 +172,7 @@ def test_bundle_copies_each_file_once_up_to_its_extent(tmp_path):
 
 
 def test_bundle_refuses_an_unchecked_spec(tmp_path):
-    spec = ss.from_csv(_csv(tmp_path / "t.csv"), x="t", units={"t": "s"})
+    spec = ss.from_csv(_csv(tmp_path / 't.csv'), x='t', columns=[ss.Column('t', 'double', unit='s')])
     with pytest.raises(ss.SpecError, match="spec.checked"):
         ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "t.ssrec")
     assert not (tmp_path / "out").exists()
@@ -245,7 +245,7 @@ def test_bundle_copies_a_downloaded_url_and_refuses_one_not_downloaded(tmp_path)
 def test_bundle_of_a_writers_own_file(tmp_path):
     path = tmp_path / "w.h5"
     with ss.RecordingWriter(path, id="w") as writer:
-        writer.table("w", x=ss.Range("0", "1"), x_name="t", columns=[ss.Column("x", "double")])
+        writer.table("w", step="1", start="0", x="t", columns=[ss.Column("t", "double"), ss.Column("x", "double")])
         writer.write("w", {"x": np.arange(5.0)})
     spec = ss.load(path)
     bundled = ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "w.ssrec")
@@ -343,7 +343,7 @@ def test_a_date_range_reads_as_dates():
 def test_a_stored_x_is_its_column(tmp_path):
     path = tmp_path / "t.csv"
     path.write_text("time,v\n2026-01-01T00:00:00Z,1\n2026-01-01T00:00:01.5Z,2\n")
-    spec = ss.from_csv(path, x="time", types={"time": "datetime"})
+    spec = ss.from_csv(path, x='time', columns=[ss.Column('time', 'datetime')])
     with spec.open() as recording:
         (part,) = recording.tables[spec.tables[0].name].parts()
         values = part.x.read(0, 2)
@@ -351,11 +351,11 @@ def test_a_stored_x_is_its_column(tmp_path):
         assert values.tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:01.5"],
                                            dtype="datetime64[ns]").tolist()
     path.write_text("t,v\n0,1\n2.5,2\n")
-    spec = ss.from_csv(path, x="t", units={"t": "ms"})
+    spec = ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='ms')])
     with spec.open() as recording:
         (part,) = recording.tables[spec.tables[0].name].parts()
         assert part.x.read(0, 2).tolist() == [0.0, 2.5]
-    spec = ss.from_csv(path, x="t", units={"t": "s"}, origin="2026-01-01T00:00:00Z")
+    spec = ss.from_csv(path, x='t', origin='2026-01-01T00:00:00Z', columns=[ss.Column('t', 'double', unit='s')])
     assert spec.tables[0].columns["t"].dtype == "datetime"
     with spec.open() as recording:
         (part,) = recording.tables[spec.tables[0].name].parts()
@@ -396,7 +396,7 @@ def test_every_error_carries_its_array(tmp_path):
 def test_a_check_of_values_carries_its_array(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("v,s\n1,0\n2,7\n")
-    spec = ss.from_csv(path, x_step="1 s", status={"v": "s"}, codes=ss.VALID_INVALID)
+    spec = ss.from_csv(path, step='1 s', status={'v': 's'}, codes=ss.VALID_ABSENT)
     with spec.open() as recording:
         (part,) = recording.tables[spec.tables[0].name].parts()
         with pytest.raises(ss.SourceChangedError, match="not declared") as caught:
@@ -410,8 +410,7 @@ def test_a_check_of_values_carries_its_array(tmp_path):
 def test_array_identity_is_the_identity_level_2_reads(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("v,c,s\n1,2,0\n2,3,1\n")
-    spec = ss.from_csv(path, x_step="1 s", types={"c": "category"}, categories={"c": {2: "two", 3: "three"}},
-                       status={"v": "s"}, codes=ss.VALID_INVALID).checked()
+    spec = ss.from_csv(path, step='1 s', status={'v': 's'}, codes=ss.VALID_ABSENT, columns=[ss.Column('c', 'category', categories={2: 'two', 3: 'three'})]).checked()
     table = spec.tables[0]
     parts = spec.identity_json()["tables"][0]["parts"][0]
     assert table.array_identity(0, "arrays", "v") == parts["arrays"]["v"]

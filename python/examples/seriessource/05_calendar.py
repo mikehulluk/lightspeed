@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
     (folder / "daily.csv").write_text("value\n" + "".join(f"{i % 5}\n" for i in range(60)))
 
     # A column of periods: each month drawn at its first day.
-    spec = ss.from_csv(folder / "monthly.csv", x="month", types={"month": "calendarPeriod"})
+    spec = ss.from_csv(folder / "monthly.csv", x="month", columns=[ss.Column("month", "calendarPeriod")])
     print(ss.axis_kind(spec.tables[0]))            # dates
     fig, ax = plt.subplots()
     plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as folder:
     # ['2024-01-01', '2024-02-01', '2024-03-01']
 
     # Evenly spaced days, in London: x is the UTC moment each local day begins.
-    spec = ss.from_csv(folder / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
+    spec = ss.from_csv(folder / "daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
     print(ss.axis_kind(spec.tables[0]))            # utc
     fig, ax = plt.subplots()
     plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)

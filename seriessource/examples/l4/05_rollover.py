@@ -23,7 +23,7 @@ import seriessource as ss
 def log(folder, start, hours):
     """A logger: one reading a minute, a file each hour of data time."""
     with ss.RecordingWriter(folder, rollover=ss.Every("1 h"), name="rig-{n:04d}", id="rig") as out:
-        out.table("t", x=ss.Range(start, "1 min"), columns=[ss.Column("v", "double")])
+        out.table("t", step="1 min", start=start, columns=[ss.Column("v", "double")])
         for minute in range(0, hours * 60, 25):        # rows arrive in batches of 25 minutes
             out.write("t", {"v": np.arange(minute, minute + 25, dtype=float)})
     return out

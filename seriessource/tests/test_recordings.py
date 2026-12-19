@@ -60,7 +60,7 @@ def test_status_needs_codes_and_a_data_column(tmp_path):
         _spec(_table(parts=[ss.Part({"x": x}, status={"x": s})]))
     with pytest.raises(ss.SpecError, match="not a column"):
         _table(parts=[ss.Part({"x": x}, status={"y": s})])
-    _spec(_table(parts=[ss.Part({"x": x}, status={"x": s})]), codes=ss.VALID_INVALID)
+    _spec(_table(parts=[ss.Part({"x": x}, status={"x": s})]), codes=ss.VALID_ABSENT)
 
 
 def test_status_codes_rules():
@@ -188,7 +188,7 @@ def test_category_and_status_codes_checked_when_read(tmp_path):
     s = _npy(tmp_path / "s.npy", np.array([0, 3, 9], dtype=np.int8))
     st = _npy(tmp_path / "st.npy", np.array([0, 1, 2], dtype=np.int8))
     spec = _spec(_table(columns=[ss.Column("s", "category", categories={0: "a", 3: "b"})],
-                        parts=[ss.Part({"s": s}, status={"s": st})]), codes=ss.VALID_INVALID)
+                        parts=[ss.Part({"s": s}, status={"s": st})]), codes=ss.VALID_ABSENT)
     with spec.open() as recording:
         (part,) = recording.table_of("s").parts()
         assert part.arrays["s"].read(0, 2).tolist() == [0, 3]
@@ -247,13 +247,13 @@ def test_x_column_has_no_nan(tmp_path):
 def test_calendar_columns(tmp_path):
     path = tmp_path / "m.csv"
     path.write_text("month,v\n2024-01,1\n2024-03,2\n2024-02,3\n")
-    spec = ss.from_csv(path, x="month", types={"month": "calendarPeriod"})
+    spec = ss.from_csv(path, x='month', columns=[ss.Column('month', 'calendarPeriod')])
     with spec.open() as recording:
         source = next(recording.table_of("v").parts()).arrays["month"]
         with pytest.raises(ss.SourceChangedError, match="row 2"):
             source.read(0, 1)
     path.write_text("day,v\n2024-01-01,1\n2024-02-03,2\n")
-    spec = ss.from_csv(path, x="day", types={"day": "date"}, units={"day": "month"})
+    spec = ss.from_csv(path, x='day', columns=[ss.Column('day', 'date', unit='month')])
     with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="first day of a month"):
         next(recording.table_of("v").parts()).arrays["day"].read(0, 2)
 
@@ -273,7 +273,7 @@ def test_closing_closes_every_reader(tmp_path):
 def _csv_spec(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x,ok\n0,1.5,0\n1,2.5,1\n")
-    return ss.from_csv(path, x="t", units={"t": "s"}, status={"x": "ok"})
+    return ss.from_csv(path, x='t', status={'x': 'ok'}, columns=[ss.Column('t', 'double', unit='s')])
 
 
 def test_checked_hashes_a_csv_once_and_writes_same_as(tmp_path):
@@ -305,7 +305,7 @@ def test_same_as_rules(tmp_path):
     part = mixed.tables[0].parts[0]
     with pytest.raises(ss.SpecError, match="must all be checked, or none"):
         _spec(ss.Table("t", columns=mixed.tables[0].columns, x="t", parts=[ss.Part(
-            {**part.arrays, "x": ss.Csv(tmp_path / "a.csv", "x")}, status=part.status)]), codes=ss.VALID_INVALID)
+            {**part.arrays, "x": ss.Csv(tmp_path / "a.csv", "x")}, status=part.status)]), codes=ss.VALID_ABSENT)
 
 
 def test_same_as_a_status_array(tmp_path):
@@ -315,7 +315,7 @@ def test_same_as_a_status_array(tmp_path):
     y = _npy(tmp_path / "y.npy", [1.0, 2.0])
     spec = _spec(_table(columns=[ss.Column("x", "double"), ss.Column("y", "double")], parts=[ss.Part(
         {"x": x, "y": y}, status={"x": ss.Csv(tmp_path / "s.csv", "a"),
-                                  "y": ss.Csv(tmp_path / "s.csv", "b")})]), codes=ss.VALID_INVALID).checked()
+                                  "y": ss.Csv(tmp_path / "s.csv", "b")})]), codes=ss.VALID_ABSENT).checked()
     obj = spec.to_json(base=tmp_path)
     assert obj["tables"][0]["parts"][0]["status"]["y"]["check"] == {"kind": "sameAs", "status": "x"}
     assert ss.RecordingSpec.from_json(obj, base=tmp_path) == spec
@@ -347,15 +347,15 @@ def test_json_rules(tmp_path):
 def test_identity_follows_values_not_places(tmp_path):
     (tmp_path / "a").mkdir()
     _npy(tmp_path / "a" / "x.npy", np.arange(5.0))
-    spec = ss.from_npy(tmp_path / "a" / "x.npy", step="1 ms", units={"x": "mm"}).checked()
+    spec = ss.from_npy(tmp_path / 'a' / 'x.npy', step='1 ms', columns=[ss.Column('x', 'double', unit='mm')]).checked()
     spec.save(tmp_path / "a" / "r.ssrec")
     shutil.move(tmp_path / "a", tmp_path / "b")
     moved = ss.load(tmp_path / "b" / "r.ssrec")
     assert moved.data_sha256() == spec.data_sha256()
-    relabelled = ss.from_npy(tmp_path / "b" / "x.npy", step="1 ms", units={"x": "m"}, id="other").checked()
+    relabelled = ss.from_npy(tmp_path / 'b' / 'x.npy', step='1 ms', id='other', columns=[ss.Column('x', 'double', unit='m')]).checked()
     assert relabelled.data_sha256() == spec.data_sha256()
     assert ss.from_npy(tmp_path / "b" / "x.npy", step="2 ms").checked().data_sha256() != spec.data_sha256()
-    assert ss.from_npy(tmp_path / "b" / "x.npy", step="1 ms", types={"x": "integer"}) \
+    assert ss.from_npy(tmp_path / 'b' / 'x.npy', step='1 ms', columns=[ss.Column('x', 'integer')]) \
         .tables[0].columns["x"].dtype == "integer"
 
 
@@ -411,7 +411,7 @@ def test_from_hdf5(tmp_path):
         ss.from_hdf5(path, "/e")
     with pytest.raises(ss.SpecError, match="float16"):
         ss.from_hdf5(path, "/h")
-    with pytest.raises(ss.SpecError, match="not both"):
+    with pytest.raises(ss.SpecError, match="give one"):
         ss.from_hdf5(path, "/b/x", step="1 s", x="x")
 
 
@@ -421,7 +421,7 @@ def test_helpers_refuse_an_array_that_is_not_1d_at_once(tmp_path):
         f["m"] = np.zeros((10, 3))
         f["x"] = np.zeros(10)
         f["s"] = np.zeros((10, 2), dtype=np.int8)
-    with pytest.raises(ss.SpecError, match="2-D.*column="):
+    with pytest.raises(ss.SpecError, match="2-D: name a column"):
         ss.from_hdf5(path, "/m")
     with pytest.raises(ss.SpecError, match="2-D"):
         ss.from_hdf5(path, "/x", status={"x": "/s"})
@@ -433,15 +433,15 @@ def test_helpers_refuse_an_array_that_is_not_1d_at_once(tmp_path):
 def test_from_csv_reads_only_the_header(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x\n0,oops\n")
-    spec = ss.from_csv(path, x="t", units={"t": "s"})
+    spec = ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')])
     assert [(c.name, c.dtype) for c in spec.tables[0].columns] == [("t", "double"), ("x", "double")]
     with pytest.raises(ss.SpecError, match="codes="):
-        ss.from_csv(path, codes=ss.VALID_INVALID)
+        ss.from_csv(path, codes=ss.VALID_ABSENT)
     with pytest.raises(ss.SpecError, match="not a column"):
-        ss.from_csv(path, types={"q": "text"})
-    assert ss.from_csv(path, x="t", types={"t": "datetime"}).tables[0].columns["t"].dtype == "datetime"
-    with pytest.raises(ss.SpecError, match="not both"):
-        ss.from_csv(path, x="t", x_step="1 s")
+        ss.from_csv(path, columns=[ss.Column('q', 'text')])
+    assert ss.from_csv(path, x='t', columns=[ss.Column('t', 'datetime')]).tables[0].columns["t"].dtype == "datetime"
+    with pytest.raises(ss.SpecError, match="give one"):
+        ss.from_csv(path, x='t', step='1 s')
 
 
 # --- after ---------------------------------------------------------------------------
@@ -449,7 +449,7 @@ def test_from_csv_reads_only_the_header(tmp_path):
 
 def _log(path, rows):
     path.write_text("t,x\n" + "".join(f"{i},{i * 0.5}\n" for i in rows))
-    return ss.from_csv(path, x="t", units={"t": "s"}).checked()
+    return ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')]).checked()
 
 
 def test_after_gives_the_new_rows(tmp_path):
@@ -470,7 +470,7 @@ def test_after_checks_the_order_where_the_increment_begins(tmp_path):
     before = _log(path, range(10))
     with open(path, "a") as out:
         out.write("3,1\n")
-    now = ss.from_csv(path, x="t", units={"t": "s"}).checked()
+    now = ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')]).checked()
     with pytest.raises(ss.SourceChangedError, match="decrease"):
         now.after(before)
 
@@ -481,14 +481,14 @@ def test_after_refuses_rewritten_rows(tmp_path):
     text = path.read_text().replace("\n3,1.5\n", "\n3,9.5\n")
     path.write_text(text + "10,5.0\n")
     with pytest.raises(ss.SourceRewrittenError):
-        ss.from_csv(path, x="t", units={"t": "s"}).checked().after(before)
+        ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')]).checked().after(before)
 
 
 def test_after_needs_checks(tmp_path):
     path = tmp_path / "log.csv"
     before = _log(path, range(3))
     with pytest.raises(ss.SpecError, match="checked"):
-        ss.from_csv(path, x="t", units={"t": "s"}).after(before)
+        ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')]).after(before)
 
 
 def test_after_binary_trims_the_check(tmp_path):
@@ -507,7 +507,7 @@ def test_a_part_reads_each_csv_once(tmp_path, monkeypatch):
     import seriessource.csvarrays as module
     path = tmp_path / "w.csv"
     path.write_text("t,a,b,ok\n" + "".join(f"{i},{i},{i * 2},0\n" for i in range(100_000)))
-    spec = ss.from_csv(path, x="t", units={"t": "s"}, status={"b": "ok"})
+    spec = ss.from_csv(path, x='t', status={'b': 'ok'}, columns=[ss.Column('t', 'double', unit='s')])
     for checked in (False, True):
         calls = []
         read = module._CsvCore._read_block
@@ -527,7 +527,7 @@ def test_a_part_reads_each_csv_once(tmp_path, monkeypatch):
 def test_a_csv_rewritten_between_columns_raises(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x,y\n0,1,10\n1,2,20\n")
-    spec = ss.from_csv(path, x="t", units={"t": "s"})
+    spec = ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')])
     with spec.open() as recording:
         part = next(recording.table_of("x").parts())
         part.arrays["x"].read(0, 2)
@@ -672,11 +672,11 @@ def test_a_column_is_read_by_table_position(tmp_path):
 def test_a_columns_status_reads_through_every_part(tmp_path):
     x = [_npy(tmp_path / f"x{i}.npy", [1.0, 2.0]) for i in range(2)]
     s = [_npy(tmp_path / f"s{i}.npy", [0, i]) for i in range(2)]
-    spec = _spec(_table(parts=[ss.Part({"x": x[i]}, status={"x": s[i]}) for i in range(2)]), codes=ss.VALID_INVALID)
+    spec = _spec(_table(parts=[ss.Part({"x": x[i]}, status={"x": s[i]}) for i in range(2)]), codes=ss.VALID_ABSENT)
     with spec.open() as recording:
         assert recording.column("x").status.read().tolist() == [0, 0, 0, 1]
     unmarked = _spec(_table(parts=[ss.Part({"x": x[0]}, status={"x": s[0]}), ss.Part({"x": x[1]})]),
-                     codes=ss.VALID_INVALID)
+                     codes=ss.VALID_ABSENT)
     with unmarked.open() as recording:
         assert recording.column("x").status.read(0, 2).tolist() == [0, 0]
         with pytest.raises(ss.SpecError, match="gives no status"):
@@ -715,3 +715,44 @@ def test_tables_by_name_table_of_and_row_count(tmp_path):
     with spec.open() as recording:
         assert recording.tables["two"].name == "two"
         assert recording.table_of("y", "z") is recording.tables["two"]
+
+
+def test_helpers_take_columns_a_table_name_and_a_column_of_a_2d_dataset(tmp_path):
+    path = tmp_path / "a.h5"
+    with h5py.File(path, "w") as f:
+        f["m"] = np.arange(30.0).reshape(10, 3)
+    spec = ss.from_hdf5(path, {"force": ("/m", 2)}, table="rig", step="1 ms",
+                        columns=[ss.Column("force", "double", unit="N", label="Force", nullable=True)])
+    table = spec.tables["rig"]
+    assert table.columns["force"] == ss.Column("force", "double", unit="N", label="Force", nullable=True)
+    assert table.parts[0].arrays["force"] == ss.Hdf5(path, "/m", column=2)
+    with spec.open() as recording:
+        assert recording.column("force").read(0, 3).tolist() == [2.0, 5.0, 8.0]
+    with pytest.raises(ss.SpecError, match="no column 3"):
+        ss.from_hdf5(path, {"force": ("/m", 3)})
+    with pytest.raises(ss.SpecError, match="not a column"):
+        ss.from_hdf5(path, {"force": ("/m", 0)}, columns=[ss.Column("other", "double")])
+    with pytest.raises(TypeError):
+        ss.from_hdf5(path, {"force": ("/m", 0)}, columns=[("force", "double")])
+
+
+def test_from_csv_headers_name_and_rename_columns(tmp_path):
+    path = tmp_path / "a.csv"
+    path.write_text("Time (s),Force (N),Other\n0,1,2\n")
+    spec = ss.from_csv(path, {"time": "Time (s)", "force": "Force (N)"}, x="time",
+                       columns=[ss.Column("time", "double", unit="s")])
+    assert spec.tables[0].columns.names() == ["time", "force"]
+    assert spec.tables[0].parts[0].arrays["force"] == ss.Csv(path, "Force (N)")
+    assert ss.from_csv(path, ["Other"]).tables[0].columns.names() == ["Other"]
+
+
+def test_a_step_names_its_column_one_way_in_the_helpers_and_the_writer(tmp_path):
+    np.save(tmp_path / "v.npy", np.arange(3.0))
+    for step, start, name in (("1 day", "2024-03-30", "day"), ("1 month", "2024-01", "month"),
+                              ("1 ms", None, "time")):
+        helped = ss.from_npy(tmp_path / "v.npy", step=step, start=start).tables[0]
+        out = ss.RecordingWriter(tmp_path / f"{name}.h5")
+        out.table("t", step=step, start=start, columns=[ss.Column("w", "double")])
+        out.write("t", {"w": [1.0]})
+        out.close()
+        assert helped.x == out.spec.tables[0].x == name

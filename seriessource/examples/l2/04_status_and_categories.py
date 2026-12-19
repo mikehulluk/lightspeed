@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as folder:
              ss.StatusCode(2, "absent", label="saturated", marker="triangle", color="orange")]
     spec = ss.from_hdf5(folder / "run.h5", ["/force", "/state"], step="10 ms",
                         status={"force": "/force_status"}, codes=codes,
-                        categories={"state": {0: "idle", 3: "running", 7: "fault"}})
+                        columns=[ss.Column("state", "category", categories={0: "idle", 3: "running", 7: "fault"})])
 
     with spec.open() as recording:
         print(recording.column("force").read())          # [ 1.   1.2 99.   1.1  nan]
@@ -44,5 +44,5 @@ with tempfile.TemporaryDirectory() as folder:
         except ss.SourceChangedError as error:
             print("raised:", error)                     # ... row 1: status code 5 is not declared
 
-    # Without codes= a helper uses ss.VALID_INVALID: 0 valid, 1 absent ("invalid").
-    print(ss.VALID_INVALID)
+    # Without codes= a helper uses ss.VALID_ABSENT: 0 valid, 1 absent.
+    print(ss.VALID_ABSENT)

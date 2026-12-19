@@ -256,7 +256,7 @@ def test_a_utc_axis_draws_dates(tmp_path: Path) -> None:
 def test_date_times_as_nanoseconds(tmp_path: Path) -> None:
     times = np.array(["2024-01-01T00:00", "2024-01-01T06:00", "2024-01-02T00:00"], dtype="datetime64[ns]")
     (tmp_path / "d.csv").write_text("t,y\n" + "".join(f"{t}Z,{k}\n" for k, t in enumerate(times.astype(str))))
-    spec = ss.from_csv(tmp_path / "d.csv", x="t", types={"t": "datetime"})
+    spec = ss.from_csv(tmp_path / 'd.csv', x='t', columns=[ss.Column('t', 'datetime')])
     assert ss.axis_kind(spec.tables[0]) == "utc"
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "y")
     np.testing.assert_allclose(plot.lines[0].get_xdata(), mdates.date2num(times.astype("datetime64[us]").astype(object)))
@@ -264,13 +264,13 @@ def test_date_times_as_nanoseconds(tmp_path: Path) -> None:
 
 def test_calendar_x(tmp_path: Path) -> None:
     (tmp_path / "monthly.csv").write_text("month,rain\n2024-01,81.2\n2024-02,60.4\n2024-03,55.0\n")
-    spec = ss.from_csv(tmp_path / "monthly.csv", x="month", types={"month": "calendarPeriod"})
+    spec = ss.from_csv(tmp_path / 'monthly.csv', x='month', columns=[ss.Column('month', 'calendarPeriod')])
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec)
     assert [mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()] == [
         "2024-01-01", "2024-02-01", "2024-03-01"]
 
     (tmp_path / "daily.csv").write_text("value\n" + "".join(f"{i}\n" for i in range(5)))
-    london = ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
+    london = ss.from_csv(tmp_path / 'daily.csv', step='1 day', start='2024-03-30', time_zone='Europe/London')
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], london)
     assert [mdates.num2date(x).isoformat() for x in plot.lines[0].get_xdata()[:3]] == [
         "2024-03-30T00:00:00+00:00", "2024-03-31T00:00:00+00:00", "2024-03-31T23:00:00+00:00"]
@@ -279,7 +279,7 @@ def test_calendar_x(tmp_path: Path) -> None:
     ax.set_xlim(mdates.date2num(np.datetime64("2024-03-31T12:00")), mdates.date2num(np.datetime64("2024-04-02T12:00")))
     assert list(_rows_drawn(plot)) == [2.0, 3.0]
 
-    tokyo = ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Asia/Tokyo")
+    tokyo = ss.from_csv(tmp_path / 'daily.csv', step='1 day', start='2024-03-30', time_zone='Asia/Tokyo')
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], tokyo)
     assert mdates.num2date(plot.lines[0].get_xdata()[0]).isoformat() == "2024-03-29T15:00:00+00:00"
 
@@ -310,7 +310,7 @@ def test_at_most_64_readers_are_open(tmp_path: Path) -> None:
 
 def test_columns_of_one_csv_share_a_handle(tmp_path: Path) -> None:
     (tmp_path / "data.csv").write_text("t,a,b\n" + "".join(f"{i},{i},{-i}\n" for i in range(1000)))
-    spec = ss.from_csv(tmp_path / "data.csv", x="t", units={"t": "s"}).checked()
+    spec = ss.from_csv(tmp_path / 'data.csv', x='t', columns=[ss.Column('t', 'double', unit='s')]).checked()
     fig, ax = plt.subplots()
     a = lightspeed.mpl.plot_series(ax, spec, "a")
     b = lightspeed.mpl.plot_series(ax, spec, "b")

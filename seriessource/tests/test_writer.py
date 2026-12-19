@@ -240,7 +240,7 @@ def test_writes_are_checked(tmp_path):
 
 
 def _mixed(out):
-    out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1/3 s"),
+    out.table("t", step="1/3 s", start="2026-12-18T09:00:00Z",
               columns=[ss.Column("x", "double", unit="mm"), ss.Column("n", "integer", nullable=True),
                        ss.Column("s", "category", categories={1: "a", 2: "b"}), ss.Column("note", "text")],
               status=["x"])
@@ -263,7 +263,7 @@ def test_spec_equals_a_fresh_check_of_the_files(tmp_path, name):
 
 def test_two_tables_spec_equals_a_fresh_check(tmp_path):
     with ss.RecordingWriter(tmp_path / "run.h5", hdf5=ss.Hdf5Options(compression="gzip", level=9)) as out:
-        out.table("a", x=ss.Range("0", "0.001"), columns=[ss.Column("x", "double")])
+        out.table("a", step="0.001", start="0", columns=[ss.Column("time", "double"), ss.Column("x", "double")])
         out.table("b", columns=[ss.Column("y", "integer")])
         out.write("a", {"x": np.ones(100_000)})
         out.write("b", {"y": [1, 2, 3]})
@@ -374,7 +374,7 @@ def test_rollover_then_a_template_scan_gives_the_same_rows(tmp_path, fmt):
     folder = tmp_path / "rig"
     values = np.arange(1000.0)
     with ss.RecordingWriter(folder, format=fmt, rollover=ss.EveryRows(300)) as out:
-        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"),
+        out.table("t", step="1 ms", start="2026-12-18T09:00:00Z",
                   columns=[ss.Column("v", "double")], status=["v"])
         for start in range(0, 1000, 70):
             out.write("t", {"v": values[start:start + 70]})
@@ -417,7 +417,7 @@ def test_every_cuts_at_row_times_however_rows_arrive(tmp_path):
 def test_every_with_an_exact_step(tmp_path):
     # 1/3 s steps from 0: rows 0..2 are in the first second, 3..5 in the next
     with ss.RecordingWriter(tmp_path / "f", rollover=ss.Every("1 s")) as out:
-        out.table("t", x=ss.Range("0", "1/3"), x_name="t", columns=[ss.Column("t", "double", unit="s"),
+        out.table("t", step="1/3", start="0", x="t", columns=[ss.Column("t", "double", unit="s"),
                                                                      ss.Column("v", "integer")])
         out.write("t", {"v": np.arange(10)})
     assert [p.row_count for p in out.spec.tables[0].parts] == [3, 3, 3, 1]
@@ -434,7 +434,7 @@ def test_a_writer_started_again_continues_the_numbering(tmp_path):
     folder = tmp_path / "rig"
     for start in ("2026-12-18T09:00:00Z", "2026-12-18T10:00:00Z"):
         with ss.RecordingWriter(folder, rollover=ss.EveryRows(2), name="run-{n}") as out:
-            out.table("t", x=ss.Range(start, "1 s"), columns=[ss.Column("v", "double")])
+            out.table("t", step="1 s", start=start, columns=[ss.Column("v", "double")])
             out.write("t", {"v": [1.0, 2.0, 3.0]})
     assert sorted(os.listdir(folder)) == ["run-0.h5", "run-1.h5", "run-2.h5", "run-3.h5"]
     scanned = out.template.scan()
@@ -486,7 +486,7 @@ def _template(folder, **options):
 def _file(folder, n, rows=3, start=None, column_name="v"):
     start = start or f"2026-12-18T{n:02d}:00:00Z"
     with ss.RecordingWriter(folder / f"f-{n}.h5") as out:
-        out.table("t", x=ss.Range(start, "1 s"), columns=[ss.Column(column_name, "double")])
+        out.table("t", step="1 s", start=start, columns=[ss.Column(column_name, "double")])
         out.write("t", {column_name: np.full(rows, float(n))})
 
 
@@ -572,7 +572,7 @@ def test_parts_from_files_refuses_other_files(tmp_path):
         template.scan()
     os.unlink(tmp_path / "f-1.h5")
     with ss.RecordingWriter(tmp_path / "f-1.h5") as out:   # elapsed seconds, not datetimes
-        out.table("t", x=ss.Range("0", "1"), columns=[ss.Column("v", "double")])
+        out.table("t", step="1", start="0", columns=[ss.Column("time", "double"), ss.Column("v", "double")])
         out.write("t", {"v": [1.0]})
     with pytest.raises(ss.SpecError, match="other columns"):
         template.scan()
@@ -630,16 +630,20 @@ def test_invalid_unicode_refused(tmp_path, name):
 
 def test_a_range_x_is_named_time_unless_that_clashes(tmp_path):
     with ss.RecordingWriter(tmp_path / "a.h5") as out:
-        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 s"), columns=[ss.Column("v", "double")])
+        out.table("t", step="1 s", start="2026-12-18T09:00:00Z", columns=[ss.Column("v", "double")])
         out.write("t", {"v": [1.0, 2.0]})
     table = out.spec.tables[0]
     assert table.x == "time" and table.columns["time"].dtype == "datetime"
     assert column(out.spec, "time").tolist() == np.array(["2026-12-18T09:00:00", "2026-12-18T09:00:01"],
                                                         dtype="datetime64[ns]").tolist()
-    with pytest.raises(ValueError, match="x_name="):
-        ss.RecordingWriter(tmp_path / "b.h5").table("t", x=ss.Range(0, 1), columns=[ss.Column("time", "double")])
+    with ss.RecordingWriter(tmp_path / "b.h5") as out:  # a declared column of that name is the range's
+        out.table("t", step=1, start=0, columns=[ss.Column("time", "double"), ss.Column("v", "double")])
+        out.write("t", {"v": [1.0, 2.0]})
+    assert column(out.spec, "time").tolist() == [0.0, 1.0]
+    with pytest.raises(ss.SpecError, match="declare the x column"):
+        ss.RecordingWriter(tmp_path / "d.h5").table("t", step=1, start=0, columns=[ss.Column("v", "double")])
     with ss.RecordingWriter(tmp_path / "c.h5") as out:
-        out.table("t", x=ss.Range("2024-01", "1 month"), x_name="month", columns=[ss.Column("v", "double")])
+        out.table("t", step="1 month", start="2024-01", x="month", columns=[ss.Column("v", "double")])
         out.write("t", {"v": [1.0, 2.0]})
     assert out.spec.tables[0].columns["month"].dtype == "calendarPeriod"
 
@@ -650,7 +654,7 @@ def test_a_range_x_makes_the_column_the_helpers_make(tmp_path, start, step):
     np.save(tmp_path / "v.npy", np.arange(3.0))
     helped = ss.from_npy(tmp_path / "v.npy", step=step, start=start).tables[0]
     with ss.RecordingWriter(tmp_path / "a.h5") as out:
-        out.table("t", x=ss.Range(start, step), x_name=helped.x, columns=[ss.Column("v", "double")])
+        out.table("t", step=step, start=start, x=helped.x, columns=[ss.Column("v", "double")])
         out.write("t", {"v": [1.0, 2.0, 3.0]})
     written = out.spec.tables[0]
     assert written.columns[helped.x] == helped.columns[helped.x]
@@ -661,7 +665,7 @@ def test_a_range_x_makes_the_column_the_helpers_make(tmp_path, start, step):
 
 @pytest.mark.parametrize("start", ["2026-12-18", "0"])
 def test_a_range_of_durations_from_a_start_that_is_not_one_says_so(tmp_path, start):
-    for make in (lambda: ss.RecordingWriter(tmp_path / "a.h5").table("t", x=ss.Range(start, "1 h"),
+    for make in (lambda: ss.RecordingWriter(tmp_path / "a.h5").table("t", step="1 h", start=start,
                                                                       columns=[ss.Column("v", "double")]),
                  lambda: ss.from_npy(tmp_path / "v.npy", step="1 h", start=start)):
         np.save(tmp_path / "v.npy", np.arange(3.0))
@@ -695,12 +699,12 @@ def test_parts_each_with_their_own_x(tmp_path):
     first = np.arange(70_000.0)
     stored = np.array(["2026-12-18T10:00:00", "2026-12-18T10:00:00.5", "2026-12-18T10:00:03"], dtype="datetime64[ns]")
     with ss.RecordingWriter(tmp_path / "run.h5") as out:
-        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"), columns=[ss.Column("v", "double")],
+        out.table("t", step="1 ms", start="2026-12-18T09:00:00Z", columns=[ss.Column("v", "double")],
                   status=["v"])
         out.write("t", {"v": first})
         out.part("t")
         out.write("t", {"time": stored, "v": [1.0, 2.0, 3.0]}, status={"v": [0, 1, 0]})
-        out.part("t", x=ss.Range("2026-12-18T11:00:00Z", "1 s", start_row=5))
+        out.part("t", step="1 s", start="2026-12-18T11:00:05Z")
         out.write("t", {"v": [7.0, 8.0]})
     spec = out.spec
     # Each part is an extent of the datasets, and its check is what a fresh check of that extent gives.
@@ -729,18 +733,18 @@ def test_parts_each_with_their_own_x(tmp_path):
 
 def test_parts_are_refused_where_they_cannot_be_written(tmp_path):
     with ss.RecordingWriter(tmp_path / "run.h5") as out:
-        out.table("t", x=ss.Range("0", "1"), columns=[ss.Column("v", "double")])
+        out.table("t", step="1", start="0", columns=[ss.Column("time", "double"), ss.Column("v", "double")])
         out.table("rows", columns=[ss.Column("w", "double")])
         with pytest.raises(ValueError, match="no rows"):
-            out.part("t", x=ss.Range("10", "1"))
+            out.part("t", step="1", start="10")
         out.write("t", {"v": [1.0]})
         out.write("rows", {"w": [1.0]})
         with pytest.raises(ValueError, match="no x column"):
-            out.part("rows", x=ss.Range("0", "1"))
-        with pytest.raises(TypeError, match="ss.Range"):
+            out.part("rows", step="1", start="0")
+        with pytest.raises(TypeError):
             out.part("t", x="time")
         with pytest.raises(ss.SpecError):
-            out.part("t", x=ss.Range("2026-12-18T09:00:00Z", "1 s"))  # a moment for a column of numbers
+            out.part("t", step="1 s", start="2026-12-18T09:00:00Z")  # a moment for a column of numbers
         out.part("rows")
         out.write("rows", {"w": [2.0]})
     assert [p.row_count for p in out.spec.tables[1].parts] == [1, 1]
@@ -756,9 +760,9 @@ def test_parts_are_refused_where_they_cannot_be_written(tmp_path):
 
 def test_parts_that_overlap_leave_no_file(tmp_path):
     out = ss.RecordingWriter(tmp_path / "run.h5")
-    out.table("t", x=ss.Range("0", "1"), columns=[ss.Column("v", "double")])
+    out.table("t", step="1", start="0", columns=[ss.Column("time", "double"), ss.Column("v", "double")])
     out.write("t", {"v": [1.0, 2.0]})
-    out.part("t", x=ss.Range("1", "1"))
+    out.part("t", step="1", start="1")
     out.write("t", {"v": [3.0]})
     with pytest.raises(ss.SpecError, match="overlap|before"):
         out.close()

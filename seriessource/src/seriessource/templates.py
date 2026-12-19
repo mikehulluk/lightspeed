@@ -274,7 +274,7 @@ class RecordingSpecTemplate:
         for table in tables:
             if table.part is not None and table.part.status and self.status_codes is None:
                 raise SpecError(f"table {table.name!r} gives status, so the template lists what its codes mean "
-                                "(status_codes, such as ss.VALID_INVALID)")
+                                "(status_codes, such as ss.VALID_ABSENT)")
         _all_safe({"files": self.files.pattern, "id": self.id, "title": self.title, "provenance": self.provenance},
                   "template")
 

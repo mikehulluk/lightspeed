@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # A CSV with a time column. That column is the table's x, so two columns
     # are left, and one must be named.
-    spec = ss.from_csv(folder / "trial.csv", x="Time (s)", units={"Time (s)": "s"})
+    spec = ss.from_csv(folder / "trial.csv", x="Time (s)", columns=[ss.Column("Time (s)", "double", unit="s")])
     fig, ax = plt.subplots()
     try:
         lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)

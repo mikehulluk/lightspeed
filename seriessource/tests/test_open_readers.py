@@ -92,7 +92,7 @@ def test_a_closed_recordings_sources_cannot_be_read(tmp_path):
 
 def _csv(folder):
     (folder / "trial.csv").write_text("t,a,b,c\n" + "".join(f"{i},{i},{2 * i},{i % 2}\n" for i in range(100)))
-    return ss.from_csv(folder / "trial.csv", x="t", units={"t": "s"}, status={"a": "c"})
+    return ss.from_csv(folder / 'trial.csv', x='t', status={'a': 'c'}, columns=[ss.Column('t', 'double', unit='s')])
 
 
 @pytest.mark.parametrize("checked", [False, True])

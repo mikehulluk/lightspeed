@@ -265,7 +265,7 @@ def test_part_rules(tmp_path):
 
 def test_since_of_another_template(tmp_path):
     (tmp_path / "run-1.csv").write_text("v\n1\n")
-    spec = ss.from_csv(tmp_path / "run-1.csv", columns=["v"]).checked()
+    spec = ss.from_csv(tmp_path / 'run-1.csv', ['v']).checked()
     with pytest.raises(ss.SpecError, match="not scanned from this template"):
         _csv_template(tmp_path).scan(since=spec)
 
@@ -453,7 +453,7 @@ def test_replace_keeps_following_after_a_label_change(tmp_path):
 
 def test_since_checked_under_replace(tmp_path):
     (tmp_path / "run-1.csv").write_text("v\n1\n")
-    spec = ss.from_csv(tmp_path / "run-1.csv", columns=["v"]).checked()
+    spec = ss.from_csv(tmp_path / 'run-1.csv', ['v']).checked()
     with pytest.raises(ss.SpecError, match="not scanned from this template"):
         _csv_template(tmp_path, updates="replace").scan(since=spec)
 

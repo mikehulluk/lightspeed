@@ -21,7 +21,7 @@ import seriessource as ss
 
 def trial(folder, n, start):
     with ss.RecordingWriter(folder / f"trial-{n}.h5") as out:
-        out.table("t", x=ss.Range(start, "10 ms"), columns=[ss.Column("force", "double")])
+        out.table("t", step="10 ms", start=start, columns=[ss.Column("force", "double")])
         out.write("t", {"force": [float(n)] * 3})
 
 
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # A file whose spec has other columns is not one of these files.
     with ss.RecordingWriter(folder / "trial-4.h5") as out:
-        out.table("t", x=ss.Range("2026-12-18T09:15:00Z", "10 ms"), columns=[ss.Column("torque", "double")])
+        out.table("t", step="10 ms", start="2026-12-18T09:15:00Z", columns=[ss.Column("torque", "double")])
         out.write("t", {"torque": [1.0]})
     try:
         template.scan()

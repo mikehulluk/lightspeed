@@ -955,7 +955,7 @@ signer re-reading it, a reader verifies it without downloading anything, and
 for anyone who wants an edited file found before it is read.
 limelight v1 signatures, which sign a file's SHA-256, do not carry over.
 
-### 7.6 Status: valid and invalid rows
+### 7.6 Status: valid, skipped and absent rows
 
 A column may carry a status code per row, saying whether that row is good.
 The recording lists its codes once in `statusCodes`, each with a `meaning`:
@@ -975,70 +975,83 @@ read and checked like any other array (opened as `integer`, not nullable,
 column is missing too. A code not in `statusCodes` raises when read.
 
 **Without codes given**, helpers and the writer use the pair
-`ss.VALID_INVALID`: `0` valid, `1` absent ("invalid").
+`ss.VALID_ABSENT`: `0` valid, `1` absent.
 
 ### 7.7 Making specs: helpers
 
 One function per kind of file, each giving an ordinary `RecordingSpec`
-(decided 2026-12-18; named `from_…` so they are not mistaken for the level-1
-`ss.Hdf5`, `ss.Npy`, `ss.Raw`, decided after review):
+(named `from_…` so they are not mistaken for the level-1 `ss.Hdf5`,
+`ss.Npy`, `ss.Raw`):
 
 ```python
 spec = ss.load("trial-07.ssrec")      # a saved spec; ss.load_template("rig.sstemplate") a template
-spec = ss.load("run.h5")                       # a file holding its own spec (RecordingWriter output)
+spec = ss.load("run.h5")              # a file holding its own spec (RecordingWriter output)
 
 spec = ss.from_hdf5("big.h5", "/y", step="1 ms")
 spec = ss.from_hdf5("run.h5", ["/x", "/force"], step="1 ms", start="2026-12-18T09:00:00Z",
-               status={"force": "/force_status"})
+                    status={"force": "/force_status"})
+spec = ss.from_hdf5("m.h5", {"force": ("/m", 2)}, table="rig",          # column 2 of a 2-D dataset
+                    columns=[ss.Column("force", "double", unit="N", label="Force", nullable=True)])
 spec = ss.from_npy("y.npy", step="1 ms")
 spec = ss.from_raw("dump.bin", dtype="<f4", step="20 us")
-spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s"})
-spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s"}, columns=["Force (N)", "State"],
-              types={"State": "category"}, status={"Force (N)": "Force OK"})
-spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s"}, origin="2026-12-18T09:00:00Z")
-spec = ss.from_csv("daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
-spec = spec.renamed({"Force (N)": "force", "State": "state"})
+spec = ss.from_csv("trial-07.csv", x="Time (s)", columns=[ss.Column("Time (s)", "double", unit="s")])
+spec = ss.from_csv("trial-07.csv", {"time": "Time (s)", "force": "Force (N)", "state": "State"}, x="time",
+                   columns=[ss.Column("time", "double", unit="s"), ss.Column("state", "category")],
+                   status={"force": "Force OK"})
+spec = ss.from_csv("trial-07.csv", x="Time (s)", columns=[ss.Column("Time (s)", "double", unit="s")],
+                   origin="2026-12-18T09:00:00Z")
+spec = ss.from_csv("daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
 ```
 
-- **x** (decided 2026-12-19): `x=` names a column of the file as the
-  table's x, stored (its type from `types=`, its unit from `units=`; with
-  `origin=` too, its numbers in that time unit, counted from that moment,
-  are a `datetime` column, 7.2). Or evenly spaced rows: `step=` and
-  `start=` (`x_step=` and `x_start=` for `from_csv`, whose `x=` is a
-  column) add an x column that is a range:
-  - a duration step and a moment start: `time`, `datetime`;
+- **Evenly spaced x is said one way everywhere: `step=` and `start=`**, in
+  every helper and in the writer's `out.table` and `out.part` (12.1). The
+  one rule, `ss.helpers.x_range`, makes the x column and its range:
+  - a duration step and a moment start: a `datetime` column;
   - a duration step and an elapsed start (`"0 s"`, the default; `"0 us"`):
-    `time`, a `double` column in the start's unit, its range in that unit
+    a `double` column in the start's unit, its range in that unit
     (`step="1 ms"` from `"0 s"` is `Range("0", "0.001")`);
   - a calendar step (`"1 day"`, `"1 month"`), which needs a start (its first
-    period): a `date` column `day` for days, else a `calendarPeriod` column
-    named by the period (`month`, `week`...); `time_zone=` is its `timeZone`.
+    period): a `date` column for days, else a `calendarPeriod` column;
+    `time_zone=` is its `timeZone`.
 
-  A bare number step is refused (build the table with `ss.Range`), as are
-  `x=` with `step=`. Neither gives a table with no x. A file column with the
+  The column is named `x=` if given, else after the period of a calendar
+  step (`day`, `month`, `week`...), else `time`: the same name in the
+  helpers and the writer. A column the writer is given with that name is the
+  x column instead, and the range is read as it (a number column in a time
+  unit takes durations, `start` default 0). A bare number step with no
+  declared column is refused, since it has no unit. A file column with the
   added x column's name raises, saying to rename it.
+- **x stored:** `x=` names a column of the file as the table's x (with
+  `origin=` too, its numbers in its time unit, counted from that moment, are
+  a `datetime` column, 7.2). `x=` naming a file column and `step=` together
+  raise.
+- **Columns are described one way: `columns=`**, a list of `ss.Column`
+  for the columns it names (their type, unit, label, description, nullable,
+  categories). The others keep the type the file gives them (`double` for
+  CSV). A name that is no column raises.
 - **Column names** come from the data: a dataset's last name (`/force` is
-  `force`) or the CSV header. Every map a helper takes (`types=`, `units=`,
-  `categories=`, `status=`) is keyed by these names; `spec.renamed({...})`
-  renames afterwards.
+  `force`) or the CSV header; or the keys of a map, `{"force": "/a/x"}` for
+  HDF5 (a value `("/m", 2)` is column 2 of a 2-D dataset), `{"force":
+  "Force (N)"}` for a CSV's headers (from_csv's second argument, which may
+  also be a list of headers: those columns only). `status=` and `columns=`
+  use these names.
 - **Defaults:** `id` is the file's name without its extension; the one table
-  is named `"t"`; an `x=` column stays a column of the table; status columns
-  are not data columns.
-- **CSV** reads every column (or `columns=`) in one pass, as `double` unless
-  `types=` says otherwise. Types are never guessed: a cell that does not parse
-  raises, naming the line.
-- **Categories:** `categories={"state": {0: "idle", 3: "running"}}` makes an
-  integer column a category column with those labels; `types={"state":
-  "category"}` alone names each category by its number, or reads text as
-  strings.
+  is named `"t"`, or `table=`; an `x=` column stays a column of the table;
+  status columns are not data columns.
+- **CSV** reads its columns in one pass, as `double` unless `columns=` says
+  otherwise. Types are never guessed: a cell that does not parse raises,
+  naming the line.
+- **Categories:** `ss.Column("state", "category", categories={0: "idle", 3:
+  "running"})` labels an integer column's codes; without `categories`, each
+  category is named by its number, or text is read as strings.
 - **Status:** `status=` maps a column to the dataset or CSV column of its codes,
-  and `codes=` lists what they mean (default `ss.VALID_INVALID`). A spec
+  and `codes=` lists what they mean (default `ss.VALID_ABSENT`). A spec
   without `status=` has no `statusCodes`.
 - **Types from HDF5** (`ss.from_hdf5`): float32 and float64 are `double`,
   signed integers `integer`, unsigned `natural`, booleans `boolean`, strings
-  `text`; an enum or any other type (float16) raises (7.1). `types=` overrides. A list of datasets may be a map,
-  `{"x": "/a/x", "y": "/b/x"}`; two datasets with one last name raise,
-  asking for a map.
+  `text`; an enum or any other type (float16) raises (7.1). `columns=`
+  overrides. Two datasets with one last name raise, asking for a map; a 2-D
+  dataset without a column raises, asking for `("/m", 0)`.
 - **`ss.from_csv`** reads only the header: cells are parsed when read.
 - **`spec.renamed({...})`** renames columns everywhere: the table's `x`,
   status keys, `sameAs`. An unknown name or two columns with one name raise.
@@ -1337,7 +1350,7 @@ plots, and recordings made from Python all use it. lightspeed's
 
 ```python
 with ss.RecordingWriter("results/run.h5") as out:          # one HDF5 file
-    out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"),   # adds a column "time", nothing stored
+    out.table("t", step="1 ms", start="2026-12-18T09:00:00Z",   # adds a column "time", nothing stored
               columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
     out.write("t", {"x": xs, "force": forces})              # call as often as data arrives
     # out.table("t", ..., status=["force"]); out.write("t", {...}, status={"force": codes})
@@ -1362,28 +1375,24 @@ spec = out.spec                                             # checked; also stor
   limited to 64 KB and a checked spec can be larger), naming its own file as
   `{"kind": "self"}`, so the file can be renamed; `ss.load("run.h5")` reads it.
   For CSV it is written beside the data as `run.ssrec`.
-- **x** (decided 2026-12-19): `out.table(name, *, columns, x=None,
-  x_name=None, gap_over=None, status=())`. `x=` is the name of one of
-  `columns`, written like any other column, or an `ss.Range`: the table's x
-  is then a column with nothing written, named `x_name` (default `"time"`),
-  of the type the helpers' `step=` gives the same range (`datetime` from a
-  moment, `date` for a day, `calendarPeriod` for another period, `double` in
-  the start's unit from an elapsed start such as `"0 s"`, so
-  `ss.Range("0 s", "1 ms")` is seconds counted from 0, and `double` for
-  numbers) unless
-  `x_name` names one of `columns`, which then is the range's. A range named
-  `"time"` while `columns` has a `"time"` raises `ValueError`, saying to give
-  `x_name=`. `gap_over=` is the table's `gapOver`.
-- **Parts** (decided 2026-12-19, step 8, 16.14): `out.part(name, x=None)`
-  ends a table's current part, which must have rows, and begins its next:
-  its x the `ss.Range` `x`, or, left out, stored x written with its rows.
-  So a recording with pauses, or one whose blocks each have their own rate,
-  is one table of several parts in one file. Each part is an extent
-  (`rows`) of the table's datasets, its check the blocks that extent
-  overlaps, the last ending with it (6.1); a stored x column's dataset holds
-  the rows of its stored parts only. Parts are written to one HDF5 file:
-  with a CSV, or with rollover (each file its own part), `part()` raises. A
-  last part begun but given no rows is left out.
+- **x:** `out.table(name, *, columns, x=None, step=None, start=None,
+  gap_over=None, status=())`. Without `step=`, `x=` is the name of one of
+  `columns`, written like any other column. With `step=` and `start=`, the
+  table's x is evenly spaced and nothing is written for it, by the helpers'
+  rule (7.7): `x=`, or by default the period of a calendar step, else
+  `"time"`, names it; a column of `columns` with that name is the range's,
+  else one is added, so `step="1 ms"` alone is seconds counted from 0.
+  `gap_over=` is the table's `gapOver`.
+- **Parts:** `out.part(name, *, step=None, start=None)` ends a table's
+  current part, which must have rows, and begins its next: its x evenly
+  spaced, `step=` and `start=` read as the table's x column, or, left out,
+  stored x written with its rows. So a recording with pauses, or one whose
+  blocks each have their own rate, is one table of several parts in one
+  file. Each part is an extent (`rows`) of the table's datasets, its check
+  the blocks that extent overlaps, the last ending with it (6.1); a stored x
+  column's dataset holds the rows of its stored parts only. Parts are
+  written to one HDF5 file: with a CSV, or with rollover (each file its own
+  part), `part()` raises. A last part begun but given no rows is left out.
 - **Tables** (decided 2026-12-18, while building step 7): a CSV file holds one table, and so does every file of a
   rolled writer; a second `table()` raises. HDF5 without rollover may hold
   any number, declared at any time. Status columns are declared with the
@@ -1410,7 +1419,7 @@ spec = out.spec                                             # checked; also stor
 | `format` | `"hdf5"`, `"csv"` | from the file name; `"hdf5"` for a folder |
 | `rollover` | none, `ss.EveryRows(n)`, `ss.Every("1 h")` (of data time) | none: one file |
 | `name` | a pattern for rolled files, numbered: `"run-{n:06d}"` | `"{stem}-{n:06d}"` |
-| `status_codes` | the codes of status columns (section 7.6); the spec gets `statusCodes` only if a table has status columns | `ss.VALID_INVALID` |
+| `status_codes` | the codes of status columns (section 7.6); the spec gets `statusCodes` only if a table has status columns | `ss.VALID_ABSENT` |
 | `hdf5` | `ss.Hdf5Options(compression="gzip", level=4)` | no compression (decided 2026-12-18) |
 | `csv` | `ss.CsvOptions(...)`, 12.4 | comma-separated, UTF-8, `.` decimals, a header, numbers exact (decided 2026-12-18) |
 | `sign` | callables, each given `signing_digest()` and returning a signature, applied to every spec written | none |
@@ -1426,7 +1435,7 @@ spec = out.spec                                             # checked; also stor
   `categories` declared on its `ss.Column`, and a string not among them
   raises. No HDF5 enums are written.
 - **Status:** rows written without `status=` get the first code meaning
-  `valid` (`0` in `ss.VALID_INVALID`); a recording with status codes but none
+  `valid` (`0` in `ss.VALID_ABSENT`); a recording with status codes but none
   meaning `valid` raises.
 - **Compression:** `none` (the default), or `gzip` at a level from 1 to 9 with
   the shuffle filter, which every HDF5 library reads without plugins. LZF and
@@ -2290,8 +2299,8 @@ template's own normal form for `templateSha256` (section 8).
   table. Reading: `spec.open()` is a `ss.Recording`, `table_of` a
   `ss.TableReader`, `parts()` gives `ss.PartReader`s, whose arrays are
   `ss.ColumnSource`s.
-- **Status codes need labels**; `ss.VALID_INVALID` labels its two "valid"
-  and "invalid".
+- **Status codes need labels**; `ss.VALID_ABSENT` labels its two "valid"
+  and "absent".
 - **Tables in `dataSha256`** are sorted by name, so listing them in another
   order keeps the identity.
 - **Errors:** what a spec says that cannot be (overlapping parts whose counts

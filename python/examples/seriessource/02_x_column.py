@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as folder:
     # Times from a column of date-times: x is again a date, now irregular.
     (folder / "log.csv").write_text("time,value\n2026-12-18T09:00:00Z,1\n2026-12-18T09:00:00.5Z,4\n"
                                     "2026-12-18T09:00:03Z,2\n")
-    spec = ss.from_csv(folder / "log.csv", x="time", types={"time": "datetime"})
+    spec = ss.from_csv(folder / "log.csv", x="time", columns=[ss.Column("time", "datetime")])
     lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)         # utc too: it may share these Axes
     print(mdates.num2date(ax.get_xlim()[1]))                 # 2026-12-18 11:46:39+00:00 (both series)
 

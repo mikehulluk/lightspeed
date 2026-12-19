@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     with ss.RecordingWriter(folder / "run.h5", id="rig") as out:
         # x: a range of times, a column "time" with nothing stored.
-        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"),
+        out.table("t", step="1 ms", start="2026-12-18T09:00:00Z",
                   columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
         for start in range(0, 200_000, 50_000):        # call as often as data arrives
             out.write("t", {"x": x[start:start + 50_000], "force": force[start:start + 50_000]})

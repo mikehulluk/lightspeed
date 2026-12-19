@@ -108,10 +108,10 @@ def _rows_drawn_x(plot) -> np.ndarray:
 def test_axis_x_is_where_plots_put_each_row(tmp_path: Path) -> None:
     (tmp_path / "daily.csv").write_text("value\n" + "".join(f"{i}\n" for i in range(40)))
     cases = [
-        ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-20", time_zone="Europe/London"),
-        ss.from_csv(tmp_path / "daily.csv", x_step="1 week", x_start="2024-W10"),
-        ss.from_csv(tmp_path / "daily.csv", x_step="250 ms", x_start="2024-03-20T10:00:00Z"),
-        ss.from_csv(tmp_path / "daily.csv", x_step="250 ms", x_start="3 s"),
+        ss.from_csv(tmp_path / 'daily.csv', step='1 day', start='2024-03-20', time_zone='Europe/London'),
+        ss.from_csv(tmp_path / 'daily.csv', step='1 week', start='2024-W10'),
+        ss.from_csv(tmp_path / 'daily.csv', step='250 ms', start='2024-03-20T10:00:00Z'),
+        ss.from_csv(tmp_path / 'daily.csv', step='250 ms', start='3 s'),
         ss.from_csv(tmp_path / "daily.csv"),
     ]
     for spec in cases:
@@ -214,14 +214,14 @@ def test_the_key_holds_only_what_shapes_the_stored_coordinates(tmp_path: Path) -
     assert lightspeed.pyramid_keys(spec(x=ss.Range(10, "0.5")), "y") == ranged
     assert lightspeed.pyramid_keys(spec(x=ss.Range(0, 1, start_row=50)), "y") == ranged
     (tmp_path / "d.csv").write_text("v\n" + "".join(f"{i}\n" for i in range(10)))
-    moments = lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", x_step="1 s", x_start="2024-01-01T00:00:00Z"))
-    assert lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", x_step="2 ms", x_start="2025-01-01T00:00:00Z")) \
-        == moments == lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", x_step="1 s"))
+    moments = lightspeed.pyramid_keys(ss.from_csv(tmp_path / 'd.csv', step='1 s', start='2024-01-01T00:00:00Z'))
+    assert lightspeed.pyramid_keys(ss.from_csv(tmp_path / 'd.csv', step='2 ms', start='2025-01-01T00:00:00Z')) \
+        == moments == lightspeed.pyramid_keys(ss.from_csv(tmp_path / 'd.csv', step='1 s'))
 
     def calendar(**x) -> list[str]:
         return lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", **x))
 
-    london = calendar(x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
-    assert calendar(x_step="1 day", x_start="2024-03-30", time_zone="Asia/Tokyo") == london
-    assert calendar(x_step="1 day", x_start="2024-03-31", time_zone="Asia/Tokyo") != london
-    assert calendar(x_step="2 day", x_start="2024-03-30", time_zone="Asia/Tokyo") != london
+    london = calendar(step="1 day", start="2024-03-30", time_zone="Europe/London")
+    assert calendar(step="1 day", start="2024-03-30", time_zone="Asia/Tokyo") == london
+    assert calendar(step="1 day", start="2024-03-31", time_zone="Asia/Tokyo") != london
+    assert calendar(step="2 day", start="2024-03-30", time_zone="Asia/Tokyo") != london

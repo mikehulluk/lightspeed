@@ -14,14 +14,13 @@ with tempfile.TemporaryDirectory() as folder:
     (folder / "daily.csv").write_text("value\n3\n5\n8\n")
 
     # A stored column of periods...
-    spec = ss.from_csv(folder / "monthly.csv", x="month", types={"month": "calendarPeriod"})
+    spec = ss.from_csv(folder / "monthly.csv", x="month", columns=[ss.Column("month", "calendarPeriod")])
     print(spec.tables[0].x, spec.tables[0].columns["month"])
     # month Column('month', 'calendarPeriod')
 
     # ...or evenly spaced periods: a range of periods, with a time zone (on the
     # column) saying where a day begins.
-    daily = ss.from_csv(folder / "daily.csv", x_start="2024-03-30", x_step="1 day",
-                        time_zone="Europe/London")
+    daily = ss.from_csv(folder / "daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
     print(daily.tables[0].columns["day"])
     # Column('day', 'date', time_zone='Europe/London')      the x column the helper adds
     with daily.open() as recording:
@@ -33,5 +32,5 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Without a time zone, dates are only dates: drawing on a UTC axis raises,
     # asking for one, rather than assuming UTC.
-    print(ss.from_csv(folder / "daily.csv", x_start="2024-03-30", x_step="1 day")
+    print(ss.from_csv(folder / "daily.csv", step="1 day", start="2024-03-30")
           .tables[0].columns["day"].time_zone)                                     # None

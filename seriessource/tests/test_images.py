@@ -329,7 +329,7 @@ def test_bundle_copies_images_whole(files, tmp_path):
 
 def test_a_templates_file_holding_images_is_refused(tmp_path):
     with ss.RecordingWriter(tmp_path / "run" / "run-000000.h5") as out:
-        out.table("t", columns=[ss.Column("v", "double")], x=ss.Range("0", "1"))
+        out.table("t", columns=[ss.Column("time", "double"), ss.Column("v", "double")], step="1", start="0")
         out.write("t", {"v": np.arange(3.0)})
         out.image("map", np.zeros((2, 2)))
     template = ss.RecordingSpecTemplate(files=ss.Glob(str(tmp_path / "run" / "run-*.h5")), parts_from_files=True,
@@ -349,7 +349,7 @@ def test_out_image_round_trip(tmp_path):
     floats = rng.random((3, 4)).astype(np.float32)
     times = np.datetime64("2026-12-18T09:00:00", "ns") + np.arange(5) * np.timedelta64(1, "s")
     with ss.RecordingWriter(tmp_path / "map.h5", hdf5=ss.Hdf5Options(compression="gzip")) as out:
-        out.table("t", columns=[ss.Column("v", "double")], x=ss.Range("0", "1"))
+        out.table("t", columns=[ss.Column("time", "double"), ss.Column("v", "double")], step="1", start="0")
         out.write("t", {"v": np.arange(4.0)})
         out.image("height", heights, unit="m", label="Height",
                   row_axis=ss.ImageAxis("north", unit="m", centres=ss.Range("29.95", "-0.1")),

@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as folder:
         (folder / f"run-{n}.status.csv").write_text("ok\n0\n0\n1\n0\n")
 
     template = ss.RecordingSpecTemplate(
-        files=ss.Glob(folder / "run-*.h5"), id="rig", status_codes=ss.VALID_INVALID,
+        files=ss.Glob(folder / "run-*.h5"), id="rig", status_codes=ss.VALID_ABSENT,
         tables=[ss.TableTemplate(
             "t", x="time",
             columns=[ss.Column("time", "double", unit="ms"), ss.Column("force", "double", unit="N")],

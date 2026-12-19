@@ -258,7 +258,7 @@ def test_verify_reads_every_block(tmp_path):
 def test_verify_checks_values_too(tmp_path):
     path = tmp_path / "x.csv"
     path.write_text("t,x\n0,1\n2,1\n1,1\n")
-    spec = ss.from_csv(path, x="t", units={"t": "s"}).checked()
+    spec = ss.from_csv(path, x='t', columns=[ss.Column('t', 'double', unit='s')]).checked()
     with pytest.raises(ss.SourceChangedError, match="decrease"):
         spec.verify()
 
@@ -286,7 +286,7 @@ def test_content_sha256_leaves_out_where_files_are(tmp_path):
         for a in [spec.tables[0].parts[0].arrays["x"]]])])
     assert remote.content_sha256() == spec.content_sha256()
     # Anything else it says counts: a unit, a title, a signature does not.
-    assert spec.content_sha256() != ss.from_csv(tmp_path / "y.csv", id="r", units={"x": "N"}).checked().content_sha256()
+    assert spec.content_sha256() != ss.from_csv(tmp_path / 'y.csv', id='r', columns=[ss.Column('x', 'double', unit='N')]).checked().content_sha256()
     signed = ss.RecordingSpec(spec.id, tables=spec.tables, signatures=[{"kind": "ed25519", "signature": "ab"}])
     assert signed.content_sha256() == spec.content_sha256()
     titled = ss.RecordingSpec(spec.id, tables=spec.tables, title="T")

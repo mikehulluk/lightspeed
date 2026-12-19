@@ -22,14 +22,16 @@ with tempfile.TemporaryDirectory() as folder:
 
     # checked() hashes every block and writes rowCount: from now on the same
     # values are read every time, or reading raises.
-    spec = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms", units={"force": "mN"}).checked()
+    spec = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms",
+                        columns=[ss.Column("force", "double", unit="mN")]).checked()
     spec.save(folder / "lab" / "run.ssrec")   # written in one step; paths relative
 
     data = spec.data_sha256()            # dataSha256: what the values are, never where
     print(data)
 
     # A unit is not part of the identity: correcting one does not make caches stale.
-    relabelled = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms", units={"force": "N"})
+    relabelled = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms",
+                              columns=[ss.Column("force", "double", unit="N")])
     print(relabelled.checked().data_sha256() == data)     # True
 
     # Move the folder: loaded again, same identity, and the same

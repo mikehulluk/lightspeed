@@ -19,11 +19,13 @@ with tempfile.TemporaryDirectory() as folder:
         "0.025,,3,1\n"           # no force here: its status says why
         "0.030,2.1,7,0\n")
 
-    # Times from a column; every other column read as double unless typed.
-    spec = ss.from_csv(folder / "trial-07.csv", x="Time (s)", units={"Time (s)": "s"},
-                       categories={"State": {0: "idle", 3: "running", 7: "fault"}},
-                       status={"Force (N)": "Force OK"})       # codes: ss.VALID_INVALID, 0 valid, 1 invalid
-    spec = spec.renamed({"Time (s)": "time", "Force (N)": "force", "State": "state"})
+    # Columns named by a map of headers; times from a column; every column
+    # read as double unless columns= describes it.
+    spec = ss.from_csv(folder / "trial-07.csv", {"time": "Time (s)", "force": "Force (N)", "state": "State"},
+                       x="time",
+                       columns=[ss.Column("time", "double", unit="s"),
+                                ss.Column("state", "category", categories={0: "idle", 3: "running", 7: "fault"})],
+                       status={"force": "Force OK"})       # codes: ss.VALID_ABSENT, 0 valid, 1 absent
 
     table = spec.tables[0]
     print(table.x, table.columns["time"].unit)         # time s: elapsed seconds, stored in the file
@@ -39,7 +41,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Types are never guessed: a cell that does not parse raises, naming its line.
     (folder / "bad.csv").write_text("t,v\n0,1\n1,oops\n")
-    with ss.from_csv(folder / "bad.csv", x="t", units={"t": "s"}).open() as recording:
+    with ss.from_csv(folder / "bad.csv", x="t", columns=[ss.Column("t", "double", unit="s")]).open() as recording:
         try:
             recording.column("v").read()
         except ss.SourceChangedError as error:

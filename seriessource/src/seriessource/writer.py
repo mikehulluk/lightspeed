@@ -30,9 +30,9 @@ from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
 from .files import Path, write_json_atomic
 from .hashing import BLOCK_ROWS, hash_values, type_name
-from .helpers import _default_id, _range_column
+from .helpers import _default_id, _default_name, x_range as x_range_of
 from .images import Image, ImageAxis
-from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, check_id
+from .recordings import VALID_ABSENT, Column, Columns, Part, RecordingSpec, StatusCode, Table, check_id
 from .ranges import NUMBER_TYPES, SECONDS, Range, RangeX, parse_duration, resolve_range
 from .values import as_input, normal
 
@@ -649,7 +649,7 @@ class RecordingWriter:
 
     ```python
     with ss.RecordingWriter("run.h5") as out:
-        out.table("t", columns=[ss.Column("x", "double")], x=ss.Range("2026-12-18T09:00:00Z", "1 ms"))
+        out.table("t", columns=[ss.Column("x", "double")], step="1 ms", start="2026-12-18T09:00:00Z")
         out.write("t", {"x": xs})
     spec = out.spec
     ```
@@ -658,7 +658,7 @@ class RecordingWriter:
     files into a folder, named by `name` (`"{stem}-{n:06d}"`, numbered on
     from the highest already there), each finished and holding its own spec
     before the next begins; `out.template` reads them all. `status_codes`
-    say what status codes mean (default `ss.VALID_INVALID`); `hdf5` and
+    say what status codes mean (default `ss.VALID_ABSENT`); `hdf5` and
     `csv` how files are written; `sign`, callables each given the spec's
     `signing_digest()` and returning a signature for it.
     """
@@ -782,37 +782,32 @@ class RecordingWriter:
 
     # -- tables
 
-    def table(self, name: str, *, columns: Iterable[Column], x: str | Range | None = None,
-              x_name: str | None = None, gap_over: Any = None, status: Iterable[str] = ()) -> None:
+    def table(self, name: str, *, columns: Iterable[Column], x: str | None = None, step: Any = None,
+              start: Any = None, gap_over: Any = None, status: Iterable[str] = ()) -> None:
         """Declares a table: its columns, its x, and which columns carry
-        status codes (`status`). `x` is the name of one of `columns`, whose
-        values are written; or an `ss.Range`, evenly spaced x with nothing
-        written, in a column named `x_name` (default "time"): one of
-        `columns` if one has that name (written x_name= to say so), else
-        added, its type the range's as the helpers' step= makes it
-        (datetime from a moment, date for a day, calendarPeriod for other
-        periods, double in the start's unit for an elapsed start such as
-        "0 s", else double); or None, rows only. Each file written gets its own range, going on from the rows
-        before it."""
+        status codes (`status`). `x` names its x column. Without `step`, that
+        is one of `columns`, whose values are written. With `step=` and
+        `start=`, x is evenly spaced and nothing is written for it (section
+        7.7, the helpers' rule): one of `columns` if `x` names one, its
+        range read as that column; else a column is added, named `x` (by
+        default the period of a calendar step, else "time"), its type as the
+        step and start make it. Without either, rows only. Each file written
+        gets its own range, going on from the rows before it."""
         self._check_open()
         if name in self._tables:
-            raise ValueError(f"table {name!r} is declared twice")
+            raise SpecError(f"table {name!r} is declared twice")
         columns = list(columns)
         x_range = None
-        if isinstance(x, Range):
-            x_range, x = x, "time" if x_name is None else x_name
-            declared = [c.name for c in columns]
-            if x in declared and x_name is None:
-                raise ValueError(f"table {name!r}: a range x is a column called \"time\" unless named, and a column "
-                                 "is already called \"time\": name the x column with x_name= (x_name=\"time\" "
-                                 "makes that column the range's)")
+        if step is not None:
+            x = x or _default_name(step)
+            declared = {c.name: c for c in columns}
+            made, x_range = x_range_of(step, start, column=declared.get(x), name=x)
             if x not in declared:
-                made, x_range = _range_column(x_range, x)
                 columns.insert(0, made)
-        elif x_name is not None:
-            raise ValueError(f"table {name!r}: x_name names the column of a range x; x={x!r} is not a range")
+        elif start is not None:
+            raise ValueError(f"table {name!r}: start= is the first x of evenly spaced rows: give it with step=")
         elif x is not None and not isinstance(x, str):
-            raise TypeError(f"table {name!r}: x is a column's name, an ss.Range, or None, not {type(x).__name__}")
+            raise TypeError(f"table {name!r}: x is a column's name, or None, not {type(x).__name__}")
         table = Table(name, columns=columns, x=x, gap_over=gap_over)
         status = tuple(status)
         if isinstance(status, str) or not all(isinstance(s, str) for s in status):
@@ -853,12 +848,13 @@ class RecordingWriter:
                                 "have none")
         self._tables[name] = state
 
-    def part(self, table: str, *, x: Range | None = None) -> None:
+    def part(self, table: str, *, step: Any = None, start: Any = None) -> None:
         """Ends `table`'s current part, which has rows, and begins its next:
-        its x the range `x`, or, left out, stored x written with its rows
-        (section 7.3). A plot breaks the line between two parts unless the
-        second runs straight on from the first. Parts are written to one
-        HDF5 file: a CSV writer or one with rollover raises."""
+        its x evenly spaced, `step=` and `start=` read as the table's x
+        column (as `table()` reads them), or, left out, stored x written with
+        its rows (section 7.3). A plot breaks the line between two parts
+        unless the second runs straight on from the first. Parts are written
+        to one HDF5 file: a CSV writer or one with rollover raises."""
         self._check_open()
         try:
             state = self._tables[table]
@@ -867,13 +863,15 @@ class RecordingWriter:
         where = f"table {table!r}"
         if self.format != "hdf5" or self.rollover is not None:
             raise ValueError(f"{where}: parts are written to one HDF5 file, not with a CSV writer or rollover=")
-        if x is not None and not isinstance(x, Range):
-            raise TypeError(f"{where}: a part's x is an ss.Range, or left out for stored x, not {type(x).__name__}")
-        if state.table.x is None and x is not None:
+        if state.table.x is None and (step is not None or start is not None):
             raise ValueError(f"{where} has no x column, so a part has no x range")
+        if step is None and start is not None:
+            raise ValueError(f"{where}: start= is the first x of evenly spaced rows: give it with step=")
         if self._file is None or not self._file.part_rows(state):
             raise ValueError(f"{where}: its current part has no rows; write them before beginning the next part")
-        if x is not None:
+        x = None
+        if step is not None:
+            _, x = x_range_of(step, start, column=state.table.x_column)
             resolve_range(x, state.table.x_column, where)  # raises before the part is ended
         self._file.end_part(state)
         state.begin(x)
@@ -958,7 +956,7 @@ class RecordingWriter:
         return np.ascontiguousarray(flat.reshape(values.shape))
 
     def _codes(self) -> tuple[StatusCode, ...]:
-        return self.status_codes if self.status_codes is not None else VALID_INVALID
+        return self.status_codes if self.status_codes is not None else VALID_ABSENT
 
     def _valid(self) -> int:
         return next(c.code for c in self._codes() if c.meaning == "valid")
