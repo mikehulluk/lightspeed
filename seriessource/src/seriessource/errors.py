@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -55,7 +56,7 @@ class FollowerConflictError(Error):
 
 
 def format_size(size_bytes: int) -> str:
-    """A size as people say it: 999 bytes, 1.5 MB."""
+    """A size as people say it: 999 bytes, 1.5 MB (which `parse_size` reads back)."""
     if size_bytes < 1000:
         return f"{size_bytes} bytes"
     size = float(size_bytes)
@@ -64,6 +65,27 @@ def format_size(size_bytes: int) -> str:
         if size < 1000:
             break
     return f"{size:.1f} {unit}"
+
+
+_SIZE_UNITS = {"": 1, "b": 1, "byte": 1, "bytes": 1, "kb": 10**3, "mb": 10**6, "gb": 10**9, "tb": 10**12,
+               "kib": 2**10, "mib": 2**20, "gib": 2**30, "tib": 2**40}
+_SIZE = re.compile(r"\s*(\d+(?:\.\d*)?|\.\d+)\s*([A-Za-z]*)\s*")
+
+
+def parse_size(text: str) -> int:
+    """A size as people write it, in bytes: "4 GB", "100GB", "1.5 MB",
+    "512 KiB", "999 bytes", "1000". KB, MB, GB and TB are powers of 1000, as
+    `format_size` writes them; KiB, MiB, GiB and TiB powers of 1024. Units
+    are read in any case; a fraction of a byte is rounded. ValueError for
+    anything else."""
+    if not isinstance(text, str):
+        raise TypeError(f"parse_size takes text such as '4 GB', not {type(text).__name__}")
+    found = _SIZE.fullmatch(text)
+    unit = _SIZE_UNITS.get(found.group(2).lower()) if found else None
+    if unit is None:
+        raise ValueError(f"{text!r} is not a size: write a number and a unit, such as '4 GB', '512 MiB' or "
+                         "'1000 bytes'")
+    return round(float(found.group(1)) * unit)
 
 
 class NotDownloaded(SourceMissingError):

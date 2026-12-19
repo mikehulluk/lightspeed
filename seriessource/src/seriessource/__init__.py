@@ -31,6 +31,7 @@ from . import signin
 from .fetching import downloads, user_cache_folder
 from .errors import (
     format_size,
+    parse_size,
     DownloadCancelled,
     DownloadRefused,
     Error,
@@ -75,6 +76,6 @@ __all__ = [
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
-    "axis_kind", "is_color", "format_size", "is_temporary",
+    "axis_kind", "is_color", "format_size", "is_temporary", "parse_size",
     "JsonError", "read_json", "write_json", "is_id", "is_sha256", "user_cache_folder",
 ]

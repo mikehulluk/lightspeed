@@ -127,6 +127,11 @@ def test_the_cache_limit(tmp_path: Path, view_of) -> None:
     assert lightspeed.cache_limit() == 10_000_000_000
     with pytest.raises(ValueError):
         lightspeed.cache_limit(-1)
+    with pytest.raises(ValueError, match="is not a size"):
+        lightspeed.cache_limit("lots")
+    assert lightspeed.cache_limit("100 GB") == 100_000_000_000
+    assert lightspeed.cache_limit("512 MiB") == 512 * 2**20
+    lightspeed.cache_limit(10_000_000_000)
     paths, specs = [], []
     for k in range(4):
         folder = tmp_path / f"s{k}"

@@ -146,7 +146,7 @@ only in `lightspeed.mpl` (`import lightspeed.mpl`).
 `lightspeed/` in the user's cache folder, `ss.user_cache_folder()`, where
 seriessource keeps its downloads too: `%LOCALAPPDATA%` on Windows,
 `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` elsewhere. It holds at most 10 GB of pyramids
-(`lightspeed.cache_limit(bytes)` changes that for the process); once a view
+(`lightspeed.cache_limit(bytes)`, or a size such as `"100 GB"`, changes that for the process); once a view
 has built what it needs, those opened least recently are removed.
 
 ## Licence

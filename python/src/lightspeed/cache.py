@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import h5py
 import numpy as np
+import seriessource as ss
 
 from .constants import DEFAULT_CACHE_LIMIT, SCHEMA_VERSION
 from .exceptions import CacheCorruptError
@@ -26,13 +27,16 @@ from .pyramid import _IN_MEMORY_BUCKETS, _NAMES, BUCKET_DTYPE, LevelArrays, Pyra
 _limit = DEFAULT_CACHE_LIMIT
 
 
-def cache_limit(limit: int | None = None) -> int:
+def cache_limit(limit: int | str | None = None) -> int:
     """The most bytes of pyramids the cache folder keeps (10 GB unless set):
-    with `limit`, sets it for this process. Returns the limit."""
+    with `limit`, sets it for this process, as a whole number of bytes or a
+    size such as "100 GB" (`seriessource.parse_size`). Returns the limit."""
     global _limit
     if limit is not None:
+        if isinstance(limit, str):
+            limit = ss.parse_size(limit)
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
-            raise ValueError(f"the cache limit is a whole number of bytes, not {limit!r}")
+            raise ValueError(f"the cache limit is a whole number of bytes, or a size such as '100 GB', not {limit!r}")
         _limit = limit
     return _limit
 
