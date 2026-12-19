@@ -1,5 +1,5 @@
 """`ss.bundle`: a recording's files copied into one folder, and the
-`.ssrec` naming the copies (doc/seriessource.md, section 15.2).
+`.ssrec` naming the copies (doc/seriessource.md, section 5.1).
 
 Each file is copied up to its extent's end, so the copy holds exactly the
 blocks the spec checks, and the copies are verified against those checks

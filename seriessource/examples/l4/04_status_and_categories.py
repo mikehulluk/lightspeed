@@ -1,6 +1,6 @@
 """Level 4: status codes and categories, written.
 
-Built in step 7 (doc/seriessource.md sections 7.1, 7.6 and 12.3).
+See doc/seriessource.md, sections 7.1, 7.6 and 12.3..
 
 A table names the columns that carry status codes; rows written without
 `status=` get the first code meaning valid. A category column with

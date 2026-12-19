@@ -1,6 +1,6 @@
 """Plot a recording: plot_series(ax, spec, column).
 
-See doc/seriessource.md, section 13.2.
+See python/README.md.
 
 A seriessource RecordingSpec says where the data is and when each row
 happened. plot_series builds a pyramid for each part of the column the

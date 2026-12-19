@@ -1,6 +1,6 @@
 """Level 4: two tables in one HDF5 file, compressed.
 
-Built in step 7 (doc/seriessource.md section 12.3).
+See doc/seriessource.md, section 12.3..
 
 Each column is a 1-D dataset `/<table>/<column>`, readable alone by any
 HDF5 tool, in chunks of 65,536 rows (one check block). gzip with the

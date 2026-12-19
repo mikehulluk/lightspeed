@@ -659,7 +659,7 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
 @dataclass(frozen=True)
 class RecordingSpec:
     """How arrays make a recording (section 7): its tables, its images
-    (section 18.2), what its status codes mean, and what describes it. It
+    (section 7.8), what its status codes mean, and what describes it. It
     has at least one table or image."""
 
     id: str
@@ -1098,7 +1098,7 @@ class RecordingSpec:
 
 def _checked_image(image: Image) -> Image:
     """An image with block checks on its values and its axes' stored
-    coordinates, each of the length its cells need (section 18.2)."""
+    coordinates, each of the length its cells need (section 7.8)."""
     values = image.values.checked()
     with values.open(image._open_type):  # its stored type suits its dtype (7.1)
         pass

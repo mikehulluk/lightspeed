@@ -1,6 +1,6 @@
 """Level 4: a template over files that each hold their own spec.
 
-Built in step 7 (doc/seriessource.md sections 8 and 12.5).
+See doc/seriessource.md, sections 8 and 12.5..
 
 `parts_from_files=True` takes each matched file's parts from the spec it
 holds (an HDF5 file written by `RecordingWriter`, or an .ssrec), so the

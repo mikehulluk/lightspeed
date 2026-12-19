@@ -1,4 +1,4 @@
-"""A recording's images (doc/seriessource.md, section 18.2).
+"""A recording's images (doc/seriessource.md, section 7.8).
 
 A recording has `images` beside `tables`. An image is one 2-D array in one
 file (no parts, joins, templates or following), with a type, a unit, and

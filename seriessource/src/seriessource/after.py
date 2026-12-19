@@ -38,7 +38,7 @@ def _require_checked(spec: RecordingSpec, what: str) -> None:
 
 def _same_images(spec: RecordingSpec, previous: RecordingSpec) -> None:
     """An image never grows, so after() keeps each as it was, and raises
-    for one that is new, gone or changed (section 18.2)."""
+    for one that is new, gone or changed (section 7.8)."""
     old = {image.name: image for image in previous.images}
     for image in spec.images:
         if image.name not in old:

@@ -1,6 +1,6 @@
 """Level 4: write arrays from memory to an HDF5 file that holds its own spec.
 
-Built in step 7 (doc/seriessource.md section 12).
+See doc/seriessource.md, section 12..
 
 `RecordingWriter` writes rows as they come, a block of 65,536 at a time,
 hashing each block on the way, and gives back the checked `RecordingSpec`

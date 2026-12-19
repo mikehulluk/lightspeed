@@ -1,6 +1,6 @@
 """Level 4: write a CSV, with its spec beside it as an .ssrec.
 
-Built in step 7 (doc/seriessource.md section 12.4).
+See doc/seriessource.md, section 12.4..
 
 The CSV options are the reader's format (a delimiter, decimal commas, a
 row of units), so the spec the writer gives reads exactly what it wrote.

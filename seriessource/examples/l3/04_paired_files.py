@@ -1,6 +1,6 @@
 """Level 3: placeholders pair each data file with a file beside it.
 
-Built in step 4 (doc/seriessource.md section 8).
+See doc/seriessource.md, section 8..
 
 `ss.FILE` is the matched file; `ss.FilePattern("{dir}/{stem}.status.csv")`
 is a file named after it ({dir} its folder, {stem} its name without the

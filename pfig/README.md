@@ -18,22 +18,33 @@ JSON path: `figure.panels[0].artists[2].colormap: 'jet' is not one of ...`.
 ## Using it
 
 ```python
+import numpy as np
 import pfig
 import seriessource as ss
 
-readings = ss.load("readings.ssrec")                     # a checked recording
+with ss.RecordingWriter("readings.h5") as out:              # a checked recording of two columns
+    out.table("t", columns=[ss.Column("temperature", "double", unit="°C"),
+                            ss.Column("pressure", "double", unit="kPa")])
+    out.write("t", {"temperature": np.linspace(20, 80, 50), "pressure": np.linspace(100, 160, 50)})
+readings = out.spec
+
 package = pfig.FigurePackage(
     datasets=[pfig.HeldDataset.of(readings)],
     figure=pfig.Figure(id="scatter", title="Pressure against temperature", panels=[
         pfig.Panel(id="plot", x=pfig.ContinuousAxis(label="Temperature", unit="°C"),
                    y=pfig.ContinuousAxis(label="Pressure", unit="kPa"),
-                   artists=[pfig.Scatter(data="readings", x="temperature", y="pressure", color="#2c7fb8")])]),
+                   artists=[pfig.Scatter(data=readings.id, x="temperature", y="pressure", color="#2c7fb8")])]),
     views=[pfig.View(id="scatter")])
 
-pfig.write("scatter.pfig", package, [readings], preview_png=png)   # png: bytes the caller drew
-with pfig.open("scatter.pfig") as opened:              # entries, document and held data, all checked
-    pfig.check(opened.package, [*opened.held.values(), *shared])   # and the referenced data, by whoever has it
+png = open("preview.png", "rb").read()                       # a PNG the caller drew
+pfig.write("scatter.pfig", package, [readings], preview_png=png)
+with pfig.open("scatter.pfig") as opened:                    # entries, document and held data, all checked
+    print(list(opened.held))                                 # ['readings']
 ```
+
+A package may also draw recordings it does not hold
+(`pfig.ReferencedDataset.of(spec)`): whoever adds the figure checks them,
+`pfig.check(opened.package, [*opened.held.values(), *referenced])`.
 
 ## API
 

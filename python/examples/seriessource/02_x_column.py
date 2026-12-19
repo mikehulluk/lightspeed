@@ -1,6 +1,6 @@
 """Where each row goes on x comes from the table's x column.
 
-See doc/seriessource.md, sections 7.2 and 13.2 (x for each x column).
+See doc/seriessource.md, section 7.2, and python/README.md (x for each x column).
 
 - Numbers in a time unit ("s", "us") are a stopwatch: x is plain numbers in
   the column's unit.

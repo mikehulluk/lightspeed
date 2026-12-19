@@ -8,7 +8,7 @@ decreasing.
 A recording keeps at most `MAX_OPEN_READERS` readers open, closing the least
 recently used; one closed so is opened again when next read, and must find
 its file with the identity it first had, or `SourceChangedError` (section
-13.2): so a folder of a few hundred files stays within the operating
+7.4): so a folder of a few hundred files stays within the operating
 system's limit on open files, and values never change silently.
 """
 
@@ -32,7 +32,7 @@ from .recordings import RecordingSpec, Table, Tables, _group_key, _open_type
 
 _SourceCheck = Callable[[np.ndarray, int], None]
 
-# Readers a recording keeps open at once (section 13.2).
+# Readers a recording keeps open at once (section 7.4).
 MAX_OPEN_READERS = 64
 
 

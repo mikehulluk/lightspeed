@@ -62,6 +62,9 @@ that is not an x column.
   file "... is not the data this spec was checked against (block 1): restore
   the file, or make the spec again"). A missing file raises at once.
 - `progress=lambda done, total: ...` counts the rows being built.
+- **Files that grow** are plotted again from `template.scan(since=...)`:
+  parts that did not change find their pyramids, and the grown last part's
+  is built again whole.
 - An Axes-like object with a `__lightspeed_plot_series__` method draws large
   series itself: `plot_series` calls it as `hook(spec, column=column,
   **options)` and returns what it returns.

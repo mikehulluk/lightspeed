@@ -1,5 +1,5 @@
 """What kind of axis a table's x, or an image's axis, is drawn on
-(doc/seriessource.md, sections 13.2 and 18.5): so that a plot puts two
+(doc/seriessource.md, section 7.2): so that a plot puts two
 things on one axis only when their kinds are equal."""
 
 from __future__ import annotations

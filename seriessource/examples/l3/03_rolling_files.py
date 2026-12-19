@@ -1,6 +1,6 @@
 """Level 3: a logger that starts a new file every hour and deletes old ones.
 
-Built in step 4 (doc/seriessource.md sections 8, 10 and 11.2).
+See doc/seriessource.md, sections 8, 10 and 11.2..
 
 Each file carries its own times (a Unix-time column), so `drop="oldest"`
 lets the logger delete its oldest files: positions are kept, and a follower

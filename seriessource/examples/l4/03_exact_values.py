@@ -1,6 +1,6 @@
 """Level 4: values read back exactly, or the writer refuses them.
 
-Built in step 7 (doc/seriessource.md sections 7.1 and 12.4).
+See doc/seriessource.md, sections 7.1 and 12.4..
 
 Every value written reads back as it was: float64 and float32 numbers,
 NaN and infinities, date-times to the nanosecond. What could be read back

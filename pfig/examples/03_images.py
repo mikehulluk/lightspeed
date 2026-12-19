@@ -1,5 +1,5 @@
 """Images: an `image` artist draws one of a recording's `images`
-(doc/seriessource.md, section 18), each cell coloured by its value.
+(doc/seriessource.md, sections 5.6 and 7.8), each cell coloured by its value.
 
 The image's columns go across the panel's x axis and its rows up its y
 axis; each axis of the panel is the kind its image axis is (`ss.axis_kind`:

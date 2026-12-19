@@ -1,7 +1,7 @@
 """Level 4: a writer that starts a new file every so often, and the template
 that reads them all.
 
-Built in step 7 (doc/seriessource.md section 12.5).
+See doc/seriessource.md, section 12.5..
 
 With `rollover`, each file is finished, holding its own spec, and renamed
 into place when the next begins. `out.template` reads every file the

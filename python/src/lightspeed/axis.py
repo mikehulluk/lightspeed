@@ -1,5 +1,5 @@
 """Where a seriessource table's x column puts each row on the x axis
-(doc/seriessource.md, section 13.2).
+(python/README.md).
 
 A part's rows have **coordinates**, what its pyramid is built over: none
 when its x is a range of moments or numbers, or there is no x (row `i` is

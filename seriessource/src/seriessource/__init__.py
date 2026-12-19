@@ -1,14 +1,12 @@
 """seriessource: describe recorded array data where it lies.
 
-Built so far (doc/seriessource.md, section 16): level-1 specs for
-HDF5, `.npy` and raw binary files (step 1) and CSV columns (step 2), with
-block checks, extents, the checks made at every open, and downloads of
-`https` files, with sign-in (step D); level-2 `RecordingSpec`s, read lazily, with helpers (step 3); level-3
-templates, scanned and followed (step 4); `RecordingWriter`, with rollover and
-templates over files that hold their own spec (step 7). A table's rows are
-ordered along its x column, stored or a `Range` (2026-12-19). Two-dimensional
-arrays (`Array2D`) and a recording's `images`, written with `out.image`
-(section 18, 2026-12-19).
+Level 1 specs one array of one file (`Hdf5`, `Npy`, `Raw`, `Csv`, and 2-D
+`Array2D`); level 2 a recording (`RecordingSpec`: tables of typed columns
+in parts, along an optional x column, and images); level 3 a template over
+files that come and go (`RecordingSpecTemplate`). `RecordingWriter` writes
+arrays and gives the spec that reads them; `downloads` fetches `https`
+files; `read_json` and `write_json` are the one JSON reader and writer.
+The reference is doc/seriessource.md.
 """
 
 from .arrays import (

@@ -1,5 +1,5 @@
 """Level 1, two dimensions: `Array2D`, one whole 2-D array in one file
-(doc/seriessource.md, section 18.1).
+(doc/seriessource.md, section 5.6).
 
 Kinds: `hdf5` (a dataset of exactly two dimensions), `npy` (C order), `raw`
 (packed, row after row, from an offset) and `image` (a PNG, TIFF or JPEG
@@ -45,7 +45,7 @@ KINDS = ("hdf5", "npy", "raw", "image")
 # The value types an Array2D holds (no float16, strings or compounds).
 VALUE_TYPES = ("f4", "f8", "i1", "i2", "i4", "i8", "u1", "u2", "u4", "u8", "b1")
 
-# The column types an Array2D may be opened as (section 18.1).
+# The column types an Array2D may be opened as (section 5.6).
 OPEN_TYPES = ("double", "integer", "natural", "boolean", "category")
 
 # Image files read (by content, not by name), and Pillow's modes of one
@@ -74,7 +74,7 @@ def _shape_ok(shape: Any, where: str) -> tuple[int, int]:
 
 
 def _check_to_json(check: BlockCheck) -> dict[str, Any]:
-    """An `Array2D`'s check as its JSON form writes it (section 18.1): its
+    """An `Array2D`'s check as its JSON form writes it (section 5.6): its
     blocks count values, and there is no `firstBlock`, the array being
     always whole."""
     return {"kind": "blocks", "dtype": check.dtype,
@@ -97,7 +97,7 @@ def _check_from_json(obj: Any) -> BlockCheck:
 
 @dataclass(frozen=True)
 class Array2D(_FileSpec):
-    """A level-1 spec of one whole 2-D array in one file (section 18.1).
+    """A level-1 spec of one whole 2-D array in one file (section 5.6).
     Made with `Array2D.hdf5(file, dataset)`, `Array2D.npy(file)`,
     `Array2D.raw(file, dtype=, shape=, offset=)` or `Array2D.image(file,
     channel=)`. `shape` is (rows, columns), in C order: given, it must be
@@ -338,7 +338,7 @@ class _Core2D:
 
 
 def _number_type(dtype: np.dtype, where: str) -> None:
-    """An Array2D holds plain numbers or booleans (section 18.1)."""
+    """An Array2D holds plain numbers or booleans (section 5.6)."""
     if dtype.fields is not None or dtype.hasobject or dtype.kind not in "fiub" or \
             type_name(dtype) not in VALUE_TYPES:
         raise SourceChangedError(f"{where} holds {dtype} values; an Array2D holds numbers (f4, f8, i1 to i8, u1 to "

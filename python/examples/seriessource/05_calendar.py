@@ -1,6 +1,6 @@
 """Readings for a whole day or month, on a calendar x column.
 
-See doc/seriessource.md, sections 7.2 and 13.2 (x for each x column).
+See doc/seriessource.md, section 7.2, and python/README.md (x for each x column).
 
 A calendar x column (date or calendarPeriod) draws each reading on the day
 its renderAnchor names (the period's start, by default). Without a time zone it is only dates: the axis

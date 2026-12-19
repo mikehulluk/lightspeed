@@ -1,4 +1,4 @@
-"""Two-dimensional arrays at level 1 (doc/seriessource.md, section 18.1).
+"""Two-dimensional arrays at level 1 (doc/seriessource.md, section 5.6).
 
 An `ss.Array2D` is one whole 2-D array in one file: an HDF5 dataset, an
 `.npy`, a raw file with an offset and a shape, or an image file (PNG, TIFF,

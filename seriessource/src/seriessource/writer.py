@@ -890,7 +890,7 @@ class RecordingWriter:
         self._file.end_part(state)
         state.begin(x)
 
-    # -- images (section 18.3)
+    # -- images (section 12.7)
 
     def image(self, name: str, values: Any, *, dtype: str | None = None, unit: str | None = None,
               label: str | None = None, description: str | None = None, categories: Mapping[int, str] | None = None,

@@ -1,6 +1,6 @@
 """The cache: pyramids named by what the data is, never by where it is.
 
-See doc/seriessource.md, section 13.2 (cache key) and doc/cache-format.md.
+See python/README.md (the cache key) and doc/cache-format.md.
 
 Each (part, column) has a pyramid, <key>.h5, where the key is a hash of the
 arrays' identities, worked out without opening a file. A checked file

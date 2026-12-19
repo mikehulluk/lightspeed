@@ -1,9 +1,8 @@
 # lightspeed with seriessource
 
-How lightspeed 0.1 plots a seriessource `RecordingSpec`
-(`doc/seriessource.md`, sections 13.2, 13.3 and 16, step 5). They were
-written first, as the interface to build to, and `tests/test_examples.py`
-runs every one.
+How lightspeed plots a seriessource `RecordingSpec` (the reference is
+`python/README.md`). The examples are the interface: they were written
+first, and `tests/test_examples.py` runs every one.
 
 Run each one from `python/`:
 
@@ -24,11 +23,10 @@ uv run python examples/seriessource/01_plot_a_recording.py
 | `09_without_matplotlib.py` | `RecordingView` frames; `part_pieces`; `SeriesPiece.in_memory` |
 | `10_growing_files.py` | a growing template plotted again from `scan(since=)` |
 
-## Decisions the doc left open
+## Decisions
 
-- The version is written in `pyproject.toml` (0.1.0); setuptools_scm is gone.
-- Mask bit 1 (schema 3's "unknown code") is left unused: an undeclared status
-  code raises while building. Absent codes take bits 2 onward, in the order
+- The version is written in `pyproject.toml`.
+- Mask bit 1 is unused: an undeclared status code raises while building. Absent codes take bits 2 onward, in the order
   `statusCodes` lists them.
 - `missing_styles` is keyed by status code everywhere: `plot_series`,
   `plot_pieces`, `SeriesPlot` and a view's `missing_styles()`.
@@ -37,7 +35,7 @@ uv run python examples/seriessource/01_plot_a_recording.py
 - A calendar period's `midpoint` is its first day plus half its length,
   rounded down to a whole day; a time zone's offset is taken at local
   midnight.
-- The key holds only what shapes the pyramid (schema 6): the y (and status)
+- The key holds only what shapes the pyramid (schema 7): the y (and status)
   identities, and, when the pyramid stores coordinates, the x array's
   identity and `xFrom` (how they are made: `ns`, `values`, or `calendar` with
   its renderAnchor). A range of moments or numbers stores none: it is placed

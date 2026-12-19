@@ -1,7 +1,8 @@
 # seriessource examples
 
-Each script makes its own small files in a temporary folder and prints what
-it reads. They are grouped by level: `l1/` for single arrays (level 1), `l2/`
+The examples are the interface: each level's were written first, and the
+tests run every one. Each script makes its own small files in a temporary
+folder and prints what it reads. They are grouped by level: `l1/` for single arrays (level 1), `l2/`
 for recordings (level 2), `l3/` for templates (level 3), `l4/` for writing.
 Run them from `seriessource/`:
 
@@ -35,7 +36,7 @@ parts. Written first as the interface to build to; each now runs.
 | `02_csv.py` | `ss.from_csv` with a stored x column, categories, status; `renamed`; one pass per file |
 | `03_by_hand.py` | `RecordingSpec`, `Table`, `Column`, `Part`, the x column and `ss.Range`; two rates; joins |
 | `04_status_and_categories.py` | status codes and what they mean; category labels |
-| `05_check_save_identity.py` | `checked`, `save`, `load`, `identity` (dataSha256), `content_sha256` |
+| `05_check_save_identity.py` | `checked`, `save`, `load`, `data_sha256`, `content_sha256` |
 | `06_after.py` | only the rows added since a previous spec |
 | `07_calendar.py` | monthly and daily readings, `time_zone` on the calendar column |
 | `08_own_rate_per_block.py` | each block on its own measured rate: a range per part; `gap_over` |
@@ -59,9 +60,9 @@ recording from files that come and go.
 
 ## `l4/`: writing
 
-`l4/` shows `RecordingWriter` (doc section 12, step 7): arrays from memory
+`l4/` shows `RecordingWriter` (doc section 12): arrays from memory
 written to files that read back exactly, with the checked spec that reads
-them. Written first as the interface to build to; each now runs.
+them.
 
 | Example | Shows |
 |---|---|

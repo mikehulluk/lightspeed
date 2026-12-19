@@ -1,6 +1,6 @@
 """Files that grow: plot again from a newer scan.
 
-See doc/seriessource.md, section 13.3.
+See python/README.md (files that grow).
 
 A growing recording is plotted again from template.scan(since=...): the
 parts that did not change are found in the cache, and the grown last part

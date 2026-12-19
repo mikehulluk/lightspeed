@@ -1,6 +1,6 @@
 """Status codes: what each row is, drawn as the recording says.
 
-See doc/seriessource.md, sections 7.6 and 13.2 (status).
+See doc/seriessource.md, section 7.6, and python/README.md (status).
 
 The recording lists its status codes once. "absent" rows are breaks in the
 line, marked with each code's label, marker and colour; "skip" rows are

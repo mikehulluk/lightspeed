@@ -1,6 +1,6 @@
 """Without matplotlib: RecordingView says what to draw, for any tool.
 
-See doc/seriessource.md, section 13.2.
+See python/README.md.
 
 RecordingView(spec, column) is what plot_series draws from, with no
 matplotlib: ask it for a Frame of the view on every pan and zoom. Its pieces

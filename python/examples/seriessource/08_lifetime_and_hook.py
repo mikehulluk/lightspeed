@@ -1,6 +1,6 @@
 """How long a plot lives, and handing plot_series to an Axes-like object.
 
-See doc/seriessource.md, section 13.2.
+See python/README.md.
 
 The Axes keeps a plot alive, so a result that is not kept still follows the
 zoom. A plot is closed by close(), by a with block, or by its figure

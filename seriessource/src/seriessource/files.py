@@ -20,7 +20,7 @@ from .jsontext import _expect_object, _required, write_json
 @dataclass(frozen=True)
 class Path:
     """A file on this computer. Held as an absolute path: a relative one is
-    taken from the current folder when the spec is made (section 16.1)."""
+    taken from the current folder when the spec is made (section 4.1)."""
 
     path: str
 

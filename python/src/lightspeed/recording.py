@@ -1,4 +1,4 @@
-"""Plotting a seriessource `RecordingSpec` (doc/seriessource.md, section 13.2).
+"""Plotting a seriessource `RecordingSpec` (python/README.md).
 
 `RecordingView(spec, column)` follows one column of a recording through the
 views a plot shows of it, with no plotting library: each (part, column) is a

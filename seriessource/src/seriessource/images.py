@@ -1,5 +1,5 @@
 """Level 2, images: a recording's `images` beside its tables
-(doc/seriessource.md, section 18.2).
+(doc/seriessource.md, section 7.8).
 
 An `Image` is one `Array2D` with what its values mean (a type, a unit,
 categories) and, for its rows and its columns, an `ImageAxis`: an optional
@@ -253,7 +253,7 @@ def check_coordinates(values: np.ndarray, dtype: str, where: str) -> None:
 
 @dataclass(frozen=True)
 class Image:
-    """A recording's image (section 18.2): `name`, `values` (an
+    """A recording's image (section 7.8): `name`, `values` (an
     `ss.Array2D`), `dtype` (double, integer, natural, boolean, or category
     with `categories`), optional `unit`, `label`, `description`, and its
     `row_axis` and `column_axis` (`ss.ImageAxis`; None is positions)."""
@@ -497,7 +497,7 @@ def _midpoints(values: np.ndarray, dtype: str) -> np.ndarray:
 
 
 class ImageReader:
-    """An image of an open recording (section 18.2): `shape`, `dtype`,
+    """An image of an open recording (section 7.8): `shape`, `dtype`,
     `read(rows=, columns=)`, and its `row_axis` and `column_axis`
     (`ImageAxisReader`s). Its files are opened when first read, and closed
     with the recording. `image` is the `ss.Image`."""

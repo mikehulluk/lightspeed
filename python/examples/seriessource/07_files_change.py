@@ -1,6 +1,6 @@
 """When a file changes under a plot: a badge says what to do.
 
-See doc/seriessource.md, sections 6 and 13.2 (errors while drawing).
+See doc/seriessource.md, section 6, and python/README.md (errors while drawing).
 
 On a cache hit plot_series opens every array (no values are read), so a
 file that is missing or too short raises at once. An edit in place is found

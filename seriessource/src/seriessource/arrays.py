@@ -1194,7 +1194,7 @@ def open_hdf5_dataset(path: str, name: str) -> tuple[Any, Any]:
 
 class _Hdf5Core(_Core):
     # h5py keeps a file's metadata as it was when opened, so a growing HDF5
-    # file is not seen to grow (section 17): any change raises.
+    # file is not seen to grow (section 14): any change raises.
     may_grow = False
 
     def _where(self) -> str:
