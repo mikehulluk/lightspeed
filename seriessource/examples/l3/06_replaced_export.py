@@ -21,9 +21,9 @@ with tempfile.TemporaryDirectory() as folder:
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(export), updates="replace", id="sales",
         tables=[ss.TableTemplate(
-            "t", index=ss.IrregularCalendar(column="day"),
-            columns=[ss.Column("day", "calendarPeriod"), ss.Column("sales", "integer")],
-            part=ss.Part(arrays={"day": ss.CsvColumn(ss.FILE, "day"), "sales": ss.CsvColumn(ss.FILE, "sales")}))])
+            "t", x="day",
+            columns=[ss.Column("day", "date"), ss.Column("sales", "integer")],
+            part=ss.Part(arrays={"day": ss.Csv(ss.FILE, "day"), "sales": ss.Csv(ss.FILE, "sales")}))])
 
     state = folder / "report.ssfollow"
     for night, text in enumerate(["day,sales\n2024-03-01,5\n2024-03-02,7\n",          # first

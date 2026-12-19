@@ -1,5 +1,6 @@
 """Level 2: `RecordingSpec`, how arrays make a recording (doc/seriessource.md,
-section 7): tables of columns that share an index, in parts.
+section 7): tables of columns, each perhaps ordered along one of them (its
+`x`), in parts.
 
 Everything that needs no file is checked when a spec is made (`SpecError`);
 files are opened only when read (`reading.py`).
@@ -27,11 +28,24 @@ from .arrays import (
     check_confine,
 )
 from .canonical import digest
-from .csvarrays import CsvColumn
+from .csvarrays import Csv
 from .errors import SourceChangedError, SpecError
 from .files import EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, require_extension, write_json_atomic
 from .hashing import BLOCK_ROWS
-from .timeindex import Index, IrregularArray, IrregularTime, index_from_json
+from .ranges import (
+    CALENDAR_TYPES,
+    PERIODS,
+    X_TYPES,
+    Range,
+    RangeX,
+    _anchor,
+    _time_zone,
+    exact,
+    gap_text,
+    parse_gap,
+    period_kind,
+    resolve_range,
+)
 
 VERSION = 1
 # What a signature over a spec signs begins with this (signing_digest).
@@ -136,6 +150,8 @@ class Column:
     description: str | None = None
     nullable: bool | None = None
     categories: Mapping[int, str] | None = None  # code: label, in the order shown
+    time_zone: str | None = None  # date, calendarPeriod: where a day begins (an IANA name)
+    render_anchor: str | None = None  # date, calendarPeriod: periodStart (default), periodMidpoint, periodEnd
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
@@ -163,6 +179,15 @@ class Column:
             if len(set(categories.values())) != len(categories):
                 raise SpecError(f"column {self.name!r}: two categories have one label")
             object.__setattr__(self, "categories", categories)
+        where = f"column {self.name!r}"
+        if (self.time_zone is not None or self.render_anchor is not None) and self.dtype not in CALENDAR_TYPES:
+            raise SpecError(f"{where}: timeZone and renderAnchor say where a calendar column's periods are, so its "
+                            f"dtype is date or calendarPeriod, not {self.dtype!r}")
+        _time_zone(self.time_zone, f"{where}'s timeZone")
+        _anchor(self.render_anchor, where)
+        if self.dtype == "date" and self.unit is not None and self.unit not in PERIODS:
+            raise SpecError(f"{where}: a date column's unit is the period each date begins, one of "
+                            f"{', '.join(PERIODS)}, not {self.unit!r}")
         _all_safe(self.to_json(), "a column")
 
     @property
@@ -178,7 +203,8 @@ class Column:
 
     def __repr__(self) -> str:
         extra = "".join(f", {name}={getattr(self, name)!r}" for name in
-                        ("label", "unit", "description", "nullable", "categories") if getattr(self, name) is not None)
+                        ("label", "unit", "description", "nullable", "categories", "time_zone", "render_anchor")
+                        if getattr(self, name) is not None)
         return f"Column({self.name!r}, {self.dtype!r}{extra})"
 
     def to_json(self) -> dict[str, Any]:
@@ -188,18 +214,31 @@ class Column:
                 obj[name] = getattr(self, name)
         if self.categories is not None:
             obj["categories"] = [{"code": code, "label": label} for code, label in self.categories.items()]
+        for name, key in (("time_zone", "timeZone"), ("render_anchor", "renderAnchor")):
+            if getattr(self, name) is not None:
+                obj[key] = getattr(self, name)
         return obj
 
     def identity_json(self) -> dict[str, Any]:
+        """What its values, and where a calendar draws them, depend on: its
+        name and type, a date's period, a calendar's anchor and time zone;
+        never its label, description or a number's unit."""
         obj: dict[str, Any] = {"name": self.name, "dtype": self.dtype,
                                "nullable": self.is_nullable and self.dtype != "double"}
         if self.categories is not None:
             obj["categories"] = [{"code": code, "label": label} for code, label in sorted(self.categories.items())]
+        if self.dtype == "date":
+            obj["unit"] = period_kind(self)
+        if self.dtype in CALENDAR_TYPES:
+            obj["renderAnchor"] = self.render_anchor or "periodStart"
+            if self.time_zone is not None:
+                obj["timeZone"] = self.time_zone
         return obj
 
     @classmethod
     def from_json(cls, obj: Any) -> "Column":
-        _expect_object(obj, "a column", {"name", "dtype", "label", "unit", "description", "nullable", "categories"})
+        _expect_object(obj, "a column", {"name", "dtype", "label", "unit", "description", "nullable", "categories",
+                                         "timeZone", "renderAnchor"})
         where = f"column {obj.get('name')!r}"
         categories = None
         if obj.get("categories") is not None:
@@ -212,7 +251,8 @@ class Column:
                 categories[code] = _required(entry, "label", str, f"{where}'s category")
         return cls(_required(obj, "name", str, "a column"), _required(obj, "dtype", str, where),
                    _optional(obj, "label", str, where), _optional(obj, "unit", str, where),
-                   _optional(obj, "description", str, where), _optional(obj, "nullable", bool, where), categories)
+                   _optional(obj, "description", str, where), _optional(obj, "nullable", bool, where), categories,
+                   _optional(obj, "timeZone", str, where), _optional(obj, "renderAnchor", str, where))
 
 
 class Columns(tuple):
@@ -236,14 +276,12 @@ class Columns(tuple):
 @dataclass(frozen=True)
 class Part:
     """Consecutive rows of every column of a table (section 7.1): `arrays`
-    maps each column to a level-1 spec, `status` (optional) a column to a
-    spec of its status codes. `start` and `start_row` say where it is in
-    time (section 7.3); `row_count` how many rows it has."""
+    maps each column to a level-1 spec, or the x column to an `ss.Range`;
+    `status` (optional) a column to a spec of its status codes; `row_count`
+    how many rows it has (needed when its only array is a range)."""
 
-    arrays: Mapping[str, ArraySpec]
+    arrays: Mapping[str, ArraySpec | Range]
     status: Mapping[str, ArraySpec] | None = None
-    start: Any = None
-    start_row: int | None = None
     row_count: int | None = None
 
     def __post_init__(self) -> None:
@@ -254,9 +292,10 @@ class Part:
             if not isinstance(value, Mapping) or not all(isinstance(k, str) for k in value):
                 raise SpecError(f"a part's {name} maps column names to level-1 specs")
             for key, spec in value.items():
-                if not isinstance(spec, ArraySpec):
+                if not isinstance(spec, ArraySpec) and not (name == "arrays" and isinstance(spec, Range)):
                     raise SpecError(f"a part's {name}[{key!r}] is a level-1 spec (ss.Hdf5, ss.Npy, ss.Raw, "
-                                    f"ss.CsvColumn), not {type(spec).__name__}")
+                                    f"ss.Csv){' or an ss.Range' if name == 'arrays' else ''}, not "
+                                    f"{type(spec).__name__}")
             object.__setattr__(self, name, dict(value))
         if self.status is not None and not self.status:
             object.__setattr__(self, "status", None)
@@ -264,13 +303,13 @@ class Part:
             if not _plain_int(self.row_count) or self.row_count < 0:
                 raise SpecError("a part's rowCount is a whole number from 0")
             object.__setattr__(self, "row_count", int(self.row_count))
-        if self.start_row is not None and _plain_int(self.start_row):
-            object.__setattr__(self, "start_row", int(self.start_row))
 
     def all_arrays(self) -> Iterator[tuple[str, str, ArraySpec]]:
-        """("arrays" or "status", column, spec), data columns first."""
+        """("arrays" or "status", column, spec) for every array read from a
+        file, data columns first: a range has no file, so is not one."""
         for key, spec in self.arrays.items():
-            yield "arrays", key, spec
+            if isinstance(spec, ArraySpec):
+                yield "arrays", key, spec
         for key, spec in (self.status or {}).items():
             yield "status", key, spec
 
@@ -280,28 +319,31 @@ class Part:
         if self.row_count is not None:
             return self.row_count
         for _, _, spec in self.all_arrays():
-            if not isinstance(spec, CsvColumn) and spec.rows is not None:
+            if not isinstance(spec, Csv) and spec.rows is not None:
                 return spec.rows[1] - spec.rows[0]
         return None
 
 
 @dataclass(frozen=True)
 class Table:
-    """Columns that share an index (section 7.1), in parts."""
+    """Columns in parts (section 7.1). `x` names the column its rows are
+    ordered along (section 7.2), or None: rows only. `gap_over`, in the x
+    column's units, is how far apart neighbouring rows may be before a
+    break is drawn."""
 
     name: str
-    index: Index
     columns: Iterable[Column]
     parts: Iterable[Part] = ()
+    x: str | None = None
+    gap_over: Any = None
     first_position: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
             raise SpecError("a table has a name")
         where = f"table {self.name!r}"
-        if not isinstance(self.index, Index):
-            raise SpecError(f"{where}: index is one of ss.RegularTime, ss.IrregularTime, ss.RegularCalendar, "
-                            "ss.IrregularCalendar, ss.RegularInt, ss.RegularFloat, ss.IrregularArray, ss.NoIndex")
+        if isinstance(self.columns, (str, Column)) or not isinstance(self.columns, Iterable):
+            raise SpecError(f"{where}: columns is a list of ss.Column")
         columns = Columns(self.columns)
         if not columns or not all(isinstance(c, Column) for c in columns):
             raise SpecError(f"{where} has columns, each an ss.Column")
@@ -311,47 +353,52 @@ class Table:
         parts = tuple(self.parts)
         if not all(isinstance(p, Part) for p in parts):
             raise SpecError(f"{where}: parts are ss.Part")
-        # A part's start given as a datetime, timedelta, date or number: as
-        # the text its index holds.
-        parts = tuple(part if part.start is None else
-                      replace(part, start=self.index.start_text(part.start, f"{where}, part {number}'s start"))
-                      for number, part in enumerate(parts))
         object.__setattr__(self, "parts", parts)
         if self.first_position is not None and (not _plain_int(self.first_position) or self.first_position < 0):
             raise SpecError(f"{where}: firstPosition is a whole number from 0")
-        _all_safe({"name": self.name, "index": self.index.to_json()}, "a table")
-        self._check_index_column(where)
+        object.__setattr__(self, "gap_over", gap_text(self.gap_over, f"{where}'s gapOver"))
+        _all_safe({"name": self.name, "x": self.x, "gapOver": self.gap_over}, "a table")
+        self._check_x(where)
+        ranges = []
         for number, part in enumerate(parts):
-            self._check_part(part, f"{where}, part {number}")
+            ranges.append(self._check_part(part, f"{where}, part {number}"))
+        object.__setattr__(self, "_ranges", tuple(ranges))
         self._check_order(where)
 
-    def _check_index_column(self, where: str) -> None:
-        index = self.index
-        if index.column is None:
+    def _check_x(self, where: str) -> None:
+        if self.x is None:
+            if self.gap_over is not None:
+                raise SpecError(f"{where}: gapOver is in its x column's units, so it goes with x")
             return
-        try:
-            column = self.columns[index.column]
-        except KeyError:
-            raise SpecError(f"{where}: its index's column {index.column!r} is not one of its columns") from None
+        if not isinstance(self.x, str) or self.x not in self.columns.names():
+            raise SpecError(f"{where}: x names one of its columns ({', '.join(map(repr, self.columns.names()))}), "
+                            f"not {self.x!r}")
+        column = self.columns[self.x]
+        if column.dtype not in X_TYPES:
+            raise SpecError(f"{where}: its x column {self.x!r} orders its rows, so its dtype is one of "
+                            f"{', '.join(X_TYPES)}, not {column.dtype!r} (to plot against it, a plot picks it as "
+                            "its x; a table need not)")
         if column.is_nullable:
-            raise SpecError(f"{where}: the index column {column.name!r} may not be nullable")
-        if isinstance(index, IrregularArray):
-            return  # any type, any order
-        if isinstance(index, IrregularTime):
-            allowed = ("double", "integer", "natural") if index.unit is not None else ("datetime",)
-            how = f"numbers in {index.unit}" if index.unit is not None else "date-times (give unit if it holds numbers)"
-        else:
-            allowed = ("date",) if index.unit is not None else ("calendarPeriod",)
-            how = (f"dates, each the first day of a {index.unit}" if index.unit is not None
-                   else "calendar periods (give unit if it holds dates)")
-        if column.dtype not in allowed:
-            raise SpecError(f"{where}: the index column {column.name!r} holds {how}, so its dtype is "
-                            f"{' or '.join(allowed)}, not {column.dtype!r}")
-        if isinstance(index, IrregularTime) and column.unit is not None and column.unit != index.unit:
-            raise SpecError(f"{where}: the index column {column.name!r} has unit {column.unit!r}, but the index's "
-                            f"is {index.unit!r}")
+            raise SpecError(f"{where}: its x column {self.x!r} may not be nullable: every row has a place")
+        if self.gap_over is not None:
+            parse_gap(self.gap_over, column, where)
 
-    def _check_part(self, part: Part, where: str) -> None:
+    @property
+    def x_column(self) -> Column | None:
+        """The column its rows are ordered along, or None."""
+        return None if self.x is None else self.columns[self.x]
+
+    def range_x(self, part: int) -> RangeX | None:
+        """Part `part`'s x range, exactly, or None if its x is stored or it
+        has no x."""
+        return self._ranges[part]
+
+    def gap(self) -> Any:
+        """`gap_over`, exactly: seconds for datetime, days for a calendar, a
+        number for a number column; or None."""
+        return None if self.gap_over is None else parse_gap(self.gap_over, self.x_column, "gapOver")
+
+    def _check_part(self, part: Part, where: str) -> RangeX | None:
         names = self.columns.names()
         if set(part.arrays) != set(names):
             missing = [n for n in names if n not in part.arrays]
@@ -359,46 +406,63 @@ class Table:
             raise SpecError(f"{where}: its arrays must be its table's columns" +
                             (f"; no array for {', '.join(map(repr, missing))}" if missing else "") +
                             (f"; {', '.join(map(repr, extra))} is not a column" if extra else ""))
+        resolved = None
+        for name, spec in part.arrays.items():
+            if isinstance(spec, Range):
+                if name != self.x:
+                    raise SpecError(f"{where}: arrays[{name!r}] is a range, which only the table's x column may be"
+                                    + (f" (x is {self.x!r})" if self.x is not None else " (it has no x)"))
+                resolved = resolve_range(spec, self.columns[name], where)
+            elif spec.unit is not None and self.columns[name].dtype != "datetime":
+                raise SpecError(f"{where}: arrays[{name!r}] counts {spec.unit} from {spec.origin}, so it holds "
+                                f"datetimes; its column is {self.columns[name].dtype}")
         for key in part.status or {}:
             if key not in names:
                 raise SpecError(f"{where}: status is given for {key!r}, which is not a column")
-            if key == self.index.column:
-                raise SpecError(f"{where}: the index column {key!r} has no status")
-        self.index.check_part(part.start, part.start_row, where)
+            if key == self.x:
+                raise SpecError(f"{where}: the x column {key!r} has no status: every row has a place")
         counts = {}
         for kind, key, spec in part.all_arrays():
-            if not isinstance(spec, CsvColumn) and spec.rows is not None:
+            if not isinstance(spec, Csv) and spec.rows is not None:
                 counts[f"{kind}[{key!r}]"] = spec.rows[1] - spec.rows[0]
         if part.row_count is not None:
             counts["rowCount"] = part.row_count
         if len(set(counts.values())) > 1:
             raise SpecError(f"{where}: its row counts differ: " +
                             ", ".join(f"{name} {count}" for name, count in counts.items()))
+        if not any(True for _ in part.all_arrays()) and part.row_count is None:
+            raise SpecError(f"{where}: its only array is a range, which has no rows of its own: give its rowCount")
+        return resolved
 
     def _check_order(self, where: str) -> None:
-        """Regular parts whose counts are known do not overlap (section 7.3)."""
-        if not self.index.regular:
-            return
-        last = None
+        """Range parts whose counts are known follow one another strictly,
+        and a calendarPeriod's ranges are of one kind of period (section
+        7.3). Stored x is checked when read."""
+        kinds = {r.first.kind for r in self._ranges if r is not None and r.kind == "period"}
+        if len(kinds) > 1:
+            raise SpecError(f"{where}: its x ranges are in {' and '.join(sorted(kinds))}s; a column holds one kind "
+                            "of period")
+        last, before = None, None
         for number, part in enumerate(self.parts):
             count = part.known_count()
-            if count is None:
-                last = None  # checked when read
-                continue
             if count == 0:
                 continue
-            first = self.index.place(part.start, part.start_row)
-            if last is not None and not _after(first, last):
-                raise SpecError(f"{where}: part {number} begins before the part before it ends; parts may not "
-                                "overlap, and are listed in time order")
-            last = self.index.last(first, count)
+            resolved = self._ranges[number]
+            if count is None or resolved is None:
+                last = None  # checked when read
+                continue
+            if last is not None and not resolved.key(0) > last:
+                raise SpecError(f"{where}: part {number} begins before part {before} ends; parts may not overlap, "
+                                "and are listed in order of x")
+            last, before = resolved.key(count - 1), number
 
     def array_identity(self, part: int, kind: str, name: str) -> str:
         """The identity (section 7.5) of one of its arrays, read as level 2
         reads it: `kind` "arrays" at its column's type, or "status" as
-        "integer" codes; as `Part.all_arrays()` names them. `part` is the
-        part's number. An unknown part, kind or name raises (IndexError,
-        SpecError, KeyError)."""
+        "integer" codes. `part` is the part's number. A range's is its exact
+        first value, step and the part's row count (opening a file of the
+        part for the count if it is not known). An unknown part, kind or
+        name raises (IndexError, SpecError, KeyError)."""
         if not _plain_int(part) or not 0 <= part < len(self.parts):
             raise IndexError(f"table {self.name!r} has {len(self.parts)} parts; no part {part!r}")
         if kind not in ("arrays", "status"):
@@ -406,30 +470,52 @@ class Table:
         arrays = getattr(self.parts[part], kind) or {}
         if name not in arrays:
             raise KeyError(f"table {self.name!r}, part {part} has no {kind}[{name!r}]")
+        if isinstance(arrays[name], Range):
+            return digest(self._ranges[part].identity_json(self._count(part)))
         dtype, nullable = _open_type(self, name, kind)
         return arrays[name].identity(dtype, nullable=nullable)
 
+    def _count(self, number: int) -> int:
+        """Part `number`'s row count: known, or its first file array's length."""
+        part = self.parts[number]
+        count = part.known_count()
+        if count is None:
+            kind, name, spec = next(part.all_arrays())
+            dtype, nullable = _open_type(self, name, kind)
+            with spec.open(dtype, nullable=nullable) as reader:
+                count = reader.length
+        return count
+
     def to_json(self, *, base: Any = None, self_path: Any = None) -> dict[str, Any]:
-        obj: dict[str, Any] = {"name": self.name, "index": self.index.to_json(),
-                               "columns": [c.to_json() for c in self.columns],
-                               "parts": [_part_to_json(self, part, base, self_path) for part in self.parts]}
+        obj: dict[str, Any] = {"name": self.name}
+        if self.x is not None:
+            obj["x"] = self.x
+        if self.gap_over is not None:
+            obj["gapOver"] = self.gap_over
+        obj["columns"] = [c.to_json() for c in self.columns]
+        obj["parts"] = [_part_to_json(self, part, base, self_path) for part in self.parts]
         if self.first_position is not None:
             obj["firstPosition"] = self.first_position
         return obj
 
-
-def _after(first: Any, last: Any) -> bool:
-    """Whether `first` is strictly after `last`."""
-    if hasattr(first, "seconds"):
-        return first.seconds > last.seconds
-    return first > last
+    def identity_json(self) -> dict[str, Any]:
+        """Its name, x, gapOver (exactly) and columns, as dataSha256 holds
+        them, without parts: what must match for parts to be one table's."""
+        obj: dict[str, Any] = {"name": self.name, "x": self.x}
+        gap = self.gap()
+        if gap is not None:
+            dtype = self.x_column.dtype
+            obj["gapOver"] = {"seconds" if dtype == "datetime" else "days" if dtype in CALENDAR_TYPES else
+                              "value": exact(gap)}
+        obj["columns"] = [c.identity_json() for c in self.columns]
+        return obj
 
 
 # --- sameAs: shared CSV checks (section 6.1) ----------------------------------
 
 
 def _group_key(spec: ArraySpec) -> Any:
-    if not isinstance(spec, CsvColumn):
+    if not isinstance(spec, Csv):
         return None
     return (spec.file, json.dumps(spec._identity_selection()["format"], sort_keys=True), spec.byte_range)
 
@@ -482,15 +568,14 @@ def _part_to_json(table: Table, part: Part, base: Any, self_path: Any = None) ->
                 entry["check"] = same[(kind, name)]
             out[name] = entry
         obj[kind] = out
-    for name, key in (("start", "start"), ("start_row", "startRow"), ("row_count", "rowCount")):
-        if getattr(part, name) is not None:
-            obj[key] = getattr(part, name)
+    if part.row_count is not None:
+        obj["rowCount"] = part.row_count
     return obj
 
 
 def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, confine: bool | str = False,
                     self_path: Any = None) -> Part:
-    _expect_object(obj, where, {"arrays", "status", "start", "startRow", "rowCount"})
+    _expect_object(obj, where, {"arrays", "status", "rowCount"})
     parsed: dict[tuple[str, str], ArraySpec] = {}
     pending: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
     for kind in ("arrays", "status"):
@@ -501,7 +586,11 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
             raise SpecError(f"{where}: {kind} maps column names to arrays")
         for name, entry in mapping.items():
             check = entry.get("check") if isinstance(entry, dict) else None
-            if isinstance(check, dict) and check.get("kind") == "sameAs":
+            if isinstance(entry, dict) and entry.get("kind") == "range":
+                if kind == "status":
+                    raise SpecError(f"{where}: status[{name!r}] is a range; status codes are read from a file")
+                parsed[(kind, name)] = Range.from_json(entry)
+            elif isinstance(check, dict) and check.get("kind") == "sameAs":
                 _expect_object(check, f"{where}, {kind}[{name!r}]'s sameAs", {"kind", "column", "status"})
                 pending[(kind, name)] = (entry, check)
             else:
@@ -518,7 +607,7 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
         # Checked through the array it names: confine="checked" does not hold it.
         spec = array_from_json({k: v for k, v in entry.items() if k != "check"}, base=base, self_path=self_path,
                                confine=confine is True)
-        if not isinstance(spec, CsvColumn) or not isinstance(target, CsvColumn):
+        if not isinstance(spec, Csv) or not isinstance(target, Csv):
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs shares a check between CSV columns only")
         if _group_key(spec) != _group_key(target):
             raise SpecError(f"{where}, {kind}[{name!r}]: sameAs names an array of another file, format or range")
@@ -530,19 +619,15 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
         for name in (obj.get(kind) or {}):
             spec = parsed[(kind, name)]
             key = _group_key(spec)
-            if key is None or spec.check is None:
+            if key is None or isinstance(spec, Range) or spec.check is None:
                 continue
             if (kind, name) not in pending:
                 if key in seen:
                     raise SpecError(f"{where}, {kind}[{name!r}] repeats the check of {seen[key][0]}"
                                     f"[{seen[key][1]!r}]: write it as sameAs")
                 seen[key] = (kind, name)
-    start_row = obj.get("startRow")
-    if start_row is not None and not _plain_int(start_row):
-        raise SpecError(f"{where}: startRow is a whole number from 0")
     return Part(arrays={name: parsed[("arrays", name)] for name in (obj.get("arrays") or {})},
                 status={name: parsed[("status", name)] for name in (obj.get("status") or {})} or None,
-                start=obj.get("start"), start_row=start_row,
                 row_count=_optional(obj, "rowCount", int, where))
 
 
@@ -664,14 +749,14 @@ class RecordingSpec:
         codes = obj.get("statusCodes")
         tables = []
         for entry in _required(obj, "tables", list, "recording"):
-            _expect_object(entry, "a table", {"name", "index", "columns", "parts", "firstPosition"})
+            _expect_object(entry, "a table", {"name", "x", "gapOver", "columns", "parts", "firstPosition"})
             name = _required(entry, "name", str, "table")
             where = f"table {name!r}"
             parts = [_part_from_json(p, entry, base, f"{where}, part {n}", confine, self_path)
                      for n, p in enumerate(_optional(entry, "parts", list, where) or [])]
-            tables.append(Table(name, index_from_json(entry.get("index")),
-                                [Column.from_json(c) for c in _required(entry, "columns", list, where)],
-                                parts, _optional(entry, "firstPosition", int, where)))
+            tables.append(Table(name, [Column.from_json(c) for c in _required(entry, "columns", list, where)],
+                                parts, _optional(entry, "x", str, where), _optional(entry, "gapOver", str, where),
+                                _optional(entry, "firstPosition", int, where)))
         return cls(_required(obj, "id", str, "recording"), tables, _optional(obj, "title", str, "recording"),
                    _optional(obj, "provenance", dict, "recording"),
                    None if codes is None else [StatusCode.from_json(c) for c in _required(obj, "statusCodes", list,
@@ -697,14 +782,12 @@ class RecordingSpec:
         for table in sorted(self.tables, key=lambda t: t.name):
             parts = []
             for number, part in enumerate(table.parts):
-                arrays = {name: table.array_identity(number, "arrays", name) for name in part.arrays}
-                entry: dict[str, Any] = {"first": table.index.first_json(part.start, part.start_row),
-                                         "arrays": arrays}
+                entry: dict[str, Any] = {"arrays": {name: table.array_identity(number, "arrays", name)
+                                                    for name in part.arrays}}
                 if part.status:
                     entry["status"] = {name: table.array_identity(number, "status", name) for name in part.status}
                 parts.append(entry)
-            tables.append({"name": table.name, "index": table.index.identity_json(),
-                           "columns": [c.identity_json() for c in table.columns], "parts": parts})
+            tables.append({**table.identity_json(), "parts": parts})
         obj["tables"] = tables
         return obj
 
@@ -769,7 +852,8 @@ class RecordingSpec:
         """The same spec with `change` applied to every array."""
         tables = []
         for table in self.tables:
-            parts = [replace(part, arrays={n: change(a) for n, a in part.arrays.items()},
+            parts = [replace(part, arrays={n: change(a) if isinstance(a, ArraySpec) else a
+                                           for n, a in part.arrays.items()},
                              status={n: change(a) for n, a in part.status.items()} if part.status else None)
                      for part in table.parts]
             tables.append(replace(table, parts=parts))
@@ -786,7 +870,7 @@ class RecordingSpec:
             for part in table["parts"]:
                 for kind in ("arrays", "status"):
                     for entry in part.get(kind, {}).values():
-                        del entry["file"]
+                        entry.pop("file", None)  # a range has none
         return obj
 
     def content_sha256(self) -> str:
@@ -811,7 +895,7 @@ class RecordingSpec:
 
     def renamed(self, names: Mapping[str, str]) -> "RecordingSpec":
         """The same spec with columns renamed everywhere: columns, arrays,
-        status and index columns."""
+        status and x."""
         existing = {c.name for t in self.tables for c in t.columns}
         unknown = [old for old in names if old not in existing]
         if unknown:
@@ -822,14 +906,11 @@ class RecordingSpec:
 
         tables = []
         for table in self.tables:
-            index = table.index
-            if index.column is not None:
-                index = replace(index, column=new(index.column))
             parts = [replace(part, arrays={new(k): v for k, v in part.arrays.items()},
                              status={new(k): v for k, v in part.status.items()} if part.status else None)
                      for part in table.parts]
-            tables.append(replace(table, index=index, columns=[replace(c, name=new(c.name)) for c in table.columns],
-                                  parts=parts))
+            tables.append(replace(table, x=None if table.x is None else new(table.x),
+                                  columns=[replace(c, name=new(c.name)) for c in table.columns], parts=parts))
         return replace(self, tables=tables)
 
     def checked(self) -> "RecordingSpec":
@@ -853,15 +934,15 @@ class RecordingSpec:
                 # at that type checks, without reading values. A CSV's cells are
                 # text, checked as they are read.
                 for (kind, name), spec in done.items():
-                    if not isinstance(spec, CsvColumn):
+                    if not isinstance(spec, Csv):
                         dtype, nullable = _open_type(table, name, kind)
                         with spec.open(dtype, nullable=nullable):
                             pass
-                count = _count_of(done, f"table {table.name!r}, part {number}")
+                count = _count_of(done, f"table {table.name!r}, part {number}") if done else part.row_count
                 if part.row_count is not None and part.row_count != count:
                     raise SourceChangedError(f"table {table.name!r}, part {number} has {count} rows, not the "
                                              f"{part.row_count} its rowCount says")
-                parts.append(replace(part, arrays={n: done[("arrays", n)] for n in part.arrays},
+                parts.append(replace(part, arrays={n: done.get(("arrays", n), a) for n, a in part.arrays.items()},
                                      status={n: done[("status", n)] for n in part.status} if part.status else None,
                                      row_count=count))
             tables.append(replace(table, parts=parts))
@@ -869,8 +950,8 @@ class RecordingSpec:
 
     def verify(self, progress: Callable[[int, int], None] | None = None) -> None:
         """Reads every block of every array and checks it, and every value
-        as reading does (types, categories, status codes, the order of
-        times), raising on the first mismatch: so an edit is found before
+        as reading does (types, categories, status codes, the order of x),
+        raising on the first mismatch: so an edit is found before
         anything is drawn. Every array needs block checks. `progress(done,
         total)` is called as it goes, in rows read, each array's counted:
         a part of 10 rows and 3 arrays is 30."""
@@ -883,7 +964,7 @@ class RecordingSpec:
                         raise SpecError(f"verify() reads block checks: table {table.name!r}, part {number}, "
                                         f"{kind}[{name!r}] has none; use spec.checked()")
         with Recording(self) as recording:
-            # Every part's count, and regular parts checked not to overlap.
+            # Every part's count, and range parts checked not to overlap.
             parts = [(table, [(p.number, p.row_count) for p in table.parts()]) for table in recording.tables]
         total = sum(count * len(list(table.table.parts[number].all_arrays()))
                     for table, found in parts for number, count in found)
@@ -929,7 +1010,7 @@ def _count_of(arrays: Mapping[tuple[str, str], ArraySpec], where: str) -> int:
     """Rows of checked arrays, which must agree."""
     counts = {}
     for (kind, name), spec in arrays.items():
-        if isinstance(spec, CsvColumn):
+        if isinstance(spec, Csv):
             with spec.open() as reader:
                 counts[f"{kind}[{name!r}]"] = reader.length
         else:

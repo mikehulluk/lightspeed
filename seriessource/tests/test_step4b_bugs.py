@@ -14,11 +14,10 @@ from seriessource import templates as templates_module
 B = ss.BLOCK_ROWS
 
 
-def _template(folder, array, glob, updates, index=None, columns=None, drop=None):
+def _template(folder, array, glob, updates, x=None, columns=None, drop=None):
     return ss.RecordingSpecTemplate(
         files=ss.Glob(str(folder / glob)), updates=updates, drop=drop, id="rig",
-        tables=[ss.TableTemplate("t", index or ss.RegularInt(), columns or [ss.Column("v", "double")],
-                                 ss.Part(arrays=array))])
+        tables=[ss.TableTemplate("t", columns or [ss.Column("v", "double")], ss.Part(arrays=array), x=x)])
 
 
 # --- A1: earlier .npy and HDF5 files that grew are noticed ------------------------
@@ -60,7 +59,7 @@ def test_npy_files_that_did_not_grow_pass(tmp_path):
 
 
 def _raw_spec(path, **selection):
-    return ss.RecordingSpec("r", [ss.Table("t", ss.RegularInt(), [ss.Column("x", "double")],
+    return ss.RecordingSpec("r", [ss.Table("t", [ss.Column("x", "double")],
                                            [ss.Part({"x": ss.Raw(path, "<f4", **selection)})])]).checked()
 
 
@@ -89,9 +88,9 @@ def test_after_takes_a_left_out_offset_as_its_default(tmp_path):
 def test_follow_when_the_only_dropped_file_was_empty(tmp_path):
     (tmp_path / "run-1.csv").write_text("t,v\n")             # only its header
     (tmp_path / "run-2.csv").write_text("t,v\n1,10\n2,20\n")
-    template = _template(tmp_path, {"t": ss.CsvColumn(ss.FILE, "t"), "v": ss.CsvColumn(ss.FILE, "v")},
-                         "run-*.csv", "append", drop="oldest", index=ss.IrregularTime("t", unit="s"),
-                         columns=[ss.Column("t", "double"), ss.Column("v", "double")])
+    template = _template(tmp_path, {"t": ss.Csv(ss.FILE, "t"), "v": ss.Csv(ss.FILE, "v")},
+                         "run-*.csv", "append", drop="oldest", x="t",
+                         columns=[ss.Column("t", "double", unit="s"), ss.Column("v", "double")])
     state = tmp_path / "out.ssfollow"
     with template.follow(state) as new:
         assert new.from_scratch
@@ -111,7 +110,7 @@ def test_unreadable_csv_in_a_scan_is_a_seriessource_error(tmp_path):
     path.chmod(0)
     try:
         with pytest.raises(ss.SourceMissingError):
-            _template(tmp_path, {"v": ss.CsvColumn(ss.FILE, "v")}, "run-*.csv", "append").scan()
+            _template(tmp_path, {"v": ss.Csv(ss.FILE, "v")}, "run-*.csv", "append").scan()
     finally:
         path.chmod(0o644)
 
@@ -126,11 +125,11 @@ def test_file_gone_between_walk_and_stat(tmp_path, monkeypatch):
 @pytest.mark.parametrize("file", [ss.Url("https://example.com/run-1.csv", "0" * 64, 10), ss.SELF])
 def test_since_naming_a_url_or_self(tmp_path, file):
     (tmp_path / "run-1.csv").write_text("v\n1\n")
-    template = _template(tmp_path, {"v": ss.CsvColumn(ss.FILE, "v")}, "run-*.csv", "append")
+    template = _template(tmp_path, {"v": ss.Csv(ss.FILE, "v")}, "run-*.csv", "append")
     scanned = template.scan()
     part = scanned.tables[0].parts[0]
-    bad = ss.RecordingSpec("rig", [ss.Table("t", ss.RegularInt(), [ss.Column("v", "double")],
-                                            [ss.Part({"v": ss.CsvColumn(file, "v")})])])
+    bad = ss.RecordingSpec("rig", [ss.Table("t", [ss.Column("v", "double")],
+                                            [ss.Part({"v": ss.Csv(file, "v")})])])
     with pytest.raises(ss.SpecError, match="not scanned from this template"):
         template.scan(since=bad)
     assert part.arrays["v"].file.path.endswith("run-1.csv")
@@ -148,7 +147,7 @@ def test_from_hdf5_without_h5py_is_a_seriessource_error(tmp_path, monkeypatch):
 
 
 def _small(**kwargs):
-    return ss.RecordingSpec(kwargs.pop("id", "r"), [ss.Table("t", ss.RegularInt(), [ss.Column("x", "double")])],
+    return ss.RecordingSpec(kwargs.pop("id", "r"), [ss.Table("t", [ss.Column("x", "double")])],
                             **kwargs)
 
 
@@ -167,7 +166,7 @@ def test_lone_surrogates_in_names_are_refused(tmp_path):
     with pytest.raises(ss.SpecError):
         ss.StatusCode(0, "valid", label="\udfff")
     with pytest.raises(ss.SpecError):
-        ss.CsvColumn(tmp_path / "x.csv", "\ud800")
+        ss.Csv(tmp_path / "x.csv", "\ud800")
     with pytest.raises(ss.SpecError):
         ss.Hdf5(tmp_path / "x.h5", "/x", field="\ud800")
 
@@ -193,10 +192,10 @@ def test_headerless_field_count_from_the_files_first_record(tmp_path):
     path = tmp_path / "x.csv"
     path.write_text("1,2\n" * B + "3,4,5\n" * 10)            # block 1 has another number of cells
     fmt = ss.CsvFormat(header=False)
-    full = ss.CsvColumn(path, column_number=0, format=fmt).checked()
+    full = ss.Csv(path, column_number=0, format=fmt).checked()
     check = full.check
     start = check.blocks[0].end
-    increment = ss.CsvColumn(path, column_number=0, format=fmt, byte_range=(start, full.byte_range[1]),
+    increment = ss.Csv(path, column_number=0, format=fmt, byte_range=(start, full.byte_range[1]),
                              check=ss.CsvCheck(1, start, check.header, check.blocks[1:]))
     for spec, rows in ((full, (B, B + 10)), (increment, (0, 10))):
         with spec.open("double") as reader:
@@ -213,8 +212,8 @@ def test_none_takes_up_a_corrected_unit_and_title(tmp_path):
     def template(unit, title):
         return ss.RecordingSpecTemplate(
             files=ss.Glob(str(tmp_path / "run-*.csv")), id="rig", title=title,
-            tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column("v", "double", unit=unit)],
-                                     ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v")}))])
+            tables=[ss.TableTemplate("t", [ss.Column("v", "double", unit=unit)],
+                                     ss.Part(arrays={"v": ss.Csv(ss.FILE, "v")}))])
 
     first = template("N", "old").scan()
     again = template("kN", "new").scan(since=first)
@@ -222,35 +221,28 @@ def test_none_takes_up_a_corrected_unit_and_title(tmp_path):
     assert again.tables[0].parts == first.tables[0].parts
 
 
-# --- A8: indexes write no defaults they filled in -----------------------------------
+# --- A8: ranges write no defaults -------------------------------------------------------
 
 
-def test_regular_number_indexes_write_only_what_was_set():
-    assert ss.RegularInt().to_json() == {"kind": "regularInt"}
-    assert ss.RegularFloat(step="0.5").to_json() == {"kind": "regularFloat", "step": "0.5"}
-    assert ss.RegularInt(start=0, step=1).to_json() == {"kind": "regularInt", "start": 0, "step": 1}
+def test_a_range_writes_start_row_only_when_set():
+    assert ss.Range("0", "1").to_json() == {"kind": "range", "start": "0", "step": "1"}
+    assert ss.Range("0", "1", start_row=0) == ss.Range("0", "1")
+    assert ss.Range(0, 0.5).to_json() == {"kind": "range", "start": "0", "step": "0.5"}
+    assert ss.Range("0", "1", start_row=4).to_json()["startRow"] == 4
 
 
-def test_left_out_and_default_indexes_have_one_identity(tmp_path):
+def test_equal_ranges_have_one_identity(tmp_path):
     np.save(tmp_path / "x.npy", np.arange(3.0))
 
-    def spec(index):
-        return ss.RecordingSpec("r", [ss.Table("t", index, [ss.Column("x", "double")],
-                                               [ss.Part({"x": ss.Npy(tmp_path / "x.npy")})])]).checked()
+    def spec(x):
+        return ss.RecordingSpec("r", [ss.Table("t", [ss.Column("n", "integer"), ss.Column("x", "double")],
+                                               [ss.Part({"n": x, "x": ss.Npy(tmp_path / "x.npy")})], x="n")]).checked()
 
-    assert spec(ss.RegularInt()).identity() == spec(ss.RegularInt(start=0, step=1)).identity()
-    assert spec(ss.RegularFloat(step="1")).identity() == spec(ss.RegularFloat(start="0", step="1")).identity()
-
-    def template(index):
-        return ss.RecordingSpecTemplate(ss.Glob(str(tmp_path / "*.npy")), [ss.TableTemplate(
-            "t", index, [ss.Column("x", "double")], ss.Part({"x": ss.Npy(ss.FILE)}))], id="r")
-
-    assert template(ss.RegularInt()).identity() == template(ss.RegularInt(start=0, step=1)).identity()
-    assert template(ss.RegularFloat(step="1")).identity() == template(ss.RegularFloat(start="0", step="1")).identity()
-    with ss.RecordingSpec("r", [ss.Table("t", ss.RegularInt(step=2), [ss.Column("x", "double")],
-                                         [ss.Part({"x": ss.Npy(tmp_path / "x.npy")})])]).open() as recording:
-        index = next(recording.table("t").parts()).index
-        assert (index.first, index.step) == (0, 2)
+    assert spec(ss.Range("0", "1")).identity() == spec(ss.Range(0, 1, start_row=0)).identity()
+    assert spec(ss.Range("2", "2")).identity() == spec(ss.Range("0", "2", start_row=1)).identity()
+    with spec(ss.Range("0", "2")).open() as recording:
+        x = next(recording.table("t").parts()).x
+        assert (x.start, x.step) == (0, 2) and x.read_range(0, 3).tolist() == [0, 2, 4]
 
 
 # --- A9: level 1 refuses HDF5 enums ---------------------------------------------------
@@ -271,5 +263,5 @@ def test_level_one_refuses_an_hdf5_enum(tmp_path):
 def test_incomplete_header_message_in_every_mode(tmp_path, updates):
     (tmp_path / "run-1.csv").write_text("v")
     with pytest.raises(ss.SourceChangedError) as raised:
-        _template(tmp_path, {"v": ss.CsvColumn(ss.FILE, "v")}, "run-*.csv", updates).scan()
+        _template(tmp_path, {"v": ss.Csv(ss.FILE, "v")}, "run-*.csv", updates).scan()
     assert "newer file" not in str(raised.value) and "read as finished" in str(raised.value)

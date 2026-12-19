@@ -23,7 +23,7 @@ def _doc(file, check=None):
     if check is not None:
         array.update(check)
     return {"seriessource": 1, "kind": "recording", "id": "r",
-            "tables": [{"name": "t", "index": {"kind": "regularInt"}, "columns": [{"name": "x", "dtype": "double"}],
+            "tables": [{"name": "t", "columns": [{"name": "x", "dtype": "double"}],
                         "parts": [{"arrays": {"x": array}}]}]}
 
 
@@ -88,7 +88,7 @@ def test_confine_checked_lets_checked_arrays_name_any_file(tmp_path):
     (tmp_path / "docs").mkdir()
     csv = tmp_path / "data" / "x.csv"
     csv.write_text("x\n1\n2\n")
-    checked = ss.CsvColumn(csv, "x").checked().to_json()
+    checked = ss.Csv(csv, "x").checked().to_json()
     check = {"bytes": checked["bytes"], "check": checked["check"]}
     doc = _write(tmp_path / "docs" / "r.ssrec", _doc({"kind": "path", "path": "../data/x.csv"}, check))
     assert _read(ss.load(doc, confine="checked")).tolist() == [1.0, 2.0]
@@ -112,7 +112,7 @@ def _template_doc(glob, pattern=None):
         arrays["y"] = {"kind": "csv", "file": {"kind": "pattern", "pattern": pattern}, "column": "x"}
         columns.append({"name": "y", "dtype": "double"})
     return {"seriessource": 1, "kind": "template", "files": {"kind": "glob", "glob": glob}, "id": "rig",
-            "tables": [{"name": "t", "index": {"kind": "regularInt"}, "columns": columns,
+            "tables": [{"name": "t", "columns": columns,
                         "part": {"arrays": arrays}}]}
 
 
@@ -139,15 +139,14 @@ def test_confined_template(tmp_path):
 @pytest.mark.parametrize("bad", ["", ".", "..", "-x", "_x", ".x", "a b", "a/b", "é", "a\n", "x'y"])
 def test_ids_are_refused(bad, tmp_path):
     with pytest.raises(ss.SpecError, match="id"):
-        ss.RecordingSpec(bad, [ss.Table("t", ss.NoIndex(), [ss.Column("x", "double")])])
+        ss.RecordingSpec(bad, [ss.Table("t", [ss.Column("x", "double")])])
     with pytest.raises(ss.SpecError, match="id"):
-        ss.RecordingSpecTemplate(ss.Glob(str(tmp_path / "*.csv")), [ss.TableTemplate(
-            "t", ss.NoIndex(), [ss.Column("x", "double")], ss.Part({"x": ss.CsvColumn(ss.FILE, "x")}))], id=bad)
+        ss.RecordingSpecTemplate(ss.Glob(str(tmp_path / "*.csv")), [ss.TableTemplate("t", [ss.Column("x", "double")], ss.Part({"x": ss.Csv(ss.FILE, "x")}))], id=bad)
 
 
 @pytest.mark.parametrize("good", ["r", "Rig-2", "trial_07.a", "0", "a..b"])
 def test_ids_allowed(good):
-    assert ss.RecordingSpec(good, [ss.Table("t", ss.NoIndex(), [ss.Column("x", "double")])]).id == good
+    assert ss.RecordingSpec(good, [ss.Table("t", [ss.Column("x", "double")])]).id == good
 
 
 def test_helpers_make_a_valid_default_id(tmp_path):
@@ -196,31 +195,48 @@ def test_css_colour_names_are_148():
 # --- C4: joins_previous ----------------------------------------------------------------
 
 
-def _joins(tmp_path, index, parts, columns=None):
+def _joins(tmp_path, xs, x_column=None, gap_over=None, t=None):
+    """joins_previous of parts of x (a Range each, or None for stored `t`)."""
     np.save(tmp_path / "x.npy", np.arange(3.0))
-    np.save(tmp_path / "t.npy", np.arange(3.0))
-    columns = columns or [ss.Column("x", "double")]
-    arrays = {c.name: ss.Npy(tmp_path / f"{c.name}.npy") for c in columns}
-    spec = ss.RecordingSpec("r", [ss.Table("t", index, columns,
-                                           [ss.Part(arrays, start=s, start_row=r) for s, r in parts])])
+    columns = [ss.Column("x", "double")]
+    parts = []
+    for n, x in enumerate(xs):
+        arrays = {"x": ss.Npy(tmp_path / "x.npy")}
+        if x_column is not None:
+            if x is None:
+                np.save(tmp_path / f"t{n}.npy", np.asarray(t[n], dtype=float))
+                x = ss.Npy(tmp_path / f"t{n}.npy")
+            arrays["t"] = x
+        parts.append(ss.Part(arrays))
+    if x_column is not None:
+        columns.insert(0, x_column)
+    spec = ss.RecordingSpec("r", [ss.Table("t", columns, parts, x="t" if x_column else None, gap_over=gap_over)])
     with spec.open() as recording:
         return [p.joins_previous for p in recording.table("t").parts()]
 
 
-def test_joins_previous_regular(tmp_path):
-    index = ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 s")
-    assert _joins(tmp_path, index, [(None, None), (None, 3), (None, 7), ("2026-12-18T09:00:10Z", None)]) == \
+def test_joins_previous_ranges(tmp_path):
+    clock, start = ss.Column("t", "datetime"), "2026-12-18T09:00:00Z"
+    assert _joins(tmp_path, [ss.Range(start, "1 s"), ss.Range(start, "1 s", start_row=3),
+                             ss.Range(start, "1 s", start_row=7), ss.Range("2026-12-18T09:00:10Z", "1 s")], clock) == \
         [False, True, False, True]
-    assert _joins(tmp_path, ss.RegularInt(step=2), [(None, None), (None, 3), (None, 6)]) == [False, True, True]
+    # Continuing exactly is the same step too.
+    assert _joins(tmp_path, [ss.Range(start, "1 s"), ss.Range("2026-12-18T09:00:03Z", "2 s")], clock) == [False, False]
+    assert _joins(tmp_path, [ss.Range("0", "2"), ss.Range("0", "2", start_row=3), ss.Range("0", "2", start_row=6)],
+                  ss.Column("t", "integer")) == [False, True, True]
+    # With gapOver, a part joins when its first x is within it of the last x before.
+    assert _joins(tmp_path, [ss.Range(start, "1 s"), ss.Range("2026-12-18T09:00:04.5Z", "1.5 s"),
+                             ss.Range("2026-12-18T09:00:30Z", "1 s")], clock, gap_over="3 s") == [False, True, False]
 
 
-def test_joins_previous_irregular(tmp_path):
-    columns = [ss.Column("t", "double"), ss.Column("x", "double")]
-    numbers = ss.IrregularTime("t", unit="s")
-    assert _joins(tmp_path, numbers, [(None, None), ("0 s", None), ("10 s", None), ("10 s", None)], columns) == \
-        [False, True, False, True]
-    assert _joins(tmp_path, ss.IrregularArray("t"), [(None, None)] * 3, columns) == [False, True, True]
-    assert _joins(tmp_path, ss.NoIndex(), [(None, None)] * 2) == [False, True]
+def test_joins_previous_stored(tmp_path):
+    seconds = ss.Column("t", "double", unit="s")
+    assert _joins(tmp_path, [None] * 3, seconds, t=[[0, 1, 2], [2, 3, 4], [10, 11, 12]]) == [False, True, True]
+    assert _joins(tmp_path, [None] * 3, seconds, gap_over="5", t=[[0, 1, 2], [2, 3, 4], [10, 11, 12]]) == \
+        [False, True, False]
+    assert _joins(tmp_path, [ss.Range("0", "1"), None, ss.Range("4", "1")], seconds, t=[None, [3, 3, 3]]) == \
+        [False, True, False]   # stored joins; a range after stored x does not, without gapOver
+    assert _joins(tmp_path, [None, None]) == [False, True]   # no x: rows only
 
 
 # --- C5: verify -----------------------------------------------------------------------
@@ -242,7 +258,7 @@ def test_verify_reads_every_block(tmp_path):
 def test_verify_checks_values_too(tmp_path):
     path = tmp_path / "x.csv"
     path.write_text("t,x\n0,1\n2,1\n1,1\n")
-    spec = ss.from_csv(path, time="t", unit="s").checked()
+    spec = ss.from_csv(path, x="t", units={"t": "s"}).checked()
     with pytest.raises(ss.SourceChangedError, match="decrease"):
         spec.verify()
 
@@ -265,8 +281,8 @@ def test_content_sha256_leaves_out_where_files_are(tmp_path):
     assert spec.content_sha256() == moved.content_sha256()
     data = (tmp_path / "y.csv").read_bytes()
     url = ss.Url("https://example.com/x.csv", hashlib.sha256(data).hexdigest(), len(data))
-    remote = ss.RecordingSpec("r", [ss.Table("t", ss.NoIndex(), spec.tables[0].columns, [ss.Part(
-        {"x": ss.CsvColumn(url, "x", byte_range=a.byte_range, check=a.check)}, row_count=2)
+    remote = ss.RecordingSpec("r", [ss.Table("t", spec.tables[0].columns, [ss.Part(
+        {"x": ss.Csv(url, "x", byte_range=a.byte_range, check=a.check)}, row_count=2)
         for a in [spec.tables[0].parts[0].arrays["x"]]])])
     assert remote.content_sha256() == spec.content_sha256()
     # Anything else it says counts: a unit, a title, a signature does not.

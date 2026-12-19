@@ -16,11 +16,12 @@ from pathlib import Path
 import seriessource as ss
 
 
-def template(unit, step="1 s"):
+def template(unit, step=1):
     return ss.RecordingSpecTemplate(
         files=ss.Glob("logs/run-*.csv"), updates="append", id="rig", title="Rig",
-        tables=[ss.TableTemplate("t", index=ss.RegularTime(step=step), columns=[ss.Column("v", "double", unit=unit)],
-                                 part=ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v")}))])
+        tables=[ss.TableTemplate("t", x="time",
+                                 columns=[ss.Column("time", "double", unit="s"), ss.Column("v", "double", unit=unit)],
+                                 part=ss.Part(arrays={"time": ss.Range(0, step), "v": ss.Csv(ss.FILE, "v")}))])
 
 
 with tempfile.TemporaryDirectory() as folder:
@@ -32,4 +33,4 @@ with tempfile.TemporaryDirectory() as folder:
     print(type(loaded).__name__)                         # RecordingSpecTemplate
 
     print(template("N").identity() == template("kN").identity())               # True: units are labels
-    print(template("N").identity() == template("N", step="2 s").identity())    # False: times change
+    print(template("N").identity() == template("N", step=2).identity())    # False: times change

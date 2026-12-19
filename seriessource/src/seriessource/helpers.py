@@ -9,24 +9,25 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
+from fractions import Fraction
 from typing import Any, Iterable, Mapping
 
 import numpy as np
 
 from .arrays import ArraySpec, Hdf5, Npy, Raw, _h5py, _os_error
-from .csvarrays import CsvColumn, CsvFormat, read_header
+from .csvarrays import Csv, CsvFormat, read_header
 from .errors import SpecError
 from .recordings import VALID_INVALID, Column, Part, RecordingSpec, StatusCode, Table
-from .timeindex import (
-    PERIODS,
+from .ranges import (
+    CALENDAR_TYPES,
     SECONDS,
-    Index,
-    IrregularCalendar,
-    IrregularTime,
-    NoIndex,
-    RegularCalendar,
-    RegularTime,
+    Range,
+    _MOMENT,
+    _duration_seconds,
+    _moment_seconds,
     parse_calendar_step,
+    parse_duration,
 )
 
 
@@ -44,54 +45,58 @@ def _numpy_type(dtype: np.dtype, where: str) -> str:
                     "boolean array")
 
 
-def _index(*, step: str | None, start: Any, time: str | None, unit: str | None, time_zone: str | None,
-           time_type: str | None) -> Index:
-    if step is not None and time is not None:
-        raise SpecError("give step= (evenly spaced rows) or time= (a column of times), not both")
-    calendar = False
-    if step is not None:
+def _range_x(step: Any, start: Any, time_zone: str | None, names: list[str]) -> tuple[Column, Range]:
+    """The x column a helper adds for evenly spaced rows, and its range: a
+    calendar step ("1 day", "1 month") gives a column of dates (days) or
+    periods named by the period, `start` its first; a duration gives
+    `time`, datetimes from a moment `start`, or else the elapsed time in
+    `start`'s unit (default "0 s") as numbers."""
+    if isinstance(step, str):
         try:
-            parse_calendar_step(step, "step")
-            calendar = True
+            count, kind = parse_calendar_step(step, "step")
         except SpecError:
-            pass
-    if time_zone is not None and not (calendar or time_type in ("date", "calendarPeriod")):
-        raise SpecError("time_zone= says where a calendar day begins: give it with a calendar step (\"1 day\") or a "
-                        "column of dates or periods")
-    if step is not None:
-        if unit is not None:
-            raise SpecError("unit= is the unit of a time column's numbers; with step= the step carries its unit")
-        if calendar:
+            kind = None
+        if kind is not None:
             if start is None:
-                raise SpecError("a calendar step needs start=, the first period (such as \"2024-03-30\")")
-            return RegularCalendar(start=start, step=step, time_zone=time_zone)
-        return RegularTime(start=start, step=step)
-    if time is not None:
-        if time_type == "datetime":
-            if unit is not None or start is not None:
-                raise SpecError(f"the time column {time!r} holds date-times, so it takes no unit= or start=")
-            return IrregularTime(column=time)
-        if time_type in ("double", "integer", "natural"):
-            if unit not in SECONDS:
-                raise SpecError(f"the time column {time!r} holds numbers: give unit=, one of {', '.join(SECONDS)}")
-            return IrregularTime(column=time, unit=unit, start=start)
-        if time_type in ("date", "calendarPeriod"):
-            if start is not None:
-                raise SpecError(f"the time column {time!r} holds calendar periods, so it takes no start=")
-            if time_type == "date" and unit not in PERIODS:
-                raise SpecError(f"the time column {time!r} holds dates: give unit=, the period each begins "
-                                f"({', '.join(PERIODS)})")
-            return IrregularCalendar(column=time, unit=unit if time_type == "date" else None, time_zone=time_zone)
-        raise SpecError(f"the time column {time!r} is {time_type}, which holds no times")
-    if start is not None or unit is not None:
-        raise SpecError("start= and unit= go with step= or time=")
-    return NoIndex()
+                raise SpecError(f"a calendar step ({step!r}) needs a start: the first period, such as \"2024-03-30\"")
+            column = Column(kind, "date" if kind == "day" else "calendarPeriod", time_zone=time_zone)
+            return _named(column, names), Range(start, step)
+    if time_zone is not None:
+        raise SpecError("time_zone says where a calendar day begins: give it with a calendar step (\"1 day\") or a "
+                        "calendar x column")
+    if _duration_seconds(step, "step") is None:
+        try:
+            parse_duration(step, "step")
+        except SpecError:
+            raise SpecError(f"step is a duration (\"1 ms\", a timedelta) or a calendar step (\"1 day\"), not {step!r}; "
+                            "for a range of other numbers, build the table with ss.Range") from None
+    if _moment_seconds(start, "start") is not None or (isinstance(start, str) and _MOMENT.match(start)):
+        return _named(Column("time", "datetime"), names), Range(start, step)
+    seconds = _duration_seconds(step, "step")
+    seconds = parse_duration(step, "step") if seconds is None else seconds
+    elapsed = _duration_seconds(start, "start")
+    unit = "s"
+    if elapsed is None:
+        text = "0 s" if start is None else start
+        if not isinstance(text, str) or re.match(r"^\d{4}-", text):
+            raise SpecError(f"start is a moment (\"2026-12-18T09:00:00Z\") or an elapsed time (\"0 s\"), not {start!r}")
+        elapsed, unit = parse_duration(text, "start"), text.split(" ")[1]
+    return (_named(Column("time", "double", unit=unit), names),
+            Range(Fraction(elapsed) / SECONDS[unit], Fraction(seconds) / SECONDS[unit]))
+
+
+def _named(column: Column, names: list[str]) -> Column:
+    if column.name in names:
+        raise SpecError(f"the x column a step adds is called {column.name!r}, and the file already has a column "
+                        f"called {column.name!r}: leave it out, or rename it (a map of names, or columns=)")
+    return column
 
 
 def _build(source: str, found: list[tuple[str, ArraySpec, str]], status_found: Mapping[str, ArraySpec], *,
-           id: str | None, step: str | None, start: Any, time: str | None, unit: str | None,
-           time_zone: str | None, types: Mapping[str, str] | None, units: Mapping[str, str] | None,
-           categories: Mapping[str, Mapping[int, str]] | None, codes: Iterable[StatusCode] | None) -> RecordingSpec:
+           id: str | None, x: str | None, step: Any, start: Any, origin: Any, time_zone: str | None,
+           types: Mapping[str, str] | None, units: Mapping[str, str] | None,
+           categories: Mapping[str, Mapping[int, str]] | None, codes: Iterable[StatusCode] | None,
+           step_names: tuple[str, str] = ("step", "start")) -> RecordingSpec:
     names = [name for name, _, _ in found]
     for what, mapping in (("types", types), ("units", units), ("categories", categories),
                           ("status", status_found)):
@@ -99,22 +104,45 @@ def _build(source: str, found: list[tuple[str, ArraySpec, str]], status_found: M
         if unknown:
             raise SpecError(f"{what}= names {', '.join(map(repr, unknown))}, which is not a column of {source}; its "
                             f"columns are {', '.join(map(repr, names))}")
-    if time is not None and time not in names:
-        raise SpecError(f"time= names {time!r}, which is not a column of {source}; its columns are "
+    if x is not None and step is not None:
+        raise SpecError(f"give x= (a column of x values) or {step_names[0]}= (evenly spaced rows), not both")
+    if x is not None and x not in names:
+        raise SpecError(f"x= names {x!r}, which is not a column of {source}; its columns are "
                         f"{', '.join(map(repr, names))}")
+    if step is None and start is not None:
+        raise SpecError(f"{step_names[1]}= is the first x of evenly spaced rows: give it with {step_names[0]}=")
+    if origin is not None and x is None:
+        raise SpecError("origin= is the moment an x column of numbers counts from: give it with x=")
     dtypes = {name: (types or {}).get(name, inferred) for name, _, inferred in found}
     for name in categories or {}:
         dtypes[name] = "category"
-    columns = [Column(name, dtypes[name], unit=(units or {}).get(name),
-                      categories=(categories or {}).get(name)) for name in names]
-    index = _index(step=step, start=start, time=time, unit=unit, time_zone=time_zone,
-                   time_type=dtypes.get(time) if time is not None else None)
-    part = Part(arrays={name: spec for name, spec, _ in found}, status=dict(status_found) or None)
+    arrays = {name: spec for name, spec, _ in found}
+    if origin is not None:
+        unit = (units or {}).get(x)
+        if unit not in SECONDS:
+            raise SpecError(f"origin= makes the x column {x!r} datetimes counted in its unit from a moment: give its "
+                            f"unit in units= ({', '.join(SECONDS)}), not {unit!r}")
+        arrays[x] = replace(arrays[x], unit=unit, origin=origin)
+        dtypes[x] = "datetime"
+    if x is not None and time_zone is not None and dtypes[x] not in CALENDAR_TYPES:
+        raise SpecError(f"time_zone says where a calendar day begins: the x column {x!r} is {dtypes[x]}; give it "
+                        "types={...: \"date\"} or \"calendarPeriod\"")
+    columns = [Column(name, dtypes[name], unit=None if name == x and origin is not None else (units or {}).get(name),
+                      categories=(categories or {}).get(name),
+                      time_zone=time_zone if name == x else None) for name in names]
+    if step is not None:
+        column, made = _range_x(step, start, time_zone, names)
+        columns.insert(0, column)
+        arrays = {column.name: made, **arrays}
+        x = column.name
+    elif time_zone is not None and x is None:
+        raise SpecError("time_zone says where a calendar day begins: give it with a calendar x")
+    part = Part(arrays=arrays, status=dict(status_found) or None)
     if codes is not None and not status_found:
         raise SpecError("codes= says what status codes mean: give it with status=")
     status_codes = (tuple(codes) if codes is not None else VALID_INVALID) if status_found else None
-    return RecordingSpec(id=_default_id(source) if id is None else id, tables=[Table("t", index, columns, [part])],
-                         status_codes=status_codes)
+    return RecordingSpec(id=_default_id(source) if id is None else id,
+                         tables=[Table("t", columns, [part], x=x)], status_codes=status_codes)
 
 
 def _default_id(source: str) -> str:
@@ -125,18 +153,18 @@ def _default_id(source: str) -> str:
     return made or "recording"
 
 
-_COMMON = ("step", "start", "time", "unit", "time_zone", "types", "units", "categories", "codes", "id")
-
-
 def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapping[str, str], *,
-              status: Mapping[str, str] | None = None, step: str | None = None, start: Any = None,
-              time: str | None = None, unit: str | None = None, time_zone: str | None = None,
+              status: Mapping[str, str] | None = None, step: Any = None, start: Any = None,
+              x: str | None = None, origin: Any = None, time_zone: str | None = None,
               types: Mapping[str, str] | None = None, units: Mapping[str, str] | None = None,
               categories: Mapping[str, Mapping[int, str]] | None = None, codes: Iterable[StatusCode] | None = None,
               id: str | None = None) -> RecordingSpec:
     """A spec of HDF5 datasets, one column each, named by their last name
     (`/force` is `force`), or by the keys of a map {"x": "/a/x"}. `status`
-    maps a column to the dataset of its status codes."""
+    maps a column to the dataset of its status codes. x is a column (`x=`,
+    numbers counted from `origin=` in its unit are datetimes), or evenly
+    spaced rows (`step=`, `start=`: an x column `time`, or a calendar's
+    `day`, `month`...), or none."""
     h5py = _h5py()
     path = os.path.abspath(os.fspath(path))
     if isinstance(datasets, str):
@@ -176,14 +204,15 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
             if handle[dataset].dtype.kind not in "iu":
                 raise SpecError(f"{path}{dataset} holds {handle[dataset].dtype} values; status codes are integers")
     status_found = {column: Hdf5(path, dataset) for column, dataset in (status or {}).items()}
-    return _build(path, found, status_found, id=id, step=step, start=start, time=time, unit=unit,
+    return _build(path, found, status_found, id=id, x=x, step=step, start=start, origin=origin,
                   time_zone=time_zone, types=types, units=units, categories=categories, codes=codes)
 
 
-def from_npy(path: str | os.PathLike[str], *, step: str | None = None, start: Any = None, time_zone: str | None = None,
+def from_npy(path: str | os.PathLike[str], *, step: Any = None, start: Any = None, time_zone: str | None = None,
              types: Mapping[str, str] | None = None, units: Mapping[str, str] | None = None,
              categories: Mapping[str, Mapping[int, str]] | None = None, id: str | None = None) -> RecordingSpec:
-    """A spec of a 1-D .npy file: one column, named after the file."""
+    """A spec of a 1-D .npy file: one column, named after the file, and
+    with `step=` an x column of evenly spaced rows (as `from_hdf5`)."""
     path = os.path.abspath(os.fspath(path))
     try:
         dtype = np.load(path, mmap_mode="r").dtype
@@ -192,43 +221,44 @@ def from_npy(path: str | os.PathLike[str], *, step: str | None = None, start: An
     except ValueError as error:
         raise SpecError(f"{path} is not a .npy file: {error}") from None
     name = os.path.splitext(os.path.basename(path))[0]
-    return _build(path, [(name, Npy(path), _numpy_type(dtype, path))], {}, id=id, step=step, start=start, time=None,
-                  unit=None, time_zone=time_zone, types=types, units=units, categories=categories, codes=None)
+    return _build(path, [(name, Npy(path), _numpy_type(dtype, path))], {}, id=id, x=None, step=step, start=start,
+                  origin=None, time_zone=time_zone, types=types, units=units, categories=categories, codes=None)
 
 
 def from_raw(path: str | os.PathLike[str], dtype: str, *, offset: int | None = None, stride: int | None = None,
-             step: str | None = None, start: Any = None, time_zone: str | None = None,
+             step: Any = None, start: Any = None, time_zone: str | None = None,
              types: Mapping[str, str] | None = None, units: Mapping[str, str] | None = None,
              categories: Mapping[str, Mapping[int, str]] | None = None, id: str | None = None) -> RecordingSpec:
     """A spec of a raw binary file of `dtype` values: one column, named
-    after the file."""
+    after the file, and with `step=` an x column (as `from_hdf5`)."""
     path = os.path.abspath(os.fspath(path))
     spec = Raw(path, dtype, offset=offset, stride=stride)
     name = os.path.splitext(os.path.basename(path))[0]
-    return _build(path, [(name, spec, _numpy_type(np.dtype(dtype), path))], {}, id=id, step=step, start=start,
-                  time=None, unit=None, time_zone=time_zone, types=types, units=units, categories=categories,
+    return _build(path, [(name, spec, _numpy_type(np.dtype(dtype), path))], {}, id=id, x=None, step=step,
+                  start=start, origin=None, time_zone=time_zone, types=types, units=units, categories=categories,
                   codes=None)
 
 
-def from_csv(path: str | os.PathLike[str], *, time: str | None = None, unit: str | None = None,
-             start: Any = None, step: str | None = None, time_zone: str | None = None,
+def from_csv(path: str | os.PathLike[str], *, x: str | None = None, origin: Any = None,
+             x_start: Any = None, x_step: Any = None, time_zone: str | None = None,
              columns: Iterable[str] | None = None, types: Mapping[str, str] | None = None,
              units: Mapping[str, str] | None = None, categories: Mapping[str, Mapping[int, str]] | None = None,
              status: Mapping[str, str] | None = None, codes: Iterable[StatusCode] | None = None,
              format: CsvFormat | None = None, id: str | None = None) -> RecordingSpec:
     """A spec of a CSV's columns, named by its header. Columns are `double`
-    unless `types=` says otherwise; a `time=` column holds date-times, or
-    numbers in `unit=` (s, ms…), or dates beginning a period (`unit=` a
-    period), or periods (`types={col: "calendarPeriod"}`). Only the header
-    is read: cells are parsed when read, and one that does not parse
-    raises."""
+    unless `types=` says otherwise. x is a column (`x=`: its type and unit
+    as any column's; numbers counted from `origin=` in its unit are
+    datetimes), or evenly spaced rows (`x_step=`, `x_start=`: an added x
+    column, `time` or a calendar's `day`, `month`...), or none: rows only.
+    Only the header is read: cells are parsed when read, and one that does
+    not parse raises."""
     path = os.path.abspath(os.fspath(path))
     if format is not None and not isinstance(format, CsvFormat):
         raise SpecError("format is a CsvFormat")
     _, names = read_header(path, format)
     if names is None:
         raise SpecError(f"{path}: from_csv names columns by the header; for a file without one, build the spec "
-                        "with ss.CsvColumn(column_number=...)")
+                        "with ss.Csv(column_number=...)")
     status = dict(status or {})
     for column, source in status.items():
         if source not in names:
@@ -238,23 +268,13 @@ def from_csv(path: str | os.PathLike[str], *, time: str | None = None, unit: str
         if name not in names:
             raise SpecError(f"columns= names {name!r}, which is not a column of {path}; its columns are "
                             f"{', '.join(map(repr, names))}")
-    if time is not None and time not in data and time in names:
-        data.insert(0, time)  # the time column is a column of the table
-
-    def inferred(name: str) -> str:
-        if name != time:
-            return "double"
-        if unit in SECONDS:
-            return "double"
-        if unit in PERIODS:
-            return "date"
-        return "datetime"
-
-    found = [(name, CsvColumn(path, name, format=format), inferred(name)) for name in data]
-    status_found = {column: CsvColumn(path, source, format=format) for column, source in status.items()}
-    return _build(path, found, status_found, id=id, step=step, start=start, time=time,
-                  unit=unit, time_zone=time_zone, types=types,
-                  units=units, categories=categories, codes=codes)
+    if x is not None and x not in data and x in names:
+        data.insert(0, x)  # the x column is a column of the table
+    found = [(name, Csv(path, name, format=format), "double") for name in data]
+    status_found = {column: Csv(path, source, format=format) for column, source in status.items()}
+    return _build(path, found, status_found, id=id, x=x, step=x_step, start=x_start, origin=origin,
+                  time_zone=time_zone, types=types, units=units, categories=categories, codes=codes,
+                  step_names=("x_step", "x_start"))
 
 
 __all__ = ["from_csv", "from_hdf5", "from_npy", "from_raw"]

@@ -27,12 +27,12 @@ def test_checked_and_scan_give_the_same_blocks(tmp_path):
     columns = [ss.Column("v", "double"), ss.Column("w", "double"), ss.Column("r", "double")]
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(str(tmp_path / "run-*.csv")), id="rig",
-        tables=[ss.TableTemplate("t", ss.RegularInt(), columns, ss.Part(arrays={
-            "v": ss.CsvColumn(ss.FILE, "v"), "w": ss.CsvColumn(ss.FILE, "w"),
+        tables=[ss.TableTemplate("t", columns, ss.Part(arrays={
+            "v": ss.Csv(ss.FILE, "v"), "w": ss.Csv(ss.FILE, "w"),
             "r": ss.Raw(ss.FilePattern("{dir}/{stem}.raw"), "<f4")}))])
     scanned = template.scan()
-    checked = ss.RecordingSpec("rig", [ss.Table("t", ss.RegularInt(), columns, [ss.Part(arrays={
-        "v": ss.CsvColumn(csv, "v"), "w": ss.CsvColumn(csv, "w"), "r": ss.Raw(raw, "<f4")})])]).checked()
+    checked = ss.RecordingSpec("rig", [ss.Table("t", columns, [ss.Part(arrays={
+        "v": ss.Csv(csv, "v"), "w": ss.Csv(csv, "w"), "r": ss.Raw(raw, "<f4")})])]).checked()
     assert checked.tables[0].parts[0].arrays == scanned.tables[0].parts[0].arrays
     assert checked.tables[0].parts[0].row_count == scanned.tables[0].parts[0].row_count
 
@@ -43,8 +43,8 @@ def test_after_rereads_a_csvs_short_block_once(tmp_path, monkeypatch):
     path.write_text(",".join(names) + "\n" + "".join(",".join(["1"] * 20) + "\n" for _ in range(10)))
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(str(tmp_path / "run-*.csv")), updates="append", id="rig",
-        tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column(n, "double") for n in names],
-                                 ss.Part(arrays={n: ss.CsvColumn(ss.FILE, n) for n in names}))])
+        tables=[ss.TableTemplate("t", [ss.Column(n, "double") for n in names],
+                                 ss.Part(arrays={n: ss.Csv(ss.FILE, n) for n in names}))])
     first = template.scan()
     with open(path, "a") as out:
         out.write(",".join(["2"] * 20) + "\n")

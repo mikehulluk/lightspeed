@@ -260,6 +260,7 @@ class ArraySpec:
 
     def _validate_common(self) -> None:
         object.__setattr__(self, "file", as_file(self.file))
+        self._validate_time()
         if self.rows is not None:
             rows = tuple(self.rows)
             if len(rows) != 2 or not all(_plain_int(v) for v in rows):
@@ -282,6 +283,26 @@ class ArraySpec:
                 raise SpecError(f"the check lists {len(self.check.blocks)} blocks; the extent {self.rows} overlaps {wanted}")
             if end > start and self.check.end_row != end:
                 raise SpecError(f"the check covers rows to {self.check.end_row}, not to the extent's end {end}")
+
+    def _validate_time(self) -> None:
+        """`unit` and `origin` (section 7.2): the array's numbers count
+        `unit`s from the moment `origin`, so it holds datetimes. Both or
+        neither; the origin kept in its one written form."""
+        from .ranges import SECONDS, canonical_moment
+
+        unit, origin = getattr(self, "unit", None), getattr(self, "origin", None)
+        if unit is None and origin is None:
+            return
+        if unit is None or origin is None:
+            raise SpecError("an array of numbers counting time from a moment gives both unit (such as \"s\") and "
+                            "origin (such as \"1970-01-01T00:00:00Z\" for Unix times)")
+        if unit not in SECONDS:
+            raise SpecError(f"an array's unit is one of {', '.join(SECONDS)}, not {unit!r}")
+        object.__setattr__(self, "origin", canonical_moment(origin, "an array's origin"))
+
+    def _time_json(self) -> dict[str, Any]:
+        unit = getattr(self, "unit", None)
+        return {} if unit is None else {"unit": unit, "origin": self.origin}
 
     # Kind-specific: the fields that say what is selected, and the reader.
     def _selection_json(self) -> dict[str, Any]:
@@ -323,6 +344,7 @@ class ArraySpec:
         (section 7.1, "Column types"). Checks are verified as blocks are
         read."""
         _check_type(dtype, nullable)
+        dtype = self._counted_type(dtype)
         core = self._make_core(self._local_path())
         if dtype is not None:
             try:
@@ -331,6 +353,15 @@ class ArraySpec:
                 core.close()
                 raise
         return StringReader(core) if core.strings else ArrayReader(core)
+
+    def _counted_type(self, dtype: str | None) -> str | None:
+        """The type an array with a `unit` opens as: always datetime."""
+        if getattr(self, "unit", None) is None:
+            return dtype
+        if dtype not in (None, "datetime"):
+            raise SpecError(f"{self.file}: its numbers count {self.unit} from {self.origin}, so it holds datetimes, "
+                            f"not {dtype}")
+        return "datetime"
 
     def _core(self) -> "_Core":
         return self._make_core(self._local_path())
@@ -377,7 +408,7 @@ class ArraySpec:
         spec's. An unchecked local file is opened to learn its extent and the
         file state the identity names; a `url` is never downloaded for it."""
         _check_type(dtype, nullable)
-        read_as = self._read_as(dtype, nullable)
+        read_as = self._read_as(self._counted_type(dtype), nullable)
         if self.check is not None or isinstance(self.file, Url):
             return self._identity(self._extent_json(), None, read_as)
         # Unchecked: the file as it is now, named by its stat; not opened.
@@ -431,6 +462,8 @@ class Hdf5(ArraySpec):
     field: str | None = None
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
+    unit: str | None = None
+    origin: str | None = None
     # The folder of the document it was loaded from with confine= (ss.load):
     # its file must lie within it. Not saved, not compared.
     _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
@@ -456,7 +489,7 @@ class Hdf5(ArraySpec):
             obj["column"] = int(self.column)
         if self.field is not None:
             obj["field"] = self.field
-        return obj
+        return {**obj, **self._time_json()}
 
     def _make_core(self, path: str) -> "_Core":
         return _Hdf5Core(self, path)
@@ -469,6 +502,8 @@ class Npy(ArraySpec):
     file: File
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
+    unit: str | None = None
+    origin: str | None = None
     # The folder of the document it was loaded from with confine= (ss.load):
     # its file must lie within it. Not saved, not compared.
     _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
@@ -479,7 +514,7 @@ class Npy(ArraySpec):
         _all_safe(self.to_json(), "npy array")
 
     def _selection_json(self) -> dict[str, Any]:
-        return {}
+        return self._time_json()
 
     def _make_core(self, path: str) -> "_Core":
         return _NpyCore(self, path)
@@ -497,6 +532,8 @@ class Raw(ArraySpec):
     stride: int | None = None
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
+    unit: str | None = None
+    origin: str | None = None
     # The folder of the document it was loaded from with confine= (ss.load):
     # its file must lie within it. Not saved, not compared.
     _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
@@ -525,19 +562,19 @@ class Raw(ArraySpec):
             obj["offset"] = int(self.offset)
         if self.stride is not None:
             obj["stride"] = int(self.stride)
-        return obj
+        return {**obj, **self._time_json()}
 
     def _identity_selection(self) -> dict[str, Any]:
         # Checked, the hashed values say what is held: byte order and layout
         # are how it is stored, not what it is.
         if self.check is not None:
-            return {"dtype": type_name(np.dtype(self.dtype))}
+            return {"dtype": type_name(np.dtype(self.dtype)), **self._time_json()}
         return self._read_selection()
 
     def _read_selection(self) -> dict[str, Any]:
         itemsize = np.dtype(self.dtype).itemsize
         return {"dtype": self.dtype, "offset": int(self.offset or 0),
-                "stride": int(self.stride) if self.stride is not None else itemsize}
+                "stride": int(self.stride) if self.stride is not None else itemsize, **self._time_json()}
 
     def _make_core(self, path: str) -> "_Core":
         return _RawCore(self, path, np.dtype(self.dtype), int(self.offset or 0),
@@ -595,18 +632,23 @@ def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
 
 def _rows_and_check(obj: dict[str, Any], what: str) -> dict[str, Any]:
     check = BlockCheck.from_json(obj["check"]) if obj.get("check") is not None else None
-    return {"rows": _rows_from_json(obj, what), "check": check}
+    return {"rows": _rows_from_json(obj, what), "check": check, **time_from_json(obj, what)}
+
+
+def time_from_json(obj: dict[str, Any], what: str) -> dict[str, Any]:
+    """An array's `unit` and `origin`, when given."""
+    return {"unit": _optional(obj, "unit", str, what), "origin": _optional(obj, "origin", str, what)}
 
 
 # Each kind's own JSON fields (besides kind, file and check), and how its spec
 # is made from them. Other modules add kinds (csv).
 _KINDS: dict[str, tuple[set[str], Any]] = {
-    "hdf5": ({"dataset", "column", "field", "rows"},
+    "hdf5": ({"dataset", "column", "field", "rows", "unit", "origin"},
              lambda obj, file: Hdf5(
                  file, _required(obj, "dataset", str, "hdf5 array"), column=_optional(obj, "column", int, "hdf5 array"),
                  field=_optional(obj, "field", str, "hdf5 array"), **_rows_and_check(obj, "hdf5 array"))),
-    "npy": ({"rows"}, lambda obj, file: Npy(file, **_rows_and_check(obj, "npy array"))),
-    "raw": ({"dtype", "offset", "stride", "rows"},
+    "npy": ({"rows", "unit", "origin"}, lambda obj, file: Npy(file, **_rows_and_check(obj, "npy array"))),
+    "raw": ({"dtype", "offset", "stride", "rows", "unit", "origin"},
             lambda obj, file: Raw(
                 file, _required(obj, "dtype", str, "raw array"), offset=_optional(obj, "offset", int, "raw array"),
                 stride=_optional(obj, "stride", int, "raw array"), **_rows_and_check(obj, "raw array"))),
@@ -728,6 +770,8 @@ class _Core:
         elif dtype == "boolean":
             ok, out = kind == "b" or (kind == "u" and size == 1) or (nullable and floats), \
                 (np.float64 if nullable else np.uint8)
+        elif dtype == "datetime" and getattr(self.spec, "unit", None) is not None:
+            ok, out = floats or ints, np.dtype("datetime64[ns]")  # numbers counting units from an origin
         elif dtype == "datetime":
             ok, out = kind == "i" and size == 8, np.dtype("datetime64[ns]")
         elif dtype == "date":
@@ -797,6 +841,10 @@ class _Core:
             elif (values > 1).any():
                 raise bad(values > 1, "0 or 1")
             return values.astype(self._out)
+        if dtype == "datetime" and getattr(self.spec, "unit", None) is not None:
+            from .ranges import counted_moments
+
+            return counted_moments(values, self.spec.unit, self.spec.origin, nullable, self._where(), row)
         if dtype == "datetime":
             no_value(values == _NAT)
             return values.astype(np.int64).view("datetime64[ns]")

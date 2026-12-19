@@ -97,7 +97,7 @@ def test_json_integers_beyond_2_53_are_refused(tmp_path):
 
 
 def test_unchecked_identity_does_not_open_the_file(tmp_path, monkeypatch):
-    spec = ss.CsvColumn(tmp_path / "a.csv", "x")
+    spec = ss.Csv(tmp_path / "a.csv", "x")
     (tmp_path / "a.csv").write_text("x\n1\n")
     before = spec.identity("double")
     monkeypatch.setattr(type(spec), "_make_core", lambda *a: (_ for _ in ()).throw(AssertionError("opened")))

@@ -26,14 +26,18 @@ with tempfile.TemporaryDirectory() as folder:
         id="trials",
         tables=[ss.TableTemplate(
             "t",
-            index=ss.RegularTime(start="0 s", step="10 ms"),   # one trial after another, 10 ms apart
-            columns=[ss.Column("force", "double", unit="N"), ss.Column("x", "double", unit="mm")],
-            part=ss.Part(arrays={"force": ss.CsvColumn(ss.FILE, "Force (N)"),
-                                 "x": ss.CsvColumn(ss.FILE, "Position (mm)")}))])
+            x="time",
+            columns=[ss.Column("time", "double", unit="ms"),
+                     ss.Column("force", "double", unit="N"), ss.Column("x", "double", unit="mm")],
+            # One trial after another, 10 ms apart: each file's range goes on
+            # from the file before's.
+            part=ss.Part(arrays={"time": ss.Range(0, 10),
+                                 "force": ss.Csv(ss.FILE, "Force (N)"),
+                                 "x": ss.Csv(ss.FILE, "Position (mm)")}))])
 
     spec = template.scan()                  # reads each file once; writes nothing
     for part in spec.tables[0].parts:
-        print(Path(part.arrays["force"].file.path).name, part.start_row, part.row_count)
+        print(Path(part.arrays["force"].file.path).name, part.arrays["time"].start_row, part.row_count)
     # trial-1.csv 0 5
     # trial-2.csv 5 5
     # trial-9.csv 10 5

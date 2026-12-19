@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as folder:
     times = np.array(["2026-12-18T09:00:00.000000001", "2026-12-18T09:00:00.5", "2026-12-18T09:00:02"],
                      dtype="datetime64[ns]")                  # numpy date-times are UTC
     with ss.RecordingWriter(folder / "run.csv", csv=ss.CsvOptions(delimiter=";", decimal=",", units_row=True)) as out:
-        out.table("t", time=ss.IrregularTime(column="time"),
+        out.table("t", x="time",                              # x: a column written like any other
                   columns=[ss.Column("time", "datetime"), ss.Column("force", "double", unit="N"),
                            ss.Column("note", "text", nullable=True)])
         out.write("t", {"time": times, "force": [0.1, float("nan"), -2.5e-300], "note": ["ok; fine", "", None]})

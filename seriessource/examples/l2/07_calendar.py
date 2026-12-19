@@ -1,7 +1,5 @@
 """Level 2: readings for a whole day or month, on a calendar x.
 
-PROPOSAL (not built yet): calendar options move onto the calendar column.
-
 Run: uv run python examples/l2/07_calendar.py
 """
 
@@ -25,7 +23,7 @@ with tempfile.TemporaryDirectory() as folder:
     daily = ss.from_csv(folder / "daily.csv", x_start="2024-03-30", x_step="1 day",
                         time_zone="Europe/London")
     print(daily.tables[0].columns["day"])
-    # Column('day', 'date', timeZone='Europe/London')      the x column the helper adds
+    # Column('day', 'date', time_zone='Europe/London')      the x column the helper adds
     with daily.open() as recording:
         print(next(recording.table_of("value").parts()).x.read_range(0, 3))
         # ['2024-03-30' '2024-03-31' '2024-04-01']   (2024-03-31 is 23 hours long in London)

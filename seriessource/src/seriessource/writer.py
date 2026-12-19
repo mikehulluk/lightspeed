@@ -25,23 +25,13 @@ from typing import Any, Callable, Iterable, Mapping
 import numpy as np
 
 from .arrays import BlockCheck, Block, Hdf5, _h5py
-from .csvarrays import CsvBlock, CsvCheck, CsvColumn, CsvFormat
+from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
 from .files import Path, write_json_atomic
 from .hashing import BLOCK_ROWS, hash_values, type_name
 from .helpers import _default_id
 from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, check_id
-from .timeindex import (
-    Index,
-    IrregularArray,
-    IrregularCalendar,
-    IrregularTime,
-    NoIndex,
-    RegularTime,
-    SECONDS,
-    parse_duration,
-    parse_start,
-)
+from .ranges import NUMBER_TYPES, SECONDS, Range, RangeX, parse_duration, resolve_range
 from .values import as_input, missing_of, normal
 
 _TEMPORARY = ".seriessource-tmp"
@@ -196,14 +186,20 @@ class _Temporary:
 
 
 class _TableState:
-    """A table being written: its columns, which carry status, and how far
-    the run has got (for `startRow`, the order of times and rollover)."""
+    """A table being written: its columns, which carry status, its x range
+    if it has one, and how far the run has got (for each file's range, the
+    order of x and rollover)."""
 
-    def __init__(self, table: Table, status: tuple[str, ...]) -> None:
+    def __init__(self, table: Table, status: tuple[str, ...], x_range: Range | None) -> None:
         self.table = table
         self.status = status
+        self.x_range = x_range
+        self.resolved: RangeX | None = None if x_range is None else resolve_range(
+            x_range, table.x_column, f"table {table.name!r}")
+        # The columns written: all but a range x.
+        self.written = [name for name in table.columns.names() if x_range is None or name != table.x]
         self.run_rows = 0
-        self.last: Any = None  # the last index value written, for the order of times
+        self.last: Any = None  # the last stored x written, for the order of x
 
     @property
     def name(self) -> str:
@@ -213,18 +209,18 @@ class _TableState:
     def columns(self) -> Columns:
         return self.table.columns
 
-    @property
-    def index(self) -> Index:
-        return self.table.index
-
-
-def _time_kind(index: Index) -> str | None:
-    """How rows of this index have a time Every can cut at."""
-    if isinstance(index, RegularTime):
-        return "regular"
-    if isinstance(index, IrregularTime):
-        return "numbers" if index.unit is not None else "datetime"
-    return None
+    def seconds(self) -> Fraction | None:
+        """Seconds in one unit of its x, for rollover by time: 1 for
+        datetime (since 1970), the unit's for a number in a time unit;
+        None when its x is not time."""
+        column = self.table.x_column
+        if column is None:
+            return None
+        if column.dtype == "datetime":
+            return Fraction(1)
+        if column.dtype in NUMBER_TYPES and column.unit in SECONDS:
+            return SECONDS[column.unit]
+        return None
 
 
 # --- HDF5 ----------------------------------------------------------------------------
@@ -357,7 +353,7 @@ class _Hdf5File:
 
     def write(self, state: _TableState, arrays: Mapping[str, np.ndarray], status: Mapping[str, np.ndarray],
               where: str) -> None:
-        for name in state.columns.names():
+        for name in state.written:
             self._column(state, "arrays", name).push(_hdf5_stored(arrays[name], state.columns[name], where), where)
         for name in state.status:
             self._column(state, "status", name).push(status[name], where)
@@ -369,7 +365,7 @@ class _Hdf5File:
         path = Path(self.final)
         for state in states:
             arrays, status = {}, {}
-            for kind, names, target in (("arrays", state.columns.names(), arrays), ("status", state.status, status)):
+            for kind, names, target in (("arrays", state.written, arrays), ("status", state.status, status)):
                 for name in names:
                     column = self._column(state, kind, name)
                     rows, check = column.finish(_empty_type(column.column))
@@ -449,13 +445,13 @@ class _CsvFile:
     def __init__(self, final: str, state: _TableState, options: CsvOptions) -> None:
         self.final = final
         self.state = state
-        self.names = state.columns.names() + [name + ".status" for name in state.status]
+        self.names = state.written + [name + ".status" for name in state.status]
         self.format = options.format(len(self.names))
         self.fmt = (self.format or CsvFormat()).resolved()
         self.encoding = self.fmt["encoding"]
         lines = [self._line(self.names, "a column name")]
         if options.units_row:
-            units = [c.unit or "" for c in state.columns] + [""] * len(state.status)
+            units = [state.columns[name].unit or "" for name in state.written] + [""] * len(state.status)
             for unit in units:
                 if "\n" in unit or "\r" in unit:
                     raise ValueError(f"a unit holding a line end cannot be written in a CSV's row of units: {unit!r}")
@@ -489,7 +485,7 @@ class _CsvFile:
 
     def write(self, state: _TableState, arrays: Mapping[str, np.ndarray], status: Mapping[str, np.ndarray],
               where: str) -> None:
-        columns = [arrays[name] for name in state.columns.names()] + [status[name] for name in state.status]
+        columns = [arrays[name] for name in state.written] + [status[name] for name in state.status]
         self.pending.append(columns)
         self.pending_rows += len(columns[0])
         while self.pending_rows >= BLOCK_ROWS:
@@ -502,7 +498,7 @@ class _CsvFile:
             data = [np.concatenate(parts) for parts in zip(*self.pending)]
         block, rest = [a[:rows] for a in data], [a[rows:] for a in data]
         state = self.state
-        described = list(state.columns) + [None] * len(state.status)
+        described = [state.columns[name] for name in state.written] + [None] * len(state.status)
         cells = [_cells(values, column, self.fmt) for values, column in zip(block, described)]
         delimiter = self.fmt["delimiter"]
         text = "".join(delimiter.join(record) + "\n" for record in zip(*cells))
@@ -524,11 +520,11 @@ class _CsvFile:
         extent = (self.first_start, self.end)
         path = Path(self.final)
 
-        def column(name: str) -> CsvColumn:
-            return CsvColumn(path, name, format=self.format, byte_range=extent, check=check)
+        def column(name: str) -> Csv:
+            return Csv(path, name, format=self.format, byte_range=extent, check=check)
 
         state = self.state
-        part = Part({name: column(name) for name in state.columns.names()},
+        part = Part({name: column(name) for name in state.written},
                     {name: column(name + ".status") for name in state.status} or None, row_count=self.rows)
         return {state.name: (part, self.rows)}
 
@@ -562,7 +558,7 @@ class RecordingWriter:
 
     ```python
     with ss.RecordingWriter("run.h5") as out:
-        out.table("t", time=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")])
+        out.table("t", columns=[ss.Column("x", "double")], x=ss.Range("2026-12-18T09:00:00Z", "1 ms"))
         out.write("t", {"x": xs})
     spec = out.spec
     ```
@@ -694,22 +690,44 @@ class RecordingWriter:
 
     # -- tables
 
-    def table(self, name: str, *, time: Index | None = None, columns: Iterable[Column],
-              status: Iterable[str] = ()) -> None:
-        """Declares a table: its index (`time`, default `ss.NoIndex()`), its
-        columns, and which of them carry status codes (`status`)."""
+    def table(self, name: str, *, columns: Iterable[Column], x: str | Range | None = None,
+              x_name: str | None = None, gap_over: Any = None, status: Iterable[str] = ()) -> None:
+        """Declares a table: its columns, its x, and which columns carry
+        status codes (`status`). `x` is the name of one of `columns`, whose
+        values are written; or an `ss.Range`, evenly spaced x with nothing
+        written, in a column named `x_name` (default "time"): one of
+        `columns` if one has that name (written x_name= to say so), else
+        added, its type the range's (datetime for a moment, date for a day,
+        calendarPeriod for other periods, double for numbers); or None, rows
+        only. Each file written gets its own range, going on from the rows
+        before it."""
         self._check_open()
         if name in self._tables:
             raise ValueError(f"table {name!r} is declared twice")
-        table = Table(name, NoIndex() if time is None else time, columns)
+        columns = list(columns)
+        x_range = None
+        if isinstance(x, Range):
+            x_range, x = x, "time" if x_name is None else x_name
+            declared = [c.name for c in columns]
+            if x in declared and x_name is None:
+                raise ValueError(f"table {name!r}: a range x is a column called \"time\" unless named, and a column "
+                                 "is already called \"time\": name the x column with x_name= (x_name=\"time\" "
+                                 "makes that column the range's)")
+            if x not in declared:
+                columns.insert(0, Column(x, _range_type(x_range)))
+        elif x_name is not None:
+            raise ValueError(f"table {name!r}: x_name names the column of a range x; x={x!r} is not a range")
+        elif x is not None and not isinstance(x, str):
+            raise TypeError(f"table {name!r}: x is a column's name, an ss.Range, or None, not {type(x).__name__}")
+        table = Table(name, columns, x=x, gap_over=gap_over)
         status = tuple(status)
         if isinstance(status, str) or not all(isinstance(s, str) for s in status):
             raise TypeError("status lists the names of columns that carry status codes")
         for key in status:
             if key not in table.columns.names():
                 raise ValueError(f"table {name!r}: status names {key!r}, which is not one of its columns")
-            if key == table.index.column:
-                raise ValueError(f"table {name!r}: the index column {key!r} has no status")
+            if key == table.x:
+                raise ValueError(f"table {name!r}: the x column {key!r} has no status")
         if len(set(status)) != len(status):
             raise ValueError(f"table {name!r} names a status column twice")
         names = set(table.columns.names()) | {s + ".status" for s in status}
@@ -727,15 +745,16 @@ class RecordingWriter:
         if self._tables and (self.format == "csv" or self.rollover is not None):
             raise ValueError("a CSV holds one table, and a writer with rollover writes one table: write the others "
                              "with another writer")
-        if isinstance(self.rollover, Every) and _time_kind(table.index) is None:
-            raise ValueError(f"table {name!r}: rollover=ss.Every cuts files at row times, so the table's index is "
-                             "regularTime or irregularTime; use ss.EveryRows for others")
+        state = _TableState(table, status, x_range)
+        if isinstance(self.rollover, Every) and state.seconds() is None:
+            raise ValueError(f"table {name!r}: rollover=ss.Every cuts files at row times, so the table's x is a "
+                             "datetime, or numbers in a time unit (s, ms...); use ss.EveryRows for others")
         if status:
             codes = self._codes()
             if not any(c.meaning == "valid" for c in codes):
                 raise SpecError("rows written without status get the first code meaning valid: these status codes "
                                 "have none")
-        self._tables[name] = _TableState(table, status)
+        self._tables[name] = state
 
     def _codes(self) -> tuple[StatusCode, ...]:
         return self.status_codes if self.status_codes is not None else VALID_INVALID
@@ -746,20 +765,23 @@ class RecordingWriter:
     # -- writing
 
     def write(self, table: str, values: Mapping[str, Any], *, status: Mapping[str, Any] | None = None) -> None:
-        """Writes rows: `values` maps every column of `table` to its values,
-        all of one length; `status` (optional) maps columns declared with
-        status to their codes. Rows without status get the valid code."""
+        """Writes rows: `values` maps every column of `table` (but a range
+        x) to its values, all of one length; `status` (optional) maps
+        columns declared with status to their codes. Rows without status get
+        the valid code."""
         self._check_open()
         try:
             state = self._tables[table]
         except KeyError:
             raise ValueError(f"no table {table!r} is declared: out.table({table!r}, ...) first") from None
         where = f"table {table!r}"
-        names = state.columns.names()
+        names = state.written
         if not isinstance(values, Mapping) or set(values) != set(names):
             given = set(values) if isinstance(values, Mapping) else set()
+            ranged = f" (x {state.table.x!r} is a range: it is not written)" if state.x_range is not None and \
+                state.table.x in given else ""
             raise ValueError(f"{where}: write gives every column, each by name: missing "
-                             f"{sorted(set(names) - given)}, not columns {sorted(given - set(names))}")
+                             f"{sorted(set(names) - given)}, not columns {sorted(given - set(names))}{ranged}")
         status = dict(status or {})
         unknown = set(status) - set(state.status)
         if unknown:
@@ -782,7 +804,7 @@ class RecordingWriter:
                         stats[name] = self._status(codes[name][start:end], f"{where}, status of {name!r}")
                     else:
                         stats[name] = np.full(end - start, self._valid(), dtype=np.int64)
-                last = self._check_index(state, normals, f"{where}, rows from {start}")
+                last = self._check_x(state, normals, f"{where}, rows from {start}")
             except Exception:
                 if start:
                     # The rows before were written: a file holding part of
@@ -810,23 +832,22 @@ class RecordingWriter:
                              f"({', '.join(str(c.code) for c in self._codes())})")
         return codes
 
-    def _check_index(self, state: _TableState, normals: Mapping[str, np.ndarray], where: str) -> Any:
-        """An irregular index's column has no NaN or infinity, and its times
-        do not decrease (section 7.2): refused now, not found when read.
-        Gives the last time, which the next write must not go below."""
-        index = state.index
-        if not isinstance(index, (IrregularTime, IrregularCalendar, IrregularArray)):
+    def _check_x(self, state: _TableState, normals: Mapping[str, np.ndarray], where: str) -> Any:
+        """Stored x has no NaN or infinity, and does not decrease (section
+        7.2): refused now, not found when read. Gives the last x, which the
+        next write must not go below."""
+        x = state.table.x
+        if x is None or state.x_range is not None:
             return None
-        values = normals[index.column]
+        values = normals[x]
         if values.dtype.kind == "f" and not np.isfinite(values).all():
             row = int(np.argmax(~np.isfinite(values)))
-            raise ValueError(f"{where}, row {row}: the index column {index.column!r} holds {values[row]!r}: every "
-                             "row of an index column has a time")
-        if isinstance(index, IrregularArray) or values.dtype.kind == "O" or not len(values):
+            raise ValueError(f"{where}, row {row}: the x column {x!r} holds {values[row]!r}: every row of an x "
+                             "column has a place")
+        if values.dtype.kind == "O" or not len(values):
             return state.last
         if (values[1:] < values[:-1]).any() or (state.last is not None and values[0] < state.last):
-            raise ValueError(f"{where}: the times in index column {index.column!r} decrease; they may not "
-                             "(equal times are allowed)")
+            raise ValueError(f"{where}: the x column {x!r} decreases; it may not (equal values are allowed)")
         return values[-1]
 
     # -- files and rollover
@@ -852,32 +873,31 @@ class RecordingWriter:
             done += take
 
     def _row_time(self, state: _TableState, arrays: Mapping[str, np.ndarray], row: int) -> Fraction:
-        """Row `row` of this write's time, in seconds (since 1970 for moments)."""
-        index = state.index
-        if isinstance(index, RegularTime):
-            return index.place(None, state.run_rows).seconds
-        value = arrays[index.column][row]
-        if index.unit is None:
+        """Row `row` of this write's time, in seconds (since 1970 for a
+        datetime, elapsed for a number in a time unit)."""
+        scale = state.seconds()
+        if state.resolved is not None:
+            return state.resolved.at(state.run_rows) * scale
+        value = arrays[state.table.x][row]
+        if value.dtype.kind == "M":
             return Fraction(int(value.astype("datetime64[ns]").astype(np.int64)), 10**9)
-        start = parse_start(index.start or "0 s", "start").seconds
-        return start + Fraction(value.item()) * SECONDS[index.unit]
+        return Fraction(value.item()) * scale
 
     def _in_period(self, state: _TableState, arrays: Mapping[str, np.ndarray], done: int, rows: int) -> int:
         """How many rows from `done` lie before the current file's period ends."""
         period = self.rollover.seconds
         boundary = (self._file_period + 1) * period
-        index = state.index
-        if isinstance(index, RegularTime):
-            start = index.place(None, 0).seconds
-            last_row = math.ceil((boundary - start) / index._step())  # first run row at or after the boundary
+        scale = state.seconds()
+        if state.resolved is not None:
+            first, step = state.resolved.at(0) * scale, state.resolved.step * scale
+            last_row = math.ceil((boundary - first) / step)  # first run row at or after the boundary
             return max(0, min(rows - done, last_row - state.run_rows))
-        values = arrays[index.column][done:rows]
-        if index.unit is None:
+        values = arrays[state.table.x][done:rows]
+        if values.dtype.kind == "M":
             threshold: Any = math.ceil(boundary * 10**9)
             values = values.view(np.int64)
         else:
-            start = parse_start(index.start or "0 s", "start").seconds
-            exact = (boundary - start) / SECONDS[index.unit]
+            exact = boundary / scale
             if values.dtype.kind == "f":
                 threshold = float(exact)
                 if Fraction(threshold) < exact:
@@ -911,9 +931,10 @@ class RecordingWriter:
             tables = []
             for state in states:
                 part, _count = made[state.name]
-                if state.index.regular:
-                    part = replace(part, start_row=self._starts.get(state.name, 0))
-                tables.append(Table(state.name, state.index, state.columns, [part]))
+                if state.x_range is not None:  # this file's rows go on from the run's rows before it
+                    placed = replace(state.x_range, start_row=state.x_range.start_row + self._starts.get(state.name, 0))
+                    part = replace(part, arrays={state.table.x: placed, **part.arrays})
+                tables.append(replace(state.table, parts=[part]))
             spec = self._signed(self._recording(tables))
             file.finish(spec)
         except BaseException:
@@ -1002,7 +1023,19 @@ class RecordingWriter:
         return RecordingSpecTemplate(
             files=Glob(os.path.join(self.folder, self._glob)), parts_from_files=True, updates="append", id=self.id,
             title=self.title, provenance=self.provenance, status_codes=codes,
-            tables=[TableTemplate(s.name, s.index, s.columns) for s in self._tables.values()])
+            tables=[TableTemplate(s.name, s.columns, x=s.table.x, gap_over=s.table.gap_over)
+                    for s in self._tables.values()])
+
+
+def _range_type(value: Range) -> str:
+    """The type of the x column a range makes: datetime for a moment, date
+    for a day, calendarPeriod for other periods, double for numbers."""
+    if re.match(r"^\d{4}-\d{2}-\d{2}T", value.start):
+        return "datetime"
+    match = re.match(r"^\d+ (day|week|month|quarter|year)s?$", value.step)
+    if match:
+        return "date" if match.group(1) == "day" else "calendarPeriod"
+    return "double"
 
 
 __all__ = ["CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter"]

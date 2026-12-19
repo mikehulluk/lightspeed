@@ -29,20 +29,20 @@ parts. Written first as the interface to build to; each now runs.
 
 | Example | Shows |
 |---|---|
-| `01_from_files.py` | `ss.from_hdf5`, `from_npy`, `from_raw`; opening, `PartReader`s, `part.index` |
-| `02_csv.py` | `ss.from_csv` with a time column, categories, status; `renamed`; one pass per file |
-| `03_by_hand.py` | `RecordingSpec`, `Table`, `Column`, `Part`; two rates, parts with `start_row` and `start` |
+| `01_from_files.py` | `ss.from_hdf5`, `from_npy`, `from_raw`; opening, `PartReader`s, `part.x` |
+| `02_csv.py` | `ss.from_csv` with a stored x column, categories, status; `renamed`; one pass per file |
+| `03_by_hand.py` | `RecordingSpec`, `Table`, `Column`, `Part`, the x column and `ss.Range`; two rates; joins |
 | `04_status_and_categories.py` | status codes and what they mean; category labels |
 | `05_check_save_identity.py` | `checked`, `save`, `load`, `identity` (dataSha256), `content_sha256` |
 | `06_after.py` | only the rows added since a previous spec |
-| `07_calendar.py` | monthly and daily readings, `time_zone` |
+| `07_calendar.py` | monthly and daily readings, `time_zone` on the calendar column |
+| `08_own_rate_per_block.py` | each block on its own measured rate: a range per part; `gap_over` |
+| `09_not_time_series.py` | a spectrum, a depth profile, rows only, elapsed time, numbers counted from a moment |
 
-## `l3/`: templates (planned interface)
+## `l3/`: templates
 
-`l3/` shows the planned level-3 interface (doc sections 8, 9 and 11): a rule
-that makes a recording from files that come and go. Written before it is
-built so it can be reviewed; `tests/test_examples.py` skips them until
-`ss.RecordingSpecTemplate` exists.
+`l3/` shows level 3 (doc sections 8, 9 and 11): a rule that makes a
+recording from files that come and go.
 
 | Example | Shows |
 |---|---|

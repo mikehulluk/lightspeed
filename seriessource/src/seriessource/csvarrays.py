@@ -44,8 +44,10 @@ from .arrays import (
     _KEPT_BYTES,
     _SHA256,
     _check_type,
+    time_from_json,
 )
 from .errors import SourceChangedError, SpecError
+from .ranges import counted_moments
 from .files import File, as_file
 from .hashing import BLOCK_ROWS
 
@@ -228,7 +230,7 @@ class CsvCheck:
 
 
 @dataclass(frozen=True)
-class CsvColumn(ArraySpec):
+class Csv(ArraySpec):
     """One column of a CSV: by its header name (`column`), or by its number
     from 0 in a file without a header (`column_number`). `byte_range` (JSON
     `bytes`) takes the records in that byte range."""
@@ -239,6 +241,8 @@ class CsvColumn(ArraySpec):
     format: CsvFormat | None = None
     byte_range: tuple[int, int] | None = None
     check: CsvCheck | None = None
+    unit: str | None = None
+    origin: str | None = None
     # The folder of the document it was loaded from with confine= (ss.load):
     # its file must lie within it. Not saved, not compared.
     _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
@@ -246,6 +250,7 @@ class CsvColumn(ArraySpec):
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "file", as_file(self.file))
+        self._validate_time()
         if self.format is not None and not isinstance(self.format, CsvFormat):
             raise SpecError("format is a CsvFormat")
         header = self.resolved_format()["header"]
@@ -298,12 +303,12 @@ class CsvColumn(ArraySpec):
         obj: dict[str, Any] = {"column": self.column} if self.column is not None else {"columnNumber": self.column_number}
         if self.format is not None and self.format.to_json():
             obj["format"] = self.format.to_json()
-        return obj
+        return {**obj, **self._time_json()}
 
     def _identity_selection(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"column": self.column} if self.column is not None else {"columnNumber": self.column_number}
         obj["format"] = (self.format or DEFAULT_FORMAT).identity_json()
-        return obj
+        return {**obj, **self._time_json()}
 
     def _read_selection(self) -> dict[str, Any]:
         return self._identity_selection()
@@ -323,23 +328,24 @@ class CsvColumn(ArraySpec):
         one `share` read their file once between them: give it only to
         columns of one file, format, byte range and check."""
         _check_type(dtype, nullable)
-        core = _CsvCore(self, self._local_path(), dtype, nullable, share)
+        core = _CsvCore(self, self._local_path(), self._counted_type(dtype), nullable, share)
         return StringReader(core) if core.strings else ArrayReader(core)
 
 
-def _csv_from_json(obj: dict[str, Any], file: File) -> CsvColumn:
+def _csv_from_json(obj: dict[str, Any], file: File) -> Csv:
     extent = obj.get("bytes")
     if extent is not None and not (isinstance(extent, list) and len(extent) == 2
                                    and all(isinstance(v, int) and not isinstance(v, bool) for v in extent)):
         raise SpecError("csv array: 'bytes' is [start, end]")
-    return CsvColumn(file, column=_optional(obj, "column", str, "csv array"),
+    return Csv(file, column=_optional(obj, "column", str, "csv array"),
                      column_number=_optional(obj, "columnNumber", int, "csv array"),
                      format=CsvFormat.from_json(obj["format"]) if obj.get("format") is not None else None,
                      byte_range=tuple(extent) if extent is not None else None,
-                     check=CsvCheck.from_json(obj["check"]) if obj.get("check") is not None else None)
+                     check=CsvCheck.from_json(obj["check"]) if obj.get("check") is not None else None,
+                     **time_from_json(obj, "csv array"))
 
 
-_KINDS["csv"] = ({"column", "columnNumber", "format", "bytes"}, _csv_from_json)
+_KINDS["csv"] = ({"column", "columnNumber", "format", "bytes", "unit", "origin"}, _csv_from_json)
 
 
 # --- records ----------------------------------------------------------------
@@ -806,10 +812,13 @@ class _CsvCore(_Core):
     """Reads one column of a CSV: rows are the file's records after its
     header; block k is records 65,536·k onwards."""
 
-    def __init__(self, spec: CsvColumn, path: str, dtype: str | None, nullable: bool,
+    def __init__(self, spec: Csv, path: str, dtype: str | None, nullable: bool,
                  share: CsvShare | None = None) -> None:
         self._share = share
-        self._as = dtype
+        # Numbers counting units from an origin (section 7.2) are parsed as
+        # numbers, then made datetimes.
+        self._counted = getattr(spec, "unit", None) is not None
+        self._as = "double" if self._counted else dtype
         self._nullable = nullable
         self.strings = dtype is None or dtype in _STRING_TYPES
         self.stored_dtype = _type_of(dtype, nullable)
@@ -988,7 +997,7 @@ class _CsvCore(_Core):
         return {"bytes": [self._byte_start, self._byte_end]}
 
     def _read_as(self) -> dict[str, Any] | None:
-        return self.spec._read_as(self._as, self._nullable)
+        return self.spec._read_as("datetime" if self._counted else self._as, self._nullable)
 
     def _grew_message(self) -> str:
         return (f"{self.path} has grown past byte {self._byte_end}, where the spec's last record ends without a "
@@ -1081,7 +1090,11 @@ class _CsvCore(_Core):
                 found = self._share.split(number, lambda: self._read_block(number, verify))
             if verify and number == self.spec.check.first_block and not hasattr(self, "extent"):
                 self._first_starts = found["first_starts"]
-            return self._parse_block(found, rows)
+            values = self._parse_block(found, rows)
+            if self._counted:
+                return counted_moments(values, self.spec.unit, self.spec.origin, self._nullable, self._where(),
+                                       number * BLOCK_ROWS)
+            return values
         except UnicodeDecodeError as error:
             raise SourceChangedError(f"{self.path}, block {number}: not {self._parser.encoding} text: "
                                      f"{error}") from None

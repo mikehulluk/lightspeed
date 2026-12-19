@@ -4,13 +4,12 @@ See doc/seriessource.md section 10.
 Level 3 (templates, `follow`) does this for a folder or a growing file;
 `after` is what level 2 gives towards it.
 
-Run: uv run --with h5py python examples/l2/06_after.py
+Run: uv run python examples/l2/06_after.py
 """
 
 import tempfile
 from pathlib import Path
 
-import h5py
 import numpy as np
 
 import seriessource as ss
@@ -27,7 +26,8 @@ with tempfile.TemporaryDirectory() as folder:
     with new.open() as recording:
         part = next(recording.table_of("log").parts())
         print(part.positions)                         # (100000, 150000): positions carry on
-        print(part.index.first)                       # 100 (seconds, elapsed): 100,000 × 1 ms after "0 s", as in today
+        print(part.x.start)                           # 100 (seconds, elapsed): 100,000 × 1 ms after 0, as in today
+        print(new.tables[0].parts[0].arrays["time"])  # Range(start='0', step='0.001', start_row=100000)
         print(part.arrays["log"].read_range(0, 3))    # [100000. 100001. 100002.]
 
     # If earlier rows were rewritten, after() says so rather than skip them.

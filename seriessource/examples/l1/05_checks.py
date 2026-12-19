@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # checked() reads the file once and returns the spec with its extent
     # (bytes for a CSV, rows for binary files) and block checks.
-    spec = ss.CsvColumn(path, "x").checked()
+    spec = ss.Csv(path, "x").checked()
     print("extent (bytes):", spec.byte_range, "blocks:", len(spec.check.blocks))
 
     # A logger appends: the checked spec still reads its 100 rows.

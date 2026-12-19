@@ -19,8 +19,8 @@ import seriessource as ss
 def template(folder, updates):
     return ss.RecordingSpecTemplate(
         files=ss.Glob(folder / "run-*.csv"), updates=updates, id="rig",
-        tables=[ss.TableTemplate("t", index=ss.RegularTime(step="1 s"), columns=[ss.Column("v", "double")],
-                                 part=ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v")}))])
+        tables=[ss.TableTemplate("t", columns=[ss.Column("v", "double")],     # no x: rows only
+                                 part=ss.Part(arrays={"v": ss.Csv(ss.FILE, "v")}))])
 
 
 with tempfile.TemporaryDirectory() as folder:

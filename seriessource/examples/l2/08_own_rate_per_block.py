@@ -1,7 +1,5 @@
 """Level 2: blocks that each have their own measured sample period.
 
-PROPOSAL (not built yet).
-
 A logger's clock runs a little off its nominal period, so each block of
 rows is placed on its own measured span: block k's rows are evenly spaced
 from its first time, at its own period. (This is how BigO's server places
@@ -48,9 +46,9 @@ with tempfile.TemporaryDirectory() as folder:
     with spec.open() as recording:
         for part in recording.table_of("accel").parts():
             print(part.x.read_range(0, 2), part.joins_previous)
-        # ['09:00:00.0000000' '09:00:00.0025031']  False  (first part)
-        # ['09:00:30.0066000' '09:00:30.0091029']  True   (30.0066 s − last row 30.0047 s < 3.75 ms)
-        # ['09:01:30.0201000' '09:01:30.0226030']  False  (a block is missing: a gap)
+        # ['...T09:00:00.000000000' '...T09:00:00.002503100']  False  (first part)
+        # ['...T09:00:30.006600000' '...T09:00:30.009102900']  True   (30.0066 s − last row 30.0047 s < 3.75 ms)
+        # ['...T09:01:30.020100000' '...T09:01:30.022603000']  False  (a block is missing: a gap)
 
     # Another node at 20 Hz goes in its own table: one table per rate, each
     # with its own x, lined up on the clock.

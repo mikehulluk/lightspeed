@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     specs = {
         "y": ss.Npy(folder / "data" / "y.npy").checked(),
-        "x": ss.CsvColumn(folder / "data" / "trial.csv", "x").checked(),
+        "x": ss.Csv(folder / "data" / "trial.csv", "x").checked(),
     }
     document = {name: spec.to_json(base=folder) for name, spec in specs.items()}
     (folder / "arrays.json").write_text(json.dumps(document, indent=2))

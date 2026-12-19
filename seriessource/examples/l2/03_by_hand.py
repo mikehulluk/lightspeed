@@ -1,9 +1,7 @@
 """Level 2 by hand: tables, columns, parts, and the x column.
 
-PROPOSAL (not built yet): the index is replaced by a column named `x`.
-
 A table may name one of its columns as `x`: what its rows are ordered along
-(time, frequency, depth...). Any array may be a range, `start + n × step`,
+(time, frequency, depth...). Its array may be a range, `start + n × step`,
 instead of data in a file, so evenly spaced times are a column with nothing
 stored. Each part gives its own arrays, so each part has its own range.
 
@@ -59,9 +57,9 @@ with tempfile.TemporaryDirectory() as folder:
     with spec.open() as recording:
         for part in recording.table_of("force").parts():
             print(part.positions, part.x.read_range(0, 1), part.joins_previous)
-        # (0, 3600)     ['2026-12-18T09:00:00.000'] False   (a table's first part)
-        # (3600, 7200)  ['2026-12-18T09:00:03.600'] True    (continues exactly)
-        # (7200, 8200)  ['2026-12-18T09:10:00.000'] False   (a pause: a break is drawn)
+        # (0, 3600)     ['2026-12-18T09:00:00.000000000'] False   (a table's first part)
+        # (3600, 7200)  ['2026-12-18T09:00:03.600000000'] True    (continues exactly)
+        # (7200, 8200)  ['2026-12-18T09:10:00.000000000'] False   (a pause: a break is drawn)
 
     # As JSON. A range has no file, so nothing is stored or checked for it;
     # its start and step are part of the spec's identity.
@@ -77,4 +75,4 @@ with tempfile.TemporaryDirectory() as folder:
             parts=[ss.Part(arrays={"time": ss.Range(T0, "1 ms"), "force": force("a.h5")}),
                    ss.Part(arrays={"time": ss.Range(T0, "1 ms"), "force": force("b.h5")})])]).checked()
     except ss.SpecError as error:
-        print("raised:", error)                        # table 't': part 1 begins before part 0 ends
+        print("raised:", error)                        # table 't': part 1 begins before part 0 ends; ...

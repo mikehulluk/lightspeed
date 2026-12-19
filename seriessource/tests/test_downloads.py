@@ -393,12 +393,12 @@ def test_spec_urls_list_each_file_once_with_its_size_and_host(tmp_path, server):
     local.write_bytes(data)
     url = _url(data, "https://Data.Example.org/x.csv")
     spec = ss.RecordingSpec("r", [
-        ss.Table("t", ss.NoIndex(), [ss.Column("x", "double"), ss.Column("y", "double")],
-                 [ss.Part({"x": ss.CsvColumn(url, "x"), "y": ss.CsvColumn(url, "x")})]),
-        ss.Table("u", ss.NoIndex(), [ss.Column("z", "double")], [ss.Part({"z": ss.CsvColumn(local, "x")})])])
+        ss.Table("t", [ss.Column("x", "double"), ss.Column("y", "double")],
+                 [ss.Part({"x": ss.Csv(url, "x"), "y": ss.Csv(url, "x")})]),
+        ss.Table("u", [ss.Column("z", "double")], [ss.Part({"z": ss.Csv(local, "x")})])])
     [found] = spec.urls()
     assert found == url and found.host == "data.example.org" and found.size_bytes == len(data)
-    assert ss.CsvColumn(url, "x").urls() == [url] and ss.CsvColumn(local, "x").urls() == []
+    assert ss.Csv(url, "x").urls() == [url] and ss.Csv(local, "x").urls() == []
     assert not found.downloaded()
     server.route("GET", url.url, Reply(200, data))
     ss.fetch(spec.urls())
@@ -408,14 +408,14 @@ def test_spec_urls_list_each_file_once_with_its_size_and_host(tmp_path, server):
 def test_a_url_array_is_signed_only_with_block_checks(tmp_path):
     data = b"x\n1\n2\n"
     (tmp_path / "x.csv").write_bytes(data)
-    checked = ss.CsvColumn(tmp_path / "x.csv", "x").checked()
+    checked = ss.Csv(tmp_path / "x.csv", "x").checked()
     url = _url(data, "https://data.example.org/x.csv")
 
     def spec(array):
-        return ss.RecordingSpec("r", [ss.Table("t", ss.NoIndex(), [ss.Column("x", "double")],
+        return ss.RecordingSpec("r", [ss.Table("t", [ss.Column("x", "double")],
                                                [ss.Part({"x": array}, row_count=2)])])
 
     with pytest.raises(ss.SpecError, match="block checks"):
-        spec(ss.CsvColumn(url, "x")).signing_digest()
+        spec(ss.Csv(url, "x")).signing_digest()
     # With them, it is signed without downloading anything (the network is refused).
-    assert len(spec(ss.CsvColumn(url, "x", byte_range=checked.byte_range, check=checked.check)).signing_digest()) == 32
+    assert len(spec(ss.Csv(url, "x", byte_range=checked.byte_range, check=checked.check)).signing_digest()) == 32

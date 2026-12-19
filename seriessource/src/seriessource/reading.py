@@ -2,8 +2,8 @@
 
 Opening opens no file. A part's arrays open when first used, each as its
 column's type, checked to have the part's row count. Values are checked as
-they are read: category codes listed, status codes declared, the times of an
-irregular index never decreasing.
+they are read: category codes listed, status codes declared, stored x never
+decreasing.
 
 A recording keeps at most `MAX_OPEN_READERS` readers open, closing the least
 recently used; one closed so is opened again when next read, and must find
@@ -14,21 +14,20 @@ system's limit on open files, and values never change silently.
 
 from __future__ import annotations
 
-import math
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager
-from fractions import Fraction
 from typing import Any, Callable, Iterator, Mapping
 
 import numpy as np
 
 from .arrays import _plain_int
-from .csvarrays import CsvColumn, CsvShare
+from .canonical import digest
+from .csvarrays import Csv, CsvShare
 from .errors import Error, SourceChangedError
 from .hashing import BLOCK_ROWS
-from .recordings import RecordingSpec, Table, _after, _group_key, _open_type
-from .timeindex import SECONDS, IrregularCalendar, IrregularTime, PartIndex, parse_period
+from .ranges import Range, exact_key, key_gap, parse_period, period_kind
+from .recordings import RecordingSpec, Table, _group_key, _open_type
 
 _SourceCheck = Callable[[np.ndarray, int], None]
 
@@ -143,88 +142,99 @@ class _Lazy(Mapping[str, ColumnSource]):
         return len(self._names)
 
 
-class PartReader:
-    """A part opened for reading (section 7.4): its rows' `positions`, its
-    exact `index`, and readers of its `arrays` and `status`, each opened when
-    first used. The recording that gave it closes them."""
+class RangeSource:
+    """An x column's range, read (section 7.4): its values worked out
+    exactly, as its column's type gives them. `start` is the exact place of
+    the part's row 0 and `step` the step: `Fraction`s of a second (a
+    `datetime`, its start since 1970-01-01T00:00:00Z), `Fraction`s in the
+    column's unit (a number), or for a calendar the first period's text and
+    a whole number of periods. `array` is the `ss.Range`."""
 
-    def __init__(self, table: "TableReader", number: int, positions: tuple[int, int], index: PartIndex,
-                 joins_previous: bool) -> None:
+    def __init__(self, table: "TableReader", number: int, name: str, count: int) -> None:
+        resolved = table.table.range_x(number)
+        self.array = table.table.parts[number].arrays[name]
+        self._table, self._number, self._resolved = table, number, resolved
+        self._where = f"table {table.name!r}, part {number}, arrays[{name!r}]"
+        self.start = str(resolved.first) if resolved.kind == "period" else resolved.first
+        self.step = resolved.step
+        self.strings = resolved.dtype == "calendarPeriod"
+        self.length = count
+        self.dtype = np.dtype(object) if self.strings else resolved.values(0, 0).dtype
+        self._ordered = False  # whether row 0 was checked against the part before
+
+    def read_range(self, start: int, end: int) -> np.ndarray:
+        if not (_plain_int(start) and _plain_int(end) and 0 <= start <= end <= self.length):
+            raise IndexError(f"rows {start} to {end} are not within the array's {self.length}")
+        if start == 0 and end > 0 and not self._ordered:
+            with self._table._lock:
+                self._table._range_after_stored(self._number, self._where)
+            self._ordered = True
+        return self._resolved.values(int(start), int(end))
+
+    read_strings = read_range
+
+    def iter_blocks(self, block_size: int) -> Iterator[np.ndarray]:
+        for start in range(0, self.length, block_size):
+            yield self.read_range(start, min(start + block_size, self.length))
+
+    def identity(self) -> str:
+        return digest(self._resolved.identity_json(self.length))
+
+    def close(self) -> None:
+        pass
+
+    def __repr__(self) -> str:
+        return f"<RangeSource {self._where}: {self.length} rows from {self.start} by {self.step}>"
+
+
+class PartReader:
+    """A part opened for reading (section 7.4): its rows' `positions`,
+    readers of its `arrays` and `status`, each opened when first used, and
+    `x`, the reader of its x column (a `RangeSource` for a range), or None
+    for a table without x. The recording that gave it closes them."""
+
+    def __init__(self, table: "TableReader", number: int, positions: tuple[int, int],
+                 joins: Callable[[], bool]) -> None:
         part = table.table.parts[number]
         self._table = table
         self.number = number
         self.positions = positions
-        self.index = index
-        # Whether its rows run straight on from the part before with rows,
-        # so a plot draws no break between them: for a regular index, its
-        # first time is the last time before it plus a step; for
-        # irregularTime over numbers, it counts from the same start; for
-        # other irregular indexes and none, always; never for a table's
-        # first part.
-        self.joins_previous = joins_previous
-        self.arrays: Mapping[str, ColumnSource] = _Lazy(
+        self._joins = joins
+        self._joined: bool | None = None
+        self.arrays: Mapping[str, Any] = _Lazy(
             list(part.arrays), lambda name: table._source(number, "arrays", name))
         self.status: Mapping[str, ColumnSource] = _Lazy(
             list(part.status or {}), lambda name: table._source(number, "status", name))
 
     @property
+    def table(self) -> Table:
+        """The table spec it is a part of."""
+        return self._table.table
+
+    @property
+    def x(self) -> Any:
+        """The reader of its x column, or None for a table without x."""
+        name = self._table.table.x
+        return None if name is None else self.arrays[name]
+
+    @property
+    def joins_previous(self) -> bool:
+        """Whether its rows run straight on from the part before with rows,
+        so a plot draws no break between them (section 7.3): never for a
+        table's first part; for a table without x, always; with gapOver,
+        when its first x is within gapOver of the last x before it (reading
+        those two rows of stored x); without, for a range part when it
+        continues the range before it exactly, and always for stored x."""
+        if self._joined is None:
+            self._joined = self._joins()
+        return self._joined
+
+    @property
     def row_count(self) -> int:
         return self.positions[1] - self.positions[0]
 
-    def index_values(self, start: int = 0, stop: int | None = None) -> np.ndarray:
-        """The index of the part's rows `start` to `stop` (default: to its
-        end), counted from its first row, one value a row:
-
-        - `none`: positions, int64 (the table's, so `positions[0]` first);
-        - `regularInt`: int64, exactly;
-        - `regularFloat`: float64, each the float nearest the exact
-          start + row × step;
-        - `regularTime`: datetime64[ns] for moments (UTC), timedelta64[ns]
-          for elapsed times: exact when the time is a whole number of
-          nanoseconds, else the nearest (a "1/3 s" step), half up; a moment
-          outside the years 1678 to 2262 raises;
-        - `regularCalendar`: the periods as text, an object array, as a
-          `calendarPeriod` column holds them ("2024-01", "2024-W03");
-        - an irregular index (`irregularTime`, `irregularCalendar`,
-          `irregularArray`): its column's values as the column gives them,
-          read and checked (`arrays[index.column]`). Over numbers (an
-          `irregularTime` with a unit), a row's time is `index.start` +
-          value × unit.
-        """
-        count = self.row_count
-        stop = count if stop is None else stop
-        if not (_plain_int(start) and _plain_int(stop) and 0 <= start <= stop <= count):
-            raise IndexError(f"rows {start} to {stop} are not within the part's {count}")
-        start, stop = int(start), int(stop)
-        at = self.index
-        if at.column is not None:
-            return self.arrays[at.column].read_range(start, stop)
-        rows = np.arange(start, stop, dtype=np.int64)
-        if at.kind == "none":
-            return at.first + rows
-        if at.kind == "regularCalendar":
-            return _periods(parse_period(at.first, "a period"), at.step, rows)
-        if at.kind == "regularInt":
-            numbers, _ = _numerators(at.first, at.step, start, stop)
-            if numbers.dtype != np.int64:
-                raise Error(f"table {self._table.name!r}, part {self.number}: its index passes ±2^62, beyond what "
-                            "int64 holds here")
-            return numbers
-        if at.kind == "regularFloat":
-            numbers, denominator = _numerators(at.first, at.step, start, stop)
-            if numbers.dtype == np.int64 and np.abs(numbers).max(initial=0) <= 2**53 and denominator <= 2**53:
-                return numbers.astype(np.float64) / np.float64(denominator)  # one rounding: exact
-            return np.array([n / denominator for n in numbers.tolist()], dtype=np.float64)
-        # regularTime
-        numbers, denominator = _numerators(at.first * 10**9, at.step * 10**9, start, stop)
-        nanoseconds = _round_div(numbers, denominator)
-        if nanoseconds.dtype != np.int64:
-            raise Error(f"table {self._table.name!r}, part {self.number}: its times pass what datetime64[ns] holds "
-                        "(the years 1678 to 2262)")
-        return nanoseconds.view("datetime64[ns]" if at.clock else "timedelta64[ns]")
-
     def __repr__(self) -> str:
-        return f"<PartReader {self.number}: positions {self.positions}, {self.index.kind}>"
+        return f"<PartReader {self.number}: positions {self.positions}>"
 
 
 class TableReader:
@@ -234,7 +244,7 @@ class TableReader:
         self.recording = recording
         self.table = table
         self._counts: list[int | None] = [part.known_count() for part in table.parts]
-        self._sources: dict[tuple[int, str, str], ColumnSource] = {}
+        self._sources: dict[tuple[int, str, str], Any] = {}
         self._shares: dict[Any, CsvShare] = {}  # one per CSV file, format, range and check of a part
         self._lock = recording._lock
 
@@ -248,45 +258,53 @@ class TableReader:
 
     def count(self, number: int) -> int:
         """Part `number`'s row count: its `rowCount`, a binary extent, or the
-        length of its first column, opened for it."""
+        length of its first file array, opened for it."""
         with self._lock:
             if self._counts[number] is None:
-                self._source(number, "arrays", self.table.columns[0].name)
+                kind, name, _ = next(self.table.parts[number].all_arrays())
+                self._source(number, kind, name)
             return self._counts[number]
 
     def parts(self) -> Iterator[PartReader]:
-        """A `PartReader` for each part with rows, in order."""
+        """A `PartReader` for each part with rows, in order. Range parts
+        follow the range part before them strictly (SourceChangedError
+        once counts read from files show they do not)."""
         table = self.table
-        index = table.index
         position = table.first_position or 0
-        last = None  # the last time of the part before, for a regular index
-        start = None  # the start of the part before, for irregularTime over numbers
-        first_part = True
+        previous = None  # the part before with rows
         for number, part in enumerate(table.parts):
             count = self.count(number)
             if count == 0:
                 continue
-            if index.regular:
-                first = index.place(part.start, part.start_row)
-                if last is not None and not _after(first, last):
-                    raise SourceChangedError(f"table {table.name!r}: part {number} begins before the part before it "
-                                             f"ends (it has {count} rows); parts may not overlap")
-                joins = last is not None and first == index.next(last)
-                last = index.last(first, count)
-            elif isinstance(index, IrregularTime) and index.unit is not None:
-                place = index.place(part.start, None)
-                joins = start is not None and place == start
-                start = place
-            else:
-                joins = not first_part
+            resolved, before = table.range_x(number), None if previous is None else table.range_x(previous)
+            if resolved is not None and before is not None and \
+                    not resolved.key(0) > before.key(self.count(previous) - 1):
+                raise SourceChangedError(f"table {table.name!r}: part {number} begins before part {previous} ends "
+                                         f"(it has {count} rows); parts may not overlap")
             yield PartReader(self, number, (position, position + count),
-                             index.part_index(part.start, part.start_row, position), joins)
-            first_part = False
+                             lambda number=number, previous=previous: self._joins(number, previous))
+            previous = number
             position += count
+
+    def _joins(self, number: int, previous: int | None) -> bool:
+        if previous is None:
+            return False
+        table = self.table
+        if table.x is None:
+            return True
+        gap = table.gap()
+        with self._lock:
+            if gap is not None:
+                return key_gap(self._last_key(previous), self._first_key(number)) <= gap
+        resolved, before = table.range_x(number), table.range_x(previous)
+        if resolved is None:
+            return True
+        return before is not None and before.step == resolved.step and \
+            before.at(self.count(previous)) == resolved.at(0)
 
     # -- opening arrays
 
-    def _source(self, number: int, kind: str, name: str) -> ColumnSource:
+    def _source(self, number: int, kind: str, name: str) -> Any:
         with self._lock:
             key = (number, kind, name)
             if key in self._sources:
@@ -295,11 +313,15 @@ class TableReader:
             table = self.table
             part = table.parts[number]
             spec = getattr(part, kind)[name]
+            if isinstance(spec, Range):
+                source = RangeSource(self, number, name, self.count(number))
+                self._sources[key] = source
+                return source
             where = f"table {table.name!r}, part {number}, {kind}[{name!r}]"
             dtype, nullable = _open_type(table, name, kind)
 
             def opener() -> Any:
-                if isinstance(spec, CsvColumn):
+                if isinstance(spec, Csv):
                     share = self._shares.setdefault((number, _group_key(spec), spec.check), CsvShare())
                     return spec.open(dtype, nullable=nullable, share=share)
                 return spec.open(dtype, nullable=nullable)
@@ -331,39 +353,70 @@ class TableReader:
         column = self.table.columns[name]
         if column.categories is not None:
             checks.append(_listed(set(column.categories), where, "category code", "is not one of its categories"))
-        index = self.table.index
-        if name == index.column and isinstance(index, (IrregularTime, IrregularCalendar)):
+        if name == self.table.x:
             checks.append(self._order_check(number, where))
-        elif name == index.column and index.column is not None:
-            checks.append(_finite(where))
         return checks
 
-    # -- the order of times (section 7.2)
+    # -- the order of x (section 7.2)
 
-    def _keys(self, number: int, values: np.ndarray, where: str, row: int) -> list[Any]:
-        """Each value's time as something ordered exactly, or raises for a
-        value that is not a time."""
-        index = self.table.index
-        if isinstance(index, IrregularTime):
-            if index.unit is None:  # datetime64[ns]
-                if np.isnat(values).any():
-                    at = int(np.argmax(np.isnat(values)))
-                    raise SourceChangedError(f"{where}, row {row + at} has no time")
-                return values.view(np.int64)
-            if values.dtype.kind == "f" and not np.isfinite(values).all():
-                at = int(np.argmax(~np.isfinite(values)))
-                raise SourceChangedError(f"{where}, row {row + at}: {values[at]} is not a time")
-            return values
-        if index.unit is not None:  # dates, each the first day of a period
+    def _first_key(self, number: int) -> Any:
+        """The exact place of part `number`'s first row (reading it if stored)."""
+        resolved = self.table.range_x(number)
+        if resolved is not None:
+            return resolved.key(0)
+        return self._stored_key(number, 0)
+
+    def _last_key(self, number: int) -> Any:
+        """The exact place of part `number`'s last row (reading it if stored)."""
+        count = self.count(number)
+        resolved = self.table.range_x(number)
+        if resolved is not None:
+            return resolved.key(count - 1)
+        return self._stored_key(number, count - 1)
+
+    def _stored_key(self, number: int, row: int) -> Any:
+        where = f"table {self.name!r}, part {number}, arrays[{self.table.x!r}]"
+        values = self._source(number, "arrays", self.table.x)._raw(row, row + 1)
+        self._keys(values, where, row)  # a value that is no place raises
+        return exact_key(values[0], self.table.x_column)
+
+    def _previous(self, number: int) -> int | None:
+        """The part before part `number` with rows, if any."""
+        for previous in range(number - 1, -1, -1):
+            if self.count(previous):
+                return previous
+        return None
+
+    def _range_after_stored(self, number: int, where: str) -> None:
+        """A range part's first row is not before the last row of a stored
+        part before it (range parts are checked against each other in
+        parts())."""
+        previous = self._previous(number)
+        if previous is None or self.table.range_x(previous) is not None:
+            return
+        _not_before(self._last_key(previous), self._first_key(number), where, "its first row")
+
+    def _keys(self, values: np.ndarray, where: str, row: int) -> Any:
+        """Stored x values as something ordered exactly (int64 or Periods),
+        or raises for a value that is no place."""
+        column = self.table.x_column
+        dtype = column.dtype
+        if dtype in ("datetime", "date"):
             if np.isnat(values).any():
                 at = int(np.argmax(np.isnat(values)))
-                raise SourceChangedError(f"{where}, row {row + at} has no date")
-            first = _period_starts(values, index.unit)
-            if not first.all():
-                at = int(np.argmax(~first))
-                raise SourceChangedError(f"{where}, row {row + at}: {values[at]} is not the first day of a "
-                                         f"{index.unit}")
+                raise SourceChangedError(f"{where}, row {row + at} has no time")
+            if dtype == "date":
+                first = _period_starts(values, period_kind(column))
+                if not first.all():
+                    at = int(np.argmax(~first))
+                    raise SourceChangedError(f"{where}, row {row + at}: {values[at]} is not the first day of a "
+                                             f"{period_kind(column)}")
             return values.view(np.int64)
+        if dtype != "calendarPeriod":
+            if values.dtype.kind == "f" and not np.isfinite(values).all():
+                at = int(np.argmax(~np.isfinite(values)))
+                raise SourceChangedError(f"{where}, row {row + at}: {values[at]} is not a place on x")
+            return values
         keys = []
         kind = None
         for at, text in enumerate(values.tolist()):
@@ -378,21 +431,12 @@ class TableReader:
             keys.append(period)
         return keys
 
-    def _exact(self, number: int, key: Any) -> Any:
-        """A key comparable across parts: over a number column, the part's
-        start + value × unit, exactly."""
-        index = self.table.index
-        if isinstance(index, IrregularTime) and index.unit is not None:
-            start = index.place(self.table.parts[number].start, None)
-            return start.seconds + Fraction(key.item() if hasattr(key, "item") else key) * SECONDS[index.unit]
-        return key.item() if hasattr(key, "item") else key
-
     def _order_check(self, number: int, where: str) -> _SourceCheck:
         """Checks every block a read touches, whole, the first time it is
         touched, and each block's first row against the row before it: so a
         decrease is found whichever rows are read (section 7.2)."""
         checked: set[int] = set()
-        name = self.table.index.column
+        name = self.table.x
 
         def check(values: np.ndarray, start: int) -> None:
             if len(values) == 0:
@@ -413,116 +457,35 @@ class TableReader:
 
     def _ordered(self, number: int, values: np.ndarray, start: int, where: str) -> None:
         """Rows from `start` do not decrease, nor from the row before them."""
-        keys = self._keys(number, values, where, start)
+        keys = self._keys(values, where, start)
         if isinstance(keys, np.ndarray):
             falls = np.flatnonzero(np.diff(keys) < 0)
             if falls.size:
-                raise SourceChangedError(f"{where}: the time at row {start + int(falls[0]) + 1} is before the "
-                                         "row before it; times may not decrease")
+                raise SourceChangedError(f"{where}: the x at row {start + int(falls[0]) + 1} is before the "
+                                         "row before it; x may not decrease")
         else:
             for at in range(1, len(keys)):
                 if keys[at] < keys[at - 1]:
                     raise SourceChangedError(f"{where}: the period at row {start + at} is before the row before "
-                                             "it; times may not decrease")
-        before = self._before(number, start, where)
-        if before is not None:
-            first = self._exact(number, keys[0])
-            if _kind_differs(before, first) or first < before:
-                place = f"row {start}" if start else "its first row"
-                raise SourceChangedError(f"{where}: the time at {place} is before the row before it (in this "
-                                         "part or the part before); times may not decrease")
-
-    def _before(self, number: int, start: int, where: str) -> Any:
-        """The exact time of the row before row `start` of part `number`:
-        in this part, or the last of the part before with rows."""
-        name = self.table.index.column
+                                             "it; x may not decrease")
         if start > 0:
-            source = self._source(number, "arrays", name)
-            return self._exact(number, self._keys(number, source._raw(start - 1, start), where, start - 1)[0])
-        for previous in range(number - 1, -1, -1):
-            count = self.count(previous)
-            if count:
-                source = self._source(previous, "arrays", name)
-                return self._exact(previous, self._keys(previous, source._raw(count - 1, count), where, count - 1)[0])
-        return None
-
-
-# --- index values (PartReader.index_values) ----------------------------------
-
-_INT64_SAFE = 2**62
-
-
-def _numerators(first: Fraction, step: Fraction, start: int, stop: int) -> tuple[np.ndarray, int]:
-    """(first + row × step for rows `start` to `stop`, as numerators over
-    one denominator; that denominator). int64 while every value and
-    product stays within ±2^62, else an object array of Python ints."""
-    first, step = Fraction(first), Fraction(step)
-    denominator = math.lcm(first.denominator, step.denominator)
-    a, b = int(first * denominator), int(step * denominator)
-    ends = (a, b, a + start * b, a + max(stop - 1, start) * b)
-    if all(abs(value) < _INT64_SAFE for value in ends):
-        return a + np.arange(start, stop, dtype=np.int64) * b, denominator
-    return a + np.arange(start, stop, dtype=np.int64).astype(object) * b, denominator
-
-
-def _round_div(numbers: np.ndarray, denominator: int) -> np.ndarray:
-    """numbers / denominator, rounded half up to whole numbers: int64, or
-    an object array if one does not fit."""
-    if denominator == 1:
-        result = numbers
-    elif numbers.dtype == np.int64 and denominator < _INT64_SAFE:
-        whole, rest = np.divmod(numbers, denominator)
-        return whole + (rest >= denominator - rest)
-    else:
-        result = np.array([(2 * n + denominator) // (2 * denominator) for n in numbers.tolist()], dtype=object)
-    if result.dtype == object:
-        if all(-2**63 < n < 2**63 for n in result.tolist()):
-            return result.astype(np.int64)
-    return result
-
-
-def _periods(first: Any, step: int, rows: np.ndarray) -> np.ndarray:
-    """The text of the periods `first` + row × `step`, as Period gives it."""
-    ordinals = first.ordinal + rows * step
-    kind = first.kind
-    if kind == "day":
-        text = np.datetime_as_string((ordinals - _EPOCH_ORDINAL).astype("datetime64[D]"), unit="D")
-    elif kind == "month":
-        text = np.datetime_as_string((ordinals - 1970 * 12).astype("datetime64[M]"), unit="M")
-    elif kind == "year":
-        text = np.datetime_as_string((ordinals - 1970).astype("datetime64[Y]"), unit="Y")
-    elif kind == "quarter":
-        years = np.datetime_as_string((ordinals // 4 - 1970).astype("datetime64[Y]"), unit="Y")
-        text = np.char.add(np.char.add(years, "-Q"), (ordinals % 4 + 1).astype(str))
-    else:  # week: its Monday's ordinal is ordinal × 7 + 1; its ISO year is its Thursday's
-        thursdays = (ordinals * 7 + 4 - _EPOCH_ORDINAL).astype("datetime64[D]")
-        years = thursdays.astype("datetime64[Y]")
-        weeks = (thursdays - years.astype("datetime64[D]")).astype(np.int64) // 7 + 1
-        text = np.char.add(np.char.add(np.datetime_as_string(years, unit="Y"), "-W"),
-                           np.char.zfill(weeks.astype(str), 2))
-    return np.asarray(text, dtype=object)
-
-
-_EPOCH_ORDINAL = 719163  # date(1970, 1, 1).toordinal()
-
-
-def _finite(where: str) -> _SourceCheck:
-    """An irregularArray's column: any order, but every row a value."""
-    def check(values: np.ndarray, start: int) -> None:
-        if values.dtype.kind == "f":
-            bad = ~np.isfinite(values)
-        elif values.dtype.kind == "M":
-            bad = np.isnat(values)
+            before = self._stored_key(number, start - 1)
         else:
-            return
-        if bad.any():
-            at = int(np.argmax(bad))
-            raise SourceChangedError(f"{where}, row {start + at}: {values[at]} is not a place on its index")
-    return check
+            previous = self._previous(number)
+            before = None if previous is None else self._last_key(previous)
+        if before is not None:
+            place = f"row {start}" if start else "its first row"
+            _not_before(before, exact_key(values[0], self.table.x_column), where, place)
 
 
-def _kind_differs(a: Any, b: Any) -> bool:
-    return hasattr(a, "kind") and hasattr(b, "kind") and a.kind != b.kind
+def _not_before(before: Any, first: Any, where: str, place: str) -> None:
+    """`first` (an exact key) is not before `before`, or SourceChangedError."""
+    if isinstance(before, tuple) and before[0] != first[0]:
+        raise SourceChangedError(f"{where}: {place} is a {first[0]}, but the row before it is a {before[0]}; a "
+                                 "column holds one kind of period")
+    if first < before:
+        raise SourceChangedError(f"{where}: the x at {place} is before the row before it (in this part or the part "
+                                 "before); x may not decrease")
 
 
 def _period_starts(days: np.ndarray, unit: str) -> np.ndarray:
@@ -621,4 +584,4 @@ class Recording:
         self.close()
 
 
-__all__ = ["MAX_OPEN_READERS", "ColumnSource", "PartReader", "Recording", "TableReader"]
+__all__ = ["MAX_OPEN_READERS", "ColumnSource", "PartReader", "RangeSource", "Recording", "TableReader"]

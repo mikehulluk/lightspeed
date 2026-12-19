@@ -21,7 +21,7 @@ from .csvarrays import (
     _SCAN_BYTES,
     CsvBlock,
     CsvCheck,
-    CsvColumn,
+    Csv,
     _IncompleteHeader,
     _Parser,
     _record_ends,
@@ -58,7 +58,7 @@ def _pread(path: str, start: int, end: int, short: bool = False) -> bytes:
     return data
 
 
-def _header(spec: CsvColumn, path: str, final: bool, read_before: bool) -> int:
+def _header(spec: Csv, path: str, final: bool, read_before: bool) -> int:
     """Where the first record of a CSV starts, its column checked; Waiting if
     its header is not complete and the file may still be being written."""
     try:
@@ -84,7 +84,7 @@ class CsvGrowth(Growth):
     record), or from nothing, to its file's end. `final`: the file is
     finished, so a last record without its line end is a row."""
 
-    def __init__(self, spec: CsvColumn, old: CsvColumn | None, final: bool) -> None:
+    def __init__(self, spec: Csv, old: Csv | None, final: bool) -> None:
         path = spec._local_path()
         self.spec, self.path = spec, path
         header_end = _header(spec, path, final, old is not None)
@@ -135,7 +135,7 @@ class CsvGrowth(Growth):
         if self.available < before:
             raise SourceRewrittenError(f"{path} holds {self.available} rows, fewer than the {before} read before")
 
-    def take(self, rows: int) -> CsvColumn:
+    def take(self, rows: int) -> Csv:
         check, keep = self.old.check, self.keep
         new = rows - keep * BLOCK_ROWS
         if new < 0:
@@ -211,7 +211,7 @@ class FixedGrowth(Growth):
 
 
 def growth(spec: ArraySpec, old: ArraySpec | None, final: bool) -> Growth:
-    if isinstance(spec, CsvColumn):
+    if isinstance(spec, Csv):
         return CsvGrowth(spec, old, final)
     if isinstance(spec, Raw):
         return RawGrowth(spec, old)
@@ -230,7 +230,7 @@ def ends_at_extent(spec: ArraySpec) -> bool:
         size = os.stat(path).st_size
     except OSError as error:
         raise _os_error(path, error, "looked at") from error
-    if isinstance(spec, CsvColumn):
+    if isinstance(spec, Csv):
         return size == spec.byte_range[1]
     return _raw_rows(spec, size) == spec.rows[1]
 

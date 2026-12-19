@@ -27,10 +27,10 @@ with tempfile.TemporaryDirectory() as folder:
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(folder / "run-*.h5"), id="rig", status_codes=ss.VALID_INVALID,
         tables=[ss.TableTemplate(
-            "t", index=ss.RegularTime(step="1 ms"),
-            columns=[ss.Column("force", "double", unit="N")],
-            part=ss.Part(arrays={"force": ss.Hdf5(ss.FILE, "/force")},
-                         status={"force": ss.CsvColumn(ss.FilePattern("{dir}/{stem}.status.csv"), "ok")}))])
+            "t", x="time",
+            columns=[ss.Column("time", "double", unit="ms"), ss.Column("force", "double", unit="N")],
+            part=ss.Part(arrays={"time": ss.Range(0, 1), "force": ss.Hdf5(ss.FILE, "/force")},
+                         status={"force": ss.Csv(ss.FilePattern("{dir}/{stem}.status.csv"), "ok")}))])
 
     spec = template.scan()
     part = spec.tables[0].parts[1]

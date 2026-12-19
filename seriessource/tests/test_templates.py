@@ -13,12 +13,18 @@ import seriessource as ss
 B = ss.BLOCK_ROWS
 
 
-def _csv_template(folder, glob="run-*.csv", updates="append", drop=None, index=None, unit="N"):
-    index = index or ss.RegularTime(step="1 ms")
+def _csv_template(folder, glob="run-*.csv", updates="append", drop=None, x="range", step="1", unit="N"):
+    """A template of `v`: on an x range of milliseconds, each file's rows
+    going on from the file before's; or (x="v") ordered along `v` itself."""
+    columns = [ss.Column("v", "double", unit=unit)]
+    arrays = {"v": ss.Csv(ss.FILE, "v")}
+    if x == "range":
+        columns.insert(0, ss.Column("time", "double", unit="ms"))
+        arrays = {"time": ss.Range("0", step), **arrays}
+        x = "time"
     return ss.RecordingSpecTemplate(
         files=ss.Glob(str(folder / glob)), updates=updates, drop=drop, id="rig",
-        tables=[ss.TableTemplate("t", index=index, columns=[ss.Column("v", "double", unit=unit)],
-                                 part=ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v")}))])
+        tables=[ss.TableTemplate("t", columns=columns, part=ss.Part(arrays=arrays), x=x)])
 
 
 def _rows(spec):
@@ -65,7 +71,7 @@ def test_raw_growth_least_row_count(tmp_path):
     x, y = tmp_path / "run-1.x", tmp_path / "run-1.y"
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(str(tmp_path / "run-*.x")), updates="append", id="r",
-        tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column("x", "double"), ss.Column("y", "double")],
+        tables=[ss.TableTemplate("t", [ss.Column("x", "double"), ss.Column("y", "double")],
                                  ss.Part(arrays={"x": ss.Raw(ss.FILE, "<f8"),
                                                  "y": ss.Raw(ss.FilePattern("{dir}/{stem}.y"), "<f8")}))])
     x.write_bytes(np.arange(5.0).tobytes())
@@ -161,7 +167,7 @@ def test_follow_state_of_another_template(tmp_path):
     state = tmp_path / "out.ssfollow"
     with _csv_template(tmp_path).follow(state):
         pass
-    other = _csv_template(tmp_path, index=ss.RegularTime(step="2 ms"))
+    other = _csv_template(tmp_path, step="2")
     with pytest.raises(ss.SpecError, match="another template"):
         with other.follow(state):
             pass
@@ -182,7 +188,7 @@ def test_unit_change_keeps_following(tmp_path):
 
 
 def _times_template(folder, drop="oldest"):
-    return _csv_template(folder, drop=drop, index=ss.IrregularArray(column="v"))
+    return _csv_template(folder, drop=drop, x="v")
 
 
 def test_drop_oldest_keeps_positions(tmp_path):
@@ -214,11 +220,10 @@ def test_files_gone(tmp_path):
 
 
 def test_drop_rules():
-    with pytest.raises(ss.SpecError, match="column"):
+    with pytest.raises(ss.SpecError, match="x stored in the files"):
         _csv_template(__import__("pathlib").Path("/x"), drop="oldest")
     with pytest.raises(ss.SpecError, match="append"):
-        _csv_template(__import__("pathlib").Path("/x"), updates="none", drop="oldest",
-                      index=ss.IrregularArray(column="v"))
+        _csv_template(__import__("pathlib").Path("/x"), updates="none", drop="oldest", x="v")
 
 
 # --- globs, patterns and parts ----------------------------------------------------------
@@ -241,21 +246,21 @@ def test_patterns():
         with pytest.raises(ss.SpecError):
             ss.FilePattern(bad)
     with pytest.raises(ss.SpecError, match="template"):
-        ss.CsvColumn(ss.FILE, "v").open()
+        ss.Csv(ss.FILE, "v").open()
 
 
 def test_part_rules(tmp_path):
     def make(part):
-        return ss.TableTemplate("t", ss.RegularInt(), [ss.Column("v", "double")], part)
+        return ss.TableTemplate("t", [ss.Column("v", "double")], part)
     with pytest.raises(ss.SpecError, match="ss.FILE"):
-        make(ss.Part(arrays={"v": ss.CsvColumn(ss.FilePattern("{dir}/{stem}.b"), "v")}))
+        make(ss.Part(arrays={"v": ss.Csv(ss.FilePattern("{dir}/{stem}.b"), "v")}))
     with pytest.raises(ss.SpecError, match="pattern"):
-        make(ss.Part(arrays={"v": ss.CsvColumn(tmp_path / "a.csv", "v")}))
-    with pytest.raises(ss.SpecError, match="row_count"):
-        make(ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v")}, row_count=3))
+        make(ss.Part(arrays={"v": ss.Csv(tmp_path / "a.csv", "v")}))
+    with pytest.raises(ss.SpecError, match="rowCount"):
+        make(ss.Part(arrays={"v": ss.Csv(ss.FILE, "v")}, row_count=3))
     with pytest.raises(ss.SpecError, match="pattern"):
-        ss.RecordingSpec("r", [ss.Table("t", ss.RegularInt(), [ss.Column("v", "double")],
-                                        [ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v")})])])
+        ss.RecordingSpec("r", [ss.Table("t", [ss.Column("v", "double")],
+                                        [ss.Part(arrays={"v": ss.Csv(ss.FILE, "v")})])])
 
 
 def test_since_of_another_template(tmp_path):
@@ -374,8 +379,8 @@ def test_bom_written_after_an_empty_scan(tmp_path):
     path.write_text("")
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(str(tmp_path / "run-*.csv")), updates="append", id="r",
-        tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column("v", "double")],
-                                 ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, column_number=0,
+        tables=[ss.TableTemplate("t", [ss.Column("v", "double")],
+                                 ss.Part(arrays={"v": ss.Csv(ss.FILE, column_number=0,
                                                                    format=ss.CsvFormat(header=False))}))])
     first = template.scan()
     assert first.tables[0].parts == ()                    # waits: it may begin with a BOM
@@ -404,8 +409,8 @@ def test_fixed_file_has_the_parts_rows(tmp_path):
     (tmp_path / "run-0.csv").write_text("v\n1\n2\n")
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(str(tmp_path / "run-*.csv")), updates="append", id="r",
-        tables=[ss.TableTemplate("t", ss.RegularInt(), [ss.Column("v", "double"), ss.Column("w", "double")],
-                                 ss.Part(arrays={"v": ss.CsvColumn(ss.FILE, "v"),
+        tables=[ss.TableTemplate("t", [ss.Column("v", "double"), ss.Column("w", "double")],
+                                 ss.Part(arrays={"v": ss.Csv(ss.FILE, "v"),
                                                  "w": ss.Npy(ss.FilePattern("{dir}/{stem}.npy"))}))])
     with pytest.raises(ss.SourceChangedError, match="written whole"):
         template.scan()
@@ -451,9 +456,8 @@ def test_after_every_part_dropped(tmp_path):
     (tmp_path / "run-0.csv").write_text("v\n1\n2\n")
     (tmp_path / "run-1.csv").write_text("v\n5\n")
     first = _times_template(tmp_path).scan()
-    last = ss.RecordingSpec("rig", [ss.Table("t", first.tables[0].index, first.tables[0].columns,
-                                             first.tables[0].parts[1:], 2)])
-    previous = ss.RecordingSpec("rig", [ss.Table("t", first.tables[0].index, first.tables[0].columns,
-                                                 first.tables[0].parts[:1])])
+    last = ss.RecordingSpec("rig", [ss.Table("t", first.tables[0].columns, first.tables[0].parts[1:], x="v",
+                                             first_position=2)])
+    previous = ss.RecordingSpec("rig", [ss.Table("t", first.tables[0].columns, first.tables[0].parts[:1], x="v")])
     with pytest.raises(ss.RowsLostError):
         last.after(previous)

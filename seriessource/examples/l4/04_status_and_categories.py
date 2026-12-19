@@ -29,8 +29,8 @@ codes = (ss.StatusCode(0, "valid", label="ok"), ss.StatusCode(9, "absent", label
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     with ss.RecordingWriter(folder / "run.h5", status_codes=codes) as out:
-        out.table("t", time=ss.RegularTime(step="1 s"),
-                  columns=[ss.Column("force", "double"),
+        out.table("t", x=ss.Range(0, 1), x_name="seconds",
+                  columns=[ss.Column("seconds", "double", unit="s"), ss.Column("force", "double"),
                            ss.Column("state", "category", categories={0: "idle", 3: "running"})],
                   status=["force"])
         out.write("t", {"force": [1.0, 2.0], "state": ["idle", "running"]})            # status: all ok

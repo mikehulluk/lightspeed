@@ -23,10 +23,11 @@ with tempfile.TemporaryDirectory() as folder:
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(log), updates="append", id="rig",     # append: the file only grows
         tables=[ss.TableTemplate(
-            "t", index=ss.IrregularTime(column="time", unit="s", start="2026-12-18T09:00:00Z"),
-            columns=[ss.Column("time", "double"), ss.Column("force", "double", unit="N")],
-            part=ss.Part(arrays={"time": ss.CsvColumn(ss.FILE, "Time (s)"),
-                                 "force": ss.CsvColumn(ss.FILE, "Force (N)")}))])
+            "t", x="time",
+            columns=[ss.Column("time", "datetime"), ss.Column("force", "double", unit="N")],
+            # The file's seconds, counted from a known moment, are datetimes.
+            part=ss.Part(arrays={"time": ss.Csv(ss.FILE, "Time (s)", unit="s", origin="2026-12-18T09:00:00Z"),
+                                 "force": ss.Csv(ss.FILE, "Force (N)")}))])
 
     total = 0.0
     state = folder / "sum.ssfollow"                       # beside the output it describes

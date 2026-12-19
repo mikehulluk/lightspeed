@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     for name in ("exact.h5", "exact.csv"):
         with ss.RecordingWriter(folder / name) as out:
-            out.table("t", columns=[ss.Column("v", "double")])     # no index: rows by number
+            out.table("t", columns=[ss.Column("v", "double")])     # no x: rows by number
             out.write("t", {"v": values})
         back = column(out.spec, "v")
         print(name, np.array_equal(back, values, equal_nan=True))   # exact.h5 True, then exact.csv True

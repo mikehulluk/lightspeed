@@ -1,6 +1,6 @@
 """Additions after the re-review: `files()` and `relocated()`, `ss.bundle`,
-`PartReader.index_values`, `error.array`, `Table.array_identity`, index
-constructors taking Python and numpy values, and `write_json_atomic`'s
+a part's x (`PartReader.x`), `error.array`, `Table.array_identity`, ranges
+taking Python and numpy values, and `write_json_atomic`'s
 permissions."""
 
 import datetime as dt
@@ -17,7 +17,7 @@ import pytest
 
 import seriessource as ss
 from seriessource.files import write_json_atomic
-from seriessource.timeindex import Period, parse_period
+from seriessource.ranges import Period, parse_period
 
 UTC = dt.timezone.utc
 
@@ -46,16 +46,18 @@ def _mixed(folder):
         f["rec"] = records
         f["names"] = np.array([f"n{i % 7}" for i in range(70_000)], dtype=h5py.string_dtype())
         f["other"] = np.zeros(10)
-    csv = lambda name: ss.CsvColumn(folder / "trial.csv", name)
+    csv = lambda name: ss.Csv(folder / "trial.csv", name)
     spec = ss.RecordingSpec("mixed", [
-        ss.Table("csv", ss.RegularTime(step="1 ms"), [ss.Column("a", "double"), ss.Column("b", "integer")],
-                 [ss.Part({"a": csv("a"), "b": csv("b")})]),
-        ss.Table("npy", ss.RegularTime(step="1 ms"), [ss.Column("ramp", "double")],
-                 [ss.Part({"ramp": ss.Npy(folder / "ramp.npy", rows=(1000, 70_000))})]),
-        ss.Table("raw", ss.NoIndex(), [ss.Column("x", "integer"), ss.Column("y", "double")],
+        ss.Table("csv", [ss.Column("time", "double", unit="ms"), ss.Column("a", "double"),
+                         ss.Column("b", "integer")],
+                 [ss.Part({"time": ss.Range("0", "1"), "a": csv("a"), "b": csv("b")})], x="time"),
+        ss.Table("npy", [ss.Column("ms", "double", unit="ms"), ss.Column("ramp", "double")],
+                 [ss.Part({"ms": ss.Range("0", "1"), "ramp": ss.Npy(folder / "ramp.npy", rows=(1000, 70_000))})],
+                 x="ms"),
+        ss.Table("raw", [ss.Column("x", "integer"), ss.Column("y", "double")],
                  [ss.Part({"x": ss.Raw(folder / "pairs.bin", "<i2", stride=10, rows=(0, 69_000)),
                            "y": ss.Raw(folder / "pairs.bin", "<f8", offset=2, stride=10, rows=(1000, 70_000))})]),
-        ss.Table("h5", ss.NoIndex(), [ss.Column("g", "double"), ss.Column("f", "integer"), ss.Column("n", "text")],
+        ss.Table("h5", [ss.Column("g", "double"), ss.Column("f", "integer"), ss.Column("n", "text")],
                  [ss.Part({"g": ss.Hdf5(folder / "run.h5", "/grid", column=1, rows=(0, 66_000)),
                            "f": ss.Hdf5(folder / "run.h5", "/rec", field="x", rows=(0, 66_000)),
                            "n": ss.Hdf5(folder / "run.h5", "/names", rows=(0, 66_000))})]),
@@ -99,10 +101,10 @@ def test_files_lists_local_files_once_in_order(tmp_path):
 
 def test_files_leaves_out_urls_and_refuses_an_unknown_self(tmp_path):
     url = ss.Url("https://example.org/r.npy", "0" * 64, 10)
-    spec = ss.RecordingSpec("u", [ss.Table("t", ss.NoIndex(), [ss.Column("r", "double")],
+    spec = ss.RecordingSpec("u", [ss.Table("t", [ss.Column("r", "double")],
                                            [ss.Part({"r": ss.Npy(url)})])])
     assert spec.files() == [] and spec.urls() == [url]
-    selfish = ss.RecordingSpec("s", [ss.Table("t", ss.NoIndex(), [ss.Column("r", "double")],
+    selfish = ss.RecordingSpec("s", [ss.Table("t", [ss.Column("r", "double")],
                                               [ss.Part({"r": ss.Hdf5(ss.SELF, "/r")})])])
     with pytest.raises(ss.SpecError, match="file holding the spec"):
         selfish.files()
@@ -111,7 +113,7 @@ def test_files_leaves_out_urls_and_refuses_an_unknown_self(tmp_path):
 def test_files_names_a_writers_own_file_once_loaded(tmp_path):
     path = tmp_path / "w.h5"
     with ss.RecordingWriter(path, id="w") as writer:
-        writer.table("w", time=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")])
+        writer.table("w", x=ss.Range("0", "1"), x_name="t", columns=[ss.Column("x", "double")])
         writer.write("w", {"x": np.arange(5.0)})
     spec = ss.load(path)
     assert spec.files() == [str(path)]
@@ -170,7 +172,7 @@ def test_bundle_copies_each_file_once_up_to_its_extent(tmp_path):
 
 
 def test_bundle_refuses_an_unchecked_spec(tmp_path):
-    spec = ss.from_csv(_csv(tmp_path / "t.csv"), step="1 s")
+    spec = ss.from_csv(_csv(tmp_path / "t.csv"), x="t", units={"t": "s"})
     with pytest.raises(ss.SpecError, match="spec.checked"):
         ss.bundle(spec, tmp_path / "out", "t")
     assert not (tmp_path / "out").exists()
@@ -195,7 +197,7 @@ def test_two_sources_of_one_name_get_distinct_names(tmp_path):
     for sub in ("a", "b"):
         (tmp_path / sub).mkdir()
         np.save(tmp_path / sub / "x.npy", np.arange(5.0) + (sub == "b"))
-    spec = ss.RecordingSpec("two", [ss.Table("t", ss.NoIndex(), [ss.Column("p", "double"), ss.Column("q", "double")],
+    spec = ss.RecordingSpec("two", [ss.Table("t", [ss.Column("p", "double"), ss.Column("q", "double")],
                                              [ss.Part({"p": ss.Npy(tmp_path / "a" / "x.npy"),
                                                        "q": ss.Npy(tmp_path / "b" / "x.npy")})])]).checked()
     bundled = ss.bundle(spec, tmp_path / "out", "two")
@@ -224,7 +226,7 @@ def test_bundle_copies_a_downloaded_url_and_refuses_one_not_downloaded(tmp_path)
     data = local.read_bytes()
     url = ss.Url("https://data.example.org/runs/r%20one.npy", hashlib.sha256(data).hexdigest(), len(data))
     checked_local = ss.Npy(local).checked()
-    spec = ss.RecordingSpec("u", [ss.Table("t", ss.NoIndex(), [ss.Column("r", "double")],
+    spec = ss.RecordingSpec("u", [ss.Table("t", [ss.Column("r", "double")],
                                            [ss.Part({"r": ss.Npy(url, rows=checked_local.rows,
                                                                  check=checked_local.check)})])])
     with pytest.raises(ss.NotDownloaded):
@@ -243,7 +245,7 @@ def test_bundle_copies_a_downloaded_url_and_refuses_one_not_downloaded(tmp_path)
 def test_bundle_of_a_writers_own_file(tmp_path):
     path = tmp_path / "w.h5"
     with ss.RecordingWriter(path, id="w") as writer:
-        writer.table("w", time=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")])
+        writer.table("w", x=ss.Range("0", "1"), x_name="t", columns=[ss.Column("x", "double")])
         writer.write("w", {"x": np.arange(5.0)})
     spec = ss.load(path)
     bundled = ss.bundle(spec, tmp_path / "out", "w")
@@ -252,83 +254,118 @@ def test_bundle_of_a_writers_own_file(tmp_path):
     np.testing.assert_array_equal(_values(ss.load(tmp_path / "out" / "w.ssrec"))[("w", 0, "x")], np.arange(5.0))
 
 
-# --------------------------------------------------------------- index_values
+# --------------------------------------------------------------- a part's x
 
 
-def _index_values(index, parts, columns=(("v", "double"),)):
-    """index_values of every part of a one-table spec."""
-    table = ss.Table("t", index, [ss.Column(n, d) for n, d in columns], parts)
+def _xs(column, parts, x="t", start=0, stop=None):
+    """The x values of every part of a one-table spec: parts are (Range or
+    None for stored, row count)."""
+    arrays = []
+    for n, (array, rows) in enumerate(parts):
+        arrays.append(ss.Part({"t": array, "v": ss.Npy(_npys_at(n, rows))}))
+    table = ss.Table("t", [column, ss.Column("v", "double")], arrays, x=x)
     with ss.RecordingSpec("i", [table]).open() as recording:
-        return [part.index_values() for part in recording.table("t").parts()], recording
+        return [part.x.read_range(start, part.row_count if stop is None else stop)
+                if part.x.dtype != "text" else part.x.read_strings(start, part.row_count)
+                for part in recording.table("t").parts()]
 
 
-def test_index_values_of_regular_indexes(tmp_path):
+_FOLDER = []
+
+
+def _npys_at(n, rows):
+    path = _FOLDER[0] / f"v{n}.npy"
+    np.save(path, np.arange(rows, dtype=np.float64))
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _folder(tmp_path):
+    _FOLDER[:] = [tmp_path]
+
+
+def test_a_tables_without_x_has_no_part_x(tmp_path):
     a, b = _npys(tmp_path, 4, 3)
-    (first, second), _ = _index_values(ss.NoIndex(), [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)})])
-    assert first.dtype == np.int64 and first.tolist() == [0, 1, 2, 3] and second.tolist() == [4, 5, 6]
-    (ints,), _ = _index_values(ss.RegularInt(start=-5, step=3), [ss.Part({"v": ss.Npy(a)})])
+    table = ss.Table("t", [ss.Column("v", "double")], [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)})])
+    with ss.RecordingSpec("i", [table]).open() as recording:
+        assert [p.x for p in recording.table("t").parts()] == [None, None]
+
+
+def test_range_values_of_each_type():
+    (ints,) = _xs(ss.Column("t", "integer"), [(ss.Range(-5, 3), 4)])
     assert ints.dtype == np.int64 and ints.tolist() == [-5, -2, 1, 4]
-    (floats,), _ = _index_values(ss.RegularFloat(start="0.1", step="1/3"), [ss.Part({"v": ss.Npy(a)})])
+    (floats,) = _xs(ss.Column("t", "double"), [(ss.Range("0.1", "1/3"), 4)])
     assert floats.tolist() == [float(Fraction(1, 10) + n * Fraction(1, 3)) for n in range(4)]
-    (moments,), _ = _index_values(ss.RegularTime(start="2026-12-18T09:00:00Z", step="1/3 s"),
-                                  [ss.Part({"v": ss.Npy(a)})])
+    (moments,) = _xs(ss.Column("t", "datetime"), [(ss.Range("2026-12-18T09:00:00Z", "1/3 s"), 4)])
     assert moments.dtype == np.dtype("datetime64[ns]")
     assert moments.tolist() == np.array(["2026-12-18T09:00:00", "2026-12-18T09:00:00.333333333",
                                          "2026-12-18T09:00:00.666666667", "2026-12-18T09:00:01"],
                                         dtype="datetime64[ns]").tolist()
-    (elapsed,), _ = _index_values(ss.RegularTime(start="-2 ms", step="250 us"), [ss.Part({"v": ss.Npy(a)})])
-    assert elapsed.dtype == np.dtype("timedelta64[ns]")
-    assert elapsed.astype(np.int64).tolist() == [-2_000_000, -1_750_000, -1_500_000, -1_250_000]
+    (elapsed,) = _xs(ss.Column("t", "double", unit="ms"), [(ss.Range("-2", "0.25"), 4)])
+    assert elapsed.tolist() == [-2.0, -1.75, -1.5, -1.25]
 
 
-def test_index_values_of_a_part_by_start_row_and_a_range(tmp_path):
-    a, b = _npys(tmp_path, 4, 5)
-    parts = [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)}, start_row=10)]
-    table = ss.Table("t", ss.RegularTime(start="2026-01-01T00:00:00Z", step="1 s"), [ss.Column("v", "double")], parts)
+def test_range_values_by_start_row_and_a_range():
+    column = ss.Column("t", "datetime")
+    start = "2026-01-01T00:00:00Z"
+    parts = [(ss.Range(start, "1 s"), 4), (ss.Range(start, "1 s", start_row=10), 5)]
+    table = ss.Table("t", [column, ss.Column("v", "double")],
+                     [ss.Part({"t": r, "v": ss.Npy(_npys_at(n, rows))}) for n, (r, rows) in enumerate(parts)], x="t")
     with ss.RecordingSpec("i", [table]).open() as recording:
         second = list(recording.table("t").parts())[1]
-        values = second.index_values(1, 3)
-        assert values.tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
-                                           dtype="datetime64[ns]").tolist()
-        assert second.index_values(5).size == 0
+        assert second.x.start == Fraction(1767225610) and second.x.step == 1
+        assert second.x.read_range(1, 3).tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
+                                                              dtype="datetime64[ns]").tolist()
+        assert second.x.read_range(5, 5).size == 0
         with pytest.raises(IndexError):
-            second.index_values(2, 6)
+            second.x.read_range(2, 6)
         with pytest.raises(IndexError):
-            second.index_values(3, 2)
+            second.x.read_range(3, 2)
 
 
 @pytest.mark.parametrize(("start", "step"), [("2019-12-30", "3 day"), ("2020-W51", "1 week"), ("2015-W52", "2 week"),
                                              ("1999-11", "5 month"), ("2023-Q3", "1 quarter"), ("0998", "1 year")])
-def test_index_values_of_a_calendar_are_its_periods(tmp_path, start, step):
-    (path,) = _npys(tmp_path, 120)
-    (values,), _ = _index_values(ss.RegularCalendar(start=start, step=step), [ss.Part({"v": ss.Npy(path)})])
+def test_a_calendar_range_is_its_periods(start, step):
+    (values,) = _xs(ss.Column("t", "calendarPeriod"), [(ss.Range(start, step), 120)])
     first = parse_period(start, "start")
     count = int(step.split()[0])
-    assert values.dtype == object
-    assert values.tolist() == [str(Period(first.kind, first.ordinal + row * count)) for row in range(120)]
+    assert list(values) == [str(Period(first.kind, first.ordinal + row * count)) for row in range(120)]
 
 
-def test_index_values_of_an_irregular_index_are_its_column(tmp_path):
+def test_a_date_range_reads_as_dates():
+    (days,) = _xs(ss.Column("t", "date"), [(ss.Range("2024-02-28", "1 day"), 3)])
+    assert days.dtype == np.dtype("datetime64[D]") and days.astype(str).tolist() == [
+        "2024-02-28", "2024-02-29", "2024-03-01"]
+    (months,) = _xs(ss.Column("t", "date", unit="month"), [(ss.Range("2024-11", "1 month"), 3)])
+    assert months.astype(str).tolist() == ["2024-11-01", "2024-12-01", "2025-01-01"]
+
+
+def test_a_stored_x_is_its_column(tmp_path):
     path = tmp_path / "t.csv"
     path.write_text("time,v\n2026-01-01T00:00:00Z,1\n2026-01-01T00:00:01.5Z,2\n")
-    spec = ss.from_csv(path, time="time")
+    spec = ss.from_csv(path, x="time", types={"time": "datetime"})
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
-        values = part.index_values()
+        values = part.x.read_range(0, 2)
         assert values.dtype == np.dtype("datetime64[ns]")
         assert values.tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:01.5"],
                                            dtype="datetime64[ns]").tolist()
     path.write_text("t,v\n0,1\n2.5,2\n")
-    spec = ss.from_csv(path, time="t", unit="ms")
+    spec = ss.from_csv(path, x="t", units={"t": "ms"})
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
-        assert part.index_values().tolist() == [0.0, 2.5]
+        assert part.x.read_range(0, 2).tolist() == [0.0, 2.5]
+    spec = ss.from_csv(path, x="t", units={"t": "s"}, origin="2026-01-01T00:00:00Z")
+    assert spec.tables[0].columns["t"].dtype == "datetime"
+    with spec.open() as recording:
+        (part,) = recording.table(spec.tables[0].name).parts()
+        assert part.x.read_range(0, 2).tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:02.5"],
+                                                            dtype="datetime64[ns]").tolist()
 
 
-def test_index_values_of_a_moment_beyond_datetime64_raises(tmp_path):
-    (path,) = _npys(tmp_path, 3)
+def test_a_moment_beyond_datetime64_raises():
     with pytest.raises(ss.Error, match="1678 to 2262"):
-        _index_values(ss.RegularTime(start="2262-04-11T23:47:16Z", step="1 s"), [ss.Part({"v": ss.Npy(path)})])
+        _xs(ss.Column("t", "datetime"), [(ss.Range("2262-04-11T23:47:16Z", "1 s"), 3)])
 
 
 # --------------------------------------------------------------- error.array
@@ -359,7 +396,7 @@ def test_every_error_carries_its_array(tmp_path):
 def test_a_check_of_values_carries_its_array(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("v,s\n1,0\n2,7\n")
-    spec = ss.from_csv(path, step="1 s", status={"v": "s"}, codes=ss.VALID_INVALID)
+    spec = ss.from_csv(path, x_step="1 s", status={"v": "s"}, codes=ss.VALID_INVALID)
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
         with pytest.raises(ss.SourceChangedError, match="not declared") as caught:
@@ -373,7 +410,7 @@ def test_a_check_of_values_carries_its_array(tmp_path):
 def test_array_identity_is_the_identity_level_2_reads(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("v,c,s\n1,2,0\n2,3,1\n")
-    spec = ss.from_csv(path, step="1 s", types={"c": "category"}, categories={"c": {2: "two", 3: "three"}},
+    spec = ss.from_csv(path, x_step="1 s", types={"c": "category"}, categories={"c": {2: "two", 3: "three"}},
                        status={"v": "s"}, codes=ss.VALID_INVALID).checked()
     table = spec.tables[0]
     parts = spec.identity_json()["tables"][0]["parts"][0]
@@ -393,92 +430,73 @@ def test_array_identity_is_the_identity_level_2_reads(tmp_path):
         table.array_identity(-1, "arrays", "v")
 
 
-# --------------------------------------------------------------- index constructors
+# --------------------------------------------------------------- ranges from Python values
 
 
-def test_time_indexes_take_datetimes_and_timedeltas():
+def test_ranges_take_datetimes_and_timedeltas():
     moment = dt.datetime(2026, 12, 18, 10, 0, 0, 250_000, tzinfo=dt.timezone(dt.timedelta(hours=1)))
-    index = ss.RegularTime(start=moment, step=dt.timedelta(milliseconds=1))
-    assert index.to_json() == {"kind": "regularTime", "start": "2026-12-18T09:00:00.25Z", "step": "1 ms"}
-    assert ss.RegularTime(start=np.datetime64("2026-12-18T09:00:00.000000001"),
-                          step=np.timedelta64(90, "s")).to_json() == {
-        "kind": "regularTime", "start": "2026-12-18T09:00:00.000000001Z", "step": "90 s"}
-    assert ss.RegularTime(start=np.datetime64("2026-12"), step=np.timedelta64(2, "h")).start == "2026-12-01T00:00:00Z"
-    assert ss.RegularTime(start=dt.timedelta(seconds=-3), step=np.timedelta64(250, "us")).to_json() == {
-        "kind": "regularTime", "start": "-3 s", "step": "250 us"}
-    assert ss.RegularTime(start=dt.timedelta(0), step=np.timedelta64(1, "ps")).step == "1/1000000000000 s"
-    assert ss.IrregularTime(column="t", unit="ms", start=dt.datetime(2026, 1, 1, tzinfo=UTC),
-                            gap_over=dt.timedelta(minutes=2)).to_json() == {
-        "kind": "irregularTime", "column": "t", "unit": "ms", "start": "2026-01-01T00:00:00Z", "gapOver": "2 min"}
+    assert ss.Range(moment, dt.timedelta(milliseconds=1)).to_json() == {
+        "kind": "range", "start": "2026-12-18T09:00:00.25Z", "step": "1 ms"}
+    assert ss.Range(np.datetime64("2026-12-18T09:00:00.000000001"), np.timedelta64(90, "s")).to_json() == {
+        "kind": "range", "start": "2026-12-18T09:00:00.000000001Z", "step": "90 s"}
+    assert ss.Range(np.datetime64("2026-12-01T00"), np.timedelta64(2, "h")).start == "2026-12-01T00:00:00Z"
+    assert ss.Range(0, np.timedelta64(1, "ps")).step == "1/1000000000000 s"
 
 
-def test_a_naive_datetime_and_a_bare_number_are_refused():
+def test_a_naive_datetime_and_a_duration_start_are_refused():
     with pytest.raises(ss.SpecError, match="give it a tz"):
-        ss.RegularTime(start=dt.datetime(2026, 1, 1), step="1 s")
-    with pytest.raises(ss.SpecError, match="bare number"):
-        ss.RegularTime(step=0.001)
+        ss.Range(dt.datetime(2026, 1, 1), "1 s")
+    with pytest.raises(ss.SpecError, match="the duration"):
+        ss.Range(dt.timedelta(seconds=-3), "1 s")
     with pytest.raises(ss.SpecError, match="fixed length"):
-        ss.RegularTime(step=np.timedelta64(1, "M"))
+        ss.Range(0, np.timedelta64(1, "M"))
     with pytest.raises(ss.SpecError, match="NaT"):
-        ss.RegularTime(start=np.datetime64("NaT"), step="1 s")
+        ss.Range(np.datetime64("NaT"), "1 s")
     with pytest.raises(ss.SpecError, match="nanoseconds"):
-        ss.RegularTime(start=np.datetime64("2026-01-01T00:00:00.000000000001"), step="1 s")
+        ss.Range(np.datetime64("2026-01-01T00:00:00.000000000001"), "1 s")
 
 
-def test_calendars_take_dates():
-    assert ss.RegularCalendar(start=dt.date(2024, 4, 1), step="1 quarter").start == "2024-Q2"
-    assert ss.RegularCalendar(start=dt.date(2024, 1, 15), step="1 day").start == "2024-01-15"
-    assert ss.RegularCalendar(start=dt.date(2024, 12, 30), step="1 week").start == "2025-W01"
-    assert ss.RegularCalendar(start=np.datetime64("2024-03-01"), step="2 month").start == "2024-03"
-    assert ss.RegularCalendar(start=dt.date(2024, 1, 1), step="1 year").start == "2024"
+def test_calendar_ranges_take_dates():
+    assert ss.Range(dt.date(2024, 4, 1), "1 quarter").start == "2024-Q2"
+    assert ss.Range(dt.date(2024, 1, 15), "1 day").start == "2024-01-15"
+    assert ss.Range(dt.date(2024, 12, 30), "1 week").start == "2025-W01"
+    assert ss.Range(np.datetime64("2024-03-01"), "2 month").start == "2024-03"
+    assert ss.Range(dt.date(2024, 1, 1), "1 year").start == "2024"
     with pytest.raises(ss.SpecError, match="not the first day of a month"):
-        ss.RegularCalendar(start=dt.date(2024, 1, 2), step="1 month")
-    with pytest.raises(ss.SpecError, match="not a datetime"):
-        ss.RegularCalendar(start=dt.datetime(2024, 1, 1, tzinfo=UTC), step="1 day")
+        ss.Range(dt.date(2024, 1, 2), "1 month")
 
 
 @pytest.mark.parametrize(("value", "text"), [
     (0.1, "0.1"), (1e-05, "0.00001"), (1e20, "100000000000000000000"), (2.5, "2.5"), (-0.0, "0"), (3, "3"),
     (np.float32(0.1), "0.1"), (Fraction(1, 8), "0.125"), (Fraction(1, 3), "1/3"), (Fraction(-7, 2), "-3.5"),
     (decimal.Decimal("1.50"), "1.5"), (np.int64(4), "4"), (5e-324, None)])
-def test_regular_float_takes_numbers_exactly(value, text):
-    index = ss.RegularFloat(start=value, step=value if value > 0 else 1)
+def test_ranges_take_numbers_exactly(value, text):
+    x = ss.Range(value, value if value > 0 else 1)
     if text is not None:
-        assert index.start == text
+        assert x.start == text
     if isinstance(value, float):
-        assert float(index.start) == value
+        assert float(Fraction(x.start)) == value
 
 
-def test_regular_float_refuses_what_is_not_finite():
-    with pytest.raises(ss.SpecError, match="finite"):
-        ss.RegularFloat(step=float("nan"))
-    with pytest.raises(ss.SpecError, match="finite"):
-        ss.RegularFloat(step=float("inf"))
+def test_ranges_refuse_what_is_not_finite():
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ss.SpecError, match="finite"):
+            ss.Range(0, bad)
 
 
-def test_regular_int_keeps_plain_ints():
-    index = ss.RegularInt(start=np.int64(3), step=np.int32(2))
-    assert type(index.start) is int and type(index.step) is int
-    assert json.dumps(index.to_json())
-
-
-def test_a_parts_start_takes_the_same_values(tmp_path):
+def test_a_part_range_is_checked_against_its_column(tmp_path):
     a, b = _npys(tmp_path, 3, 3)
-    time = ss.Table("t", ss.RegularTime(start=dt.datetime(2026, 1, 1, tzinfo=UTC), step=dt.timedelta(seconds=1)),
-                    [ss.Column("v", "double")],
-                    [ss.Part({"v": ss.Npy(a)}),
-                     ss.Part({"v": ss.Npy(b)}, start=np.datetime64("2026-01-01T00:01:00"))])
-    assert time.parts[1].start == "2026-01-01T00:01:00Z"
-    assert time.to_json()["parts"][1]["start"] == "2026-01-01T00:01:00Z"
-    calendar = ss.Table("c", ss.RegularCalendar(start="2024-01", step="1 month"), [ss.Column("v", "double")],
-                        [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)}, start=dt.date(2024, 6, 1))])
-    assert calendar.parts[1].start == "2024-06"
-    number = ss.Table("n", ss.RegularFloat(step=0.5), [ss.Column("v", "double")],
-                      [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)}, start=10.25)])
-    assert number.parts[1].start == "10.25"
-    with pytest.raises(ss.SpecError, match="give it a tz"):
-        ss.Table("t", ss.RegularTime(step="1 s"), [ss.Column("v", "double")],
-                 [ss.Part({"v": ss.Npy(a)}, start=dt.datetime(2026, 1, 1))])
+    columns = [ss.Column("t", "datetime"), ss.Column("v", "double")]
+    time = ss.Table("t", columns,
+                    [ss.Part({"t": ss.Range(dt.datetime(2026, 1, 1, tzinfo=UTC), dt.timedelta(seconds=1)),
+                              "v": ss.Npy(a)}),
+                     ss.Part({"t": ss.Range(np.datetime64("2026-01-01T00:01:00"), "1 s"), "v": ss.Npy(b)})], x="t")
+    assert time.to_json()["parts"][1]["arrays"]["t"] == {"kind": "range", "start": "2026-01-01T00:01:00Z",
+                                                         "step": "1 s"}
+    with pytest.raises(ss.SpecError, match="is a moment"):
+        ss.Table("t", columns, [ss.Part({"t": ss.Range(10.25, "1 s"), "v": ss.Npy(a)})], x="t")
+    with pytest.raises(ss.SpecError, match="a number and a unit"):
+        ss.Table("t", columns, [ss.Part({"t": ss.Range("2026-01-01T00:00:00Z", 0.5), "v": ss.Npy(a)})], x="t")
 
 
 # --------------------------------------------------------------- write_json_atomic

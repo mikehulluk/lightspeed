@@ -15,9 +15,10 @@ from dataclasses import replace
 from typing import Any
 
 from .arrays import BLOCK_ROWS, ArraySpec, BlockCheck, selection_key
-from .csvarrays import CsvCheck, CsvColumn
+from .csvarrays import CsvCheck, Csv
 from .errors import Error, RowsLostError, SourceRewrittenError, SpecError
 from .growing import _pread
+from .ranges import Range
 from .recordings import Part, RecordingSpec, Table
 
 
@@ -30,8 +31,12 @@ def _require_checked(spec: RecordingSpec, what: str) -> None:
                                     f"{kind}[{name!r}] has none; use spec.checked()")
 
 
+def _ranges(part: Part) -> dict[str, Range]:
+    return {name: array for name, array in part.arrays.items() if isinstance(array, Range)}
+
+
 def _same_part(a: Part, b: Part) -> bool:
-    if (a.start, a.start_row) != (b.start, b.start_row):
+    if _ranges(a) != _ranges(b):
         return False
     pairs = list(a.all_arrays()), list(b.all_arrays())
     if [(k, n) for k, n, _ in pairs[0]] != [(k, n) for k, n, _ in pairs[1]]:
@@ -47,7 +52,7 @@ def _extends(old: ArraySpec, new: ArraySpec, where: str, verified: set[Any]) -> 
     re-read, so the columns of one file read it once."""
     if selection_key(old) != selection_key(new):
         raise SourceRewrittenError(f"{where} reads another file or selection than before")
-    if isinstance(old, CsvColumn):
+    if isinstance(old, Csv):
         same = (old.check.first_block, old.check.first_start, old.check.header, old.byte_range[0]) == \
             (new.check.first_block, new.check.first_start, new.check.header, new.byte_range[0])
         if not same or old.byte_range[1] > new.byte_range[1]:
@@ -64,7 +69,7 @@ def _extends(old: ArraySpec, new: ArraySpec, where: str, verified: set[Any]) -> 
         return
     # The last, short block may have grown: re-read the rows previous had of
     # it, verified against previous's own check.
-    if isinstance(old, CsvColumn):
+    if isinstance(old, Csv):
         # Its bytes, hashed: once for every column of the file.
         start, end, block = old.check.bounds(old.check.first_block + len(blocks) - 1)
         key = (str(old.file), start, end, block.sha256)
@@ -90,7 +95,7 @@ def _extends(old: ArraySpec, new: ArraySpec, where: str, verified: set[Any]) -> 
 def _rest(array: ArraySpec, rows_before: int, byte_after: int | None) -> ArraySpec:
     """`array` from row `rows_before` of its extent on, its check trimmed to
     the blocks those rows are in."""
-    if isinstance(array, CsvColumn):
+    if isinstance(array, Csv):
         check = array.check
         start = byte_after
         keep = 0
@@ -130,9 +135,8 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
             except KeyError:
                 raise SpecError(f"previous has no table {table.name!r}") from None
             # Columns as dataSha256 sees them: a label or unit may change.
-            if [c.identity_json() for c in old.columns] != [c.identity_json() for c in table.columns] or \
-                    old.index.identity_json() != table.index.identity_json():
-                raise SpecError(f"table {table.name!r} has other columns or another index than in previous")
+            if old.identity_json() != table.identity_json():
+                raise SpecError(f"table {table.name!r} has other columns, x or gapOver than in previous")
             reader = old_reading.table(table.name)
             counts = [reader.count(n) for n in range(len(old.parts))]
             position = (old.first_position or 0) + sum(counts)
@@ -168,7 +172,7 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
                         raise SourceRewrittenError(f"table {table.name!r}, part {number} is not what it was")
                 old_part, new_part = olds[last], table.parts[last]
                 where = f"table {table.name!r}, part {last}"
-                if (old_part.start, old_part.start_row) != (new_part.start, new_part.start_row) or \
+                if _ranges(old_part) != _ranges(new_part) or \
                         [(k, n) for k, n, _ in old_part.all_arrays()] != [(k, n) for k, n, _ in new_part.all_arrays()]:
                     raise SourceRewrittenError(f"{where} is not where it was")
                 verified: set[Any] = set()
@@ -178,14 +182,13 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
                 arrays = {}
                 for kind, name, array in new_part.all_arrays():
                     old_array = getattr(old_part, kind)[name]
-                    byte_after = old_array.byte_range[1] if isinstance(old_array, CsvColumn) else None
+                    byte_after = old_array.byte_range[1] if isinstance(old_array, Csv) else None
                     arrays[(kind, name)] = _rest(array, before, byte_after)
-                start_row = new_part.start_row
-                if table.index.regular:
-                    start_row = (new_part.start_row or 0) + before
+                # A range goes on from the rows read: the same places, from row `before`.
+                for name, array in _ranges(new_part).items():
+                    arrays[("arrays", name)] = replace(array, start_row=array.start_row + before)
                 rest = replace(new_part, arrays={n: arrays[("arrays", n)] for n in new_part.arrays},
                                status={n: arrays[("status", n)] for n in new_part.status} if new_part.status else None,
-                               start_row=start_row,
                                row_count=None if new_part.row_count is None else new_part.row_count - before)
                 if rest.known_count() != 0:
                     parts.append(rest)
@@ -199,21 +202,21 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
 
 
 def _check_order(spec: RecordingSpec, checks: list[tuple[str, int, int]]) -> None:
-    """The first new row's time, checked against the row before it (section
-    7.2): reading it within `spec` compares it with the row before."""
+    """The first new row's x, checked against the row before it (section
+    7.2): reading it within `spec` compares it with the row before. A
+    range's places are its spec's, and were checked when it was made."""
     from .reading import Recording
-    from .timeindex import IrregularCalendar, IrregularTime
 
     with Recording(spec) as reading:
         for name, number, row in checks:
             table = spec.table(name)
-            if not isinstance(table.index, (IrregularTime, IrregularCalendar)):
+            if table.x is None:
                 continue
             reader = reading.table(name)
             while number < len(table.parts) and reader.count(number) <= row:
                 number, row = number + 1, 0
             if number < len(table.parts):
-                reader._source(number, "arrays", table.index.column).read_range(row, row + 1)
+                reader._source(number, "arrays", table.x).read_range(row, row + 1)
 
 
 __all__ = ["after"]

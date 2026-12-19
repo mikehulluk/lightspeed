@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlsplit
 import numpy as np
 
 from .arrays import ArraySpec, Hdf5, Npy, Raw, _h5py, _os_error
-from .csvarrays import CsvColumn
+from .csvarrays import Csv
 from .errors import Error, NotDownloaded, SourceChangedError, SpecError
 from .files import EXTENSIONS, Path, Url, create_temporary
 from .hashing import BLOCK_ROWS
@@ -151,7 +151,7 @@ def _not_bundled(error: SourceChangedError, temporaries: dict[Any, str],
 def _copy(source: str, handle: int, temporary: str, arrays: list[ArraySpec]) -> None:
     """Copies what `arrays` read of `source` into the open temporary file."""
     try:
-        if isinstance(arrays[0], CsvColumn):
+        if isinstance(arrays[0], Csv):
             _copy_bytes(source, handle, max(array.byte_range[1] for array in arrays))
         elif isinstance(arrays[0], Raw):
             _copy_bytes(source, handle, max(_raw_bytes(array) for array in arrays))

@@ -1,7 +1,5 @@
 """Level 2 from CSV: every column of a file in one pass.
 
-PROPOSAL (not built yet): `time=` becomes `x=`.
-
 See doc/seriessource.md section 7.7.
 
 Run: uv run python examples/l2/02_csv.py

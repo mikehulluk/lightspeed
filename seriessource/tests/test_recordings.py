@@ -18,8 +18,18 @@ def _npy(path, values):
     return ss.Npy(path)
 
 
-def _table(name="t", index=None, columns=None, parts=(), **kw):
-    return ss.Table(name, index or ss.RegularTime(step="1 ms"), columns or [ss.Column("x", "double")], parts, **kw)
+T0 = "2026-12-18T09:00:00Z"
+
+
+def _table(name="t", columns=None, parts=(), **kw):
+    return ss.Table(name, columns or [ss.Column("x", "double")], parts, **kw)
+
+
+def _timed(*parts, **kw):
+    """A table of `x` on a datetime x range: each part (array, Range)."""
+    return _table(columns=[ss.Column("time", "datetime"), ss.Column("x", "double")], x="time",
+                  parts=[ss.Part({"time": r, "x": x}, **extra) for x, r, *more in parts
+                         for extra in [more[0] if more else {}]], **kw)
 
 
 def _spec(*tables, codes=None):
@@ -68,41 +78,52 @@ def test_column_names_are_unique_across_the_recording(tmp_path):
         _spec(_table("a"), _table("b"))
 
 
-def test_index_column_rules():
+def test_x_column_rules():
     cols = [ss.Column("t", "double"), ss.Column("x", "double")]
-    _table(index=ss.IrregularTime(column="t", unit="s"), columns=cols)
-    with pytest.raises(ss.SpecError, match="dtype is datetime"):
-        _table(index=ss.IrregularTime(column="t"), columns=cols)
+    _table(columns=cols, x="t")
     with pytest.raises(ss.SpecError, match="nullable"):
-        _table(index=ss.IrregularTime(column="t", unit="s"),
-               columns=[ss.Column("t", "double", nullable=True), ss.Column("x", "double")])
-    with pytest.raises(ss.SpecError, match="not one of its columns"):
-        _table(index=ss.IrregularTime(column="q", unit="s"), columns=cols)
-    with pytest.raises(ss.SpecError, match="calendarPeriod"):
-        _table(index=ss.IrregularCalendar(column="t"), columns=cols)
-    _table(index=ss.IrregularArray(column="t"), columns=[ss.Column("t", "text"), ss.Column("x", "double")])
+        _table(columns=[ss.Column("t", "double", nullable=True), ss.Column("x", "double")], x="t")
+    with pytest.raises(ss.SpecError, match="x names one of its columns"):
+        _table(columns=cols, x="q")
+    with pytest.raises(ss.SpecError, match="dtype is one of datetime"):
+        _table(columns=[ss.Column("t", "text"), ss.Column("x", "double")], x="t")
+    with pytest.raises(ss.SpecError, match="gapOver .* goes with x"):
+        _table(columns=cols, gap_over="1")
+    with pytest.raises(ss.SpecError, match="gapOver is a number and a unit"):
+        _table(columns=[ss.Column("t", "datetime"), ss.Column("x", "double")], x="t", gap_over="5")
 
 
-def test_parts_place_themselves(tmp_path):
+def test_a_range_is_only_the_x_columns(tmp_path):
     x = _npy(tmp_path / "x.npy", [1.0])
-    with pytest.raises(ss.SpecError, match="no start or startRow"):
-        _table(index=ss.IrregularArray(column="x"), parts=[ss.Part({"x": x}, start_row=3)])
-    with pytest.raises(ss.SpecError, match="same kind of time"):
-        _table(index=ss.RegularTime(start="2026-01-01T00:00:00Z", step="1 s"), parts=[ss.Part({"x": x}, start="5 s")])
+    with pytest.raises(ss.SpecError, match="only the table's x column may be"):
+        _table(parts=[ss.Part({"x": ss.Range("0", "1")})])
     with pytest.raises(ss.SpecError, match="startRow is a whole number from 0"):
-        _table(parts=[ss.Part({"x": x}, start_row=-1)])
+        ss.Range(T0, "1 s", start_row=-1)
+    with pytest.raises(ss.SpecError, match="is a moment"):
+        _timed((x, ss.Range("5 s", "1 s")))
+    with pytest.raises(ss.SpecError, match="give its rowCount"):
+        _table(columns=[ss.Column("t", "double")], x="t", parts=[ss.Part({"t": ss.Range("0", "1")})])
+    with pytest.raises(ss.SpecError, match="more than 0"):
+        _timed((x, ss.Range(T0, "0 s")))
+    with pytest.raises(ss.SpecError, match="whole numbers"):
+        _table(columns=[ss.Column("t", "integer")], x="t", parts=[ss.Part({"t": ss.Range("0", "0.5")}, row_count=1)])
+    with pytest.raises(ss.SpecError, match="column's unit, month"):
+        _table(columns=[ss.Column("d", "date", unit="month")], x="d",
+               parts=[ss.Part({"d": ss.Range("2024-01-01", "1 day")}, row_count=1)])
+    with pytest.raises(ss.SpecError, match="holds datetimes"):
+        _table(parts=[ss.Part({"x": ss.Npy(tmp_path / "x.npy", unit="s", origin=T0)})])
 
 
 def test_overlap_found_when_counts_are_given(tmp_path):
     x = _npy(tmp_path / "x.npy", np.zeros(10))
-    with pytest.raises(ss.SpecError, match="overlap"):
-        _table(parts=[ss.Part({"x": x}, row_count=10), ss.Part({"x": x}, row_count=10, start_row=9)])
-    _table(parts=[ss.Part({"x": x}, row_count=10), ss.Part({"x": x}, row_count=10, start_row=10)])
+    with pytest.raises(ss.SpecError, match="part 1 begins before part 0 ends"):
+        _timed((x, ss.Range(T0, "1 ms"), {"row_count": 10}), (x, ss.Range(T0, "1 ms", start_row=9), {"row_count": 10}))
+    _timed((x, ss.Range(T0, "1 ms"), {"row_count": 10}), (x, ss.Range(T0, "1 ms", start_row=10), {"row_count": 10}))
 
 
 def test_overlap_found_when_read(tmp_path):
     x = _npy(tmp_path / "x.npy", np.zeros(10))
-    spec = _spec(_table(parts=[ss.Part({"x": x}), ss.Part({"x": x}, start_row=5)]))
+    spec = _spec(_timed((x, ss.Range(T0, "1 ms")), (x, ss.Range(T0, "1 ms", start_row=5))))
     with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="overlap"):
         list(recording.table_of("x").parts())
 
@@ -138,13 +159,14 @@ def test_opening_opens_no_file(tmp_path):
 def test_positions_times_and_counts(tmp_path):
     a = _npy(tmp_path / "a.npy", np.arange(4.0))
     b = _npy(tmp_path / "b.npy", np.arange(3.0))
-    spec = _spec(_table(index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
-                        parts=[ss.Part({"x": a}), ss.Part({"x": b}, start_row=4)], first_position=10))
+    spec = _spec(_timed((a, ss.Range(T0, "1 ms")), (b, ss.Range(T0, "1 ms", start_row=4)), first_position=10))
     with spec.open() as recording:
         parts = list(recording.table_of("x").parts())
-    assert [p.positions for p in parts] == [(10, 14), (14, 17)]
-    assert parts[1].index.first - parts[0].index.first == Fraction(4, 1000)
-    assert parts[1].index.clock is True
+        assert [p.positions for p in parts] == [(10, 14), (14, 17)]
+        assert parts[1].x.start - parts[0].x.start == Fraction(4, 1000)
+        assert parts[1].x.step == Fraction(1, 1000)
+        assert parts[1].x.read_range(0, 1)[0] == np.datetime64("2026-12-18T09:00:00.004", "ns")
+        assert [p.joins_previous for p in parts] == [False, True]
 
 
 def test_array_count_must_match_the_part(tmp_path):
@@ -175,14 +197,17 @@ def test_category_and_status_codes_checked_when_read(tmp_path):
             part.status["s"].read_range(0, 3)
 
 
-def _irregular(tmp_path, *parts, unit="s", starts=None):
+def _irregular(tmp_path, *parts, origins=None):
     specs = []
     for n, values in enumerate(parts):
         t = _npy(tmp_path / f"t{n}.npy", np.asarray(values, dtype=float))
+        if origins is not None:
+            t = dataclasses.replace(t, unit="s", origin=origins[n])
         x = _npy(tmp_path / f"x{n}.npy", np.zeros(len(values)))
-        specs.append(ss.Part({"t": t, "x": x}, start=None if starts is None else starts[n]))
-    return _spec(_table(index=ss.IrregularTime(column="t", unit=unit),
-                        columns=[ss.Column("t", "double"), ss.Column("x", "double")], parts=specs))
+        specs.append(ss.Part({"t": t, "x": x}))
+    dtype = "double" if origins is None else "datetime"
+    return _spec(_table(x="t", columns=[ss.Column("t", dtype, unit=None if origins else "s"),
+                                        ss.Column("x", "double")], parts=specs))
 
 
 def test_irregular_times_may_not_decrease(tmp_path):
@@ -202,27 +227,32 @@ def test_irregular_times_across_parts(tmp_path):
         parts = list(recording.table_of("t").parts())
         with pytest.raises(ss.SourceChangedError, match="first row"):
             parts[1].arrays["t"].read_range(0, 2)
-    # Trials each counting from 0, each with its own start, are in order.
-    ok = _irregular(tmp_path, [0, 5], [0, 1], starts=["0 s", "10 s"])
-    assert [v.tolist() for v in _read(ok, "t")] == [[0, 5], [0, 1]]
+    # Trials each counting from 0, each from its own origin, are in order.
+    ok = _irregular(tmp_path, [0, 5], [0, 1], origins=[T0, "2026-12-18T09:00:10Z"])
+    assert [v.tolist() for v in _read(ok, "t")] == [
+        [np.datetime64(T0[:-1], "ns").astype(int), np.datetime64("2026-12-18T09:00:05", "ns").astype(int)],
+        [np.datetime64("2026-12-18T09:00:10", "ns").astype(int), np.datetime64("2026-12-18T09:00:11", "ns").astype(int)]]
+    late = _irregular(tmp_path, [0, 5], [0, 1], origins=[T0, "2026-12-18T09:00:01Z"])
+    with late.open() as recording, pytest.raises(ss.SourceChangedError, match="first row"):
+        list(recording.table_of("t").parts())[1].arrays["t"].read_range(0, 1)
 
 
-def test_index_column_has_no_nan(tmp_path):
+def test_x_column_has_no_nan(tmp_path):
     spec = _irregular(tmp_path, [0, np.nan])
-    with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="not a time"):
+    with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="not a place"):
         next(recording.table_of("t").parts()).arrays["t"].read_range(0, 2)
 
 
 def test_calendar_columns(tmp_path):
     path = tmp_path / "m.csv"
     path.write_text("month,v\n2024-01,1\n2024-03,2\n2024-02,3\n")
-    spec = ss.from_csv(path, time="month", types={"month": "calendarPeriod"})
+    spec = ss.from_csv(path, x="month", types={"month": "calendarPeriod"})
     with spec.open() as recording:
         source = next(recording.table_of("v").parts()).arrays["month"]
         with pytest.raises(ss.SourceChangedError, match="row 2"):
             source.read_strings(0, 1)
     path.write_text("day,v\n2024-01-01,1\n2024-02-03,2\n")
-    spec = ss.from_csv(path, time="day", unit="month", types={"day": "date"})
+    spec = ss.from_csv(path, x="day", types={"day": "date"}, units={"day": "month"})
     with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="first day of a month"):
         next(recording.table_of("v").parts()).arrays["day"].read_range(0, 2)
 
@@ -242,7 +272,7 @@ def test_closing_closes_every_reader(tmp_path):
 def _csv_spec(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x,ok\n0,1.5,0\n1,2.5,1\n")
-    return ss.from_csv(path, time="t", unit="s", status={"x": "ok"})
+    return ss.from_csv(path, x="t", units={"t": "s"}, status={"x": "ok"})
 
 
 def test_checked_hashes_a_csv_once_and_writes_same_as(tmp_path):
@@ -273,8 +303,8 @@ def test_same_as_rules(tmp_path):
     mixed = _csv_spec(tmp_path).checked()
     part = mixed.tables[0].parts[0]
     with pytest.raises(ss.SpecError, match="must all be checked, or none"):
-        _spec(ss.Table("t", mixed.tables[0].index, mixed.tables[0].columns, [ss.Part(
-            {**part.arrays, "x": ss.CsvColumn(tmp_path / "a.csv", "x")}, status=part.status)]), codes=ss.VALID_INVALID)
+        _spec(ss.Table("t", mixed.tables[0].columns, x="t", parts=[ss.Part(
+            {**part.arrays, "x": ss.Csv(tmp_path / "a.csv", "x")}, status=part.status)]), codes=ss.VALID_INVALID)
 
 
 def test_same_as_a_status_array(tmp_path):
@@ -283,8 +313,8 @@ def test_same_as_a_status_array(tmp_path):
     x = _npy(tmp_path / "x.npy", [1.0, 2.0])
     y = _npy(tmp_path / "y.npy", [1.0, 2.0])
     spec = _spec(_table(columns=[ss.Column("x", "double"), ss.Column("y", "double")], parts=[ss.Part(
-        {"x": x, "y": y}, status={"x": ss.CsvColumn(tmp_path / "s.csv", "a"),
-                                  "y": ss.CsvColumn(tmp_path / "s.csv", "b")})]), codes=ss.VALID_INVALID).checked()
+        {"x": x, "y": y}, status={"x": ss.Csv(tmp_path / "s.csv", "a"),
+                                  "y": ss.Csv(tmp_path / "s.csv", "b")})]), codes=ss.VALID_INVALID).checked()
     obj = spec.to_json(base=tmp_path)
     assert obj["tables"][0]["parts"][0]["status"]["y"]["check"] == {"kind": "sameAs", "status": "x"}
     assert ss.RecordingSpec.from_json(obj, base=tmp_path) == spec
@@ -325,16 +355,20 @@ def test_identity_follows_values_not_places(tmp_path):
     assert relabelled.identity() == spec.identity()
     assert ss.from_npy(tmp_path / "b" / "x.npy", step="2 ms").checked().identity() != spec.identity()
     assert ss.from_npy(tmp_path / "b" / "x.npy", step="1 ms", types={"x": "integer"}) \
-        .tables[0].columns[0].dtype == "integer"
+        .tables[0].columns["x"].dtype == "integer"
 
 
-def test_identity_of_a_part_is_its_first_time(tmp_path):
+def test_identity_of_a_range_is_its_first_value(tmp_path):
     x = _npy(tmp_path / "x.npy", np.arange(3.0)).checked()
-    one = _spec(_table(index=ss.RegularTime(start="2026-12-18T09:00:01Z", step="1 ms"), parts=[ss.Part({"x": x})]))
-    two = _spec(_table(index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
-                       parts=[ss.Part({"x": x}, start_row=1000)]))
+    one = _spec(_timed((x, ss.Range("2026-12-18T09:00:01Z", "1 ms"))))
+    two = _spec(_timed((x, ss.Range("2026-12-18T09:00:00.000Z", "0.001 s", start_row=1000))))
     assert one.identity() == two.identity()
-    assert one.identity_json()["tables"][0]["parts"][0]["first"] == {"moment": "1797584401"}
+    assert one.content_sha256() != two.content_sha256()  # as written
+    three = _spec(_timed((x, ss.Range("2026-12-18T09:00:01Z", "2 ms"))))
+    assert one.identity() != three.identity()
+    assert one.tables[0].array_identity(0, "arrays", "time") == ss.digest(
+        {"kind": "range", "first": {"moment": "1797584401"}, "step": {"seconds": "1/1000"}, "rows": 3,
+         "readAs": {"dtype": "datetime"}})
 
 
 def test_identity_leaves_out_what_changes_no_value(tmp_path):
@@ -352,7 +386,7 @@ def test_identity_leaves_out_what_changes_no_value(tmp_path):
 def test_renamed(tmp_path):
     spec = _csv_spec(tmp_path).renamed({"t": "time", "x": "force"})
     table = spec.tables[0]
-    assert table.columns.names() == ["time", "force"] and table.index.column == "time"
+    assert table.columns.names() == ["time", "force"] and table.x == "time"
     assert list(table.parts[0].status) == ["force"]
     with pytest.raises(ss.SpecError, match="no column"):
         spec.renamed({"q": "r"})
@@ -371,25 +405,27 @@ def test_from_hdf5(tmp_path):
         ss.from_hdf5(path, ["/a/x", "/b/x"])
     spec = ss.from_hdf5(path, {"u": "/a/x", "f": "/b/x"})
     assert [(c.name, c.dtype) for c in spec.tables[0].columns] == [("u", "natural"), ("f", "double")]
-    assert isinstance(spec.tables[0].index, ss.NoIndex) and spec.id == "a"
+    assert spec.tables[0].x is None and spec.id == "a"
     with pytest.raises(ss.SpecError, match="enum"):
         ss.from_hdf5(path, "/e")
     with pytest.raises(ss.SpecError, match="float16"):
         ss.from_hdf5(path, "/h")
     with pytest.raises(ss.SpecError, match="not both"):
-        ss.from_hdf5(path, "/b/x", step="1 s", time="x")
+        ss.from_hdf5(path, "/b/x", step="1 s", x="x")
 
 
 def test_from_csv_reads_only_the_header(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x\n0,oops\n")
-    spec = ss.from_csv(path, time="t", unit="s")
+    spec = ss.from_csv(path, x="t", units={"t": "s"})
     assert [(c.name, c.dtype) for c in spec.tables[0].columns] == [("t", "double"), ("x", "double")]
     with pytest.raises(ss.SpecError, match="codes="):
         ss.from_csv(path, codes=ss.VALID_INVALID)
     with pytest.raises(ss.SpecError, match="not a column"):
         ss.from_csv(path, types={"q": "text"})
-    assert isinstance(ss.from_csv(path, time="t").tables[0].index, ss.IrregularTime)  # date-times
+    assert ss.from_csv(path, x="t", types={"t": "datetime"}).tables[0].columns["t"].dtype == "datetime"
+    with pytest.raises(ss.SpecError, match="not both"):
+        ss.from_csv(path, x="t", x_step="1 s")
 
 
 # --- after ---------------------------------------------------------------------------
@@ -397,7 +433,7 @@ def test_from_csv_reads_only_the_header(tmp_path):
 
 def _log(path, rows):
     path.write_text("t,x\n" + "".join(f"{i},{i * 0.5}\n" for i in rows))
-    return ss.from_csv(path, time="t", unit="s").checked()
+    return ss.from_csv(path, x="t", units={"t": "s"}).checked()
 
 
 def test_after_gives_the_new_rows(tmp_path):
@@ -418,7 +454,7 @@ def test_after_checks_the_order_where_the_increment_begins(tmp_path):
     before = _log(path, range(10))
     with open(path, "a") as out:
         out.write("3,1\n")
-    now = ss.from_csv(path, time="t", unit="s").checked()
+    now = ss.from_csv(path, x="t", units={"t": "s"}).checked()
     with pytest.raises(ss.SourceChangedError, match="decrease"):
         now.after(before)
 
@@ -429,14 +465,14 @@ def test_after_refuses_rewritten_rows(tmp_path):
     text = path.read_text().replace("\n3,1.5\n", "\n3,9.5\n")
     path.write_text(text + "10,5.0\n")
     with pytest.raises(ss.SourceRewrittenError):
-        ss.from_csv(path, time="t", unit="s").checked().after(before)
+        ss.from_csv(path, x="t", units={"t": "s"}).checked().after(before)
 
 
 def test_after_needs_checks(tmp_path):
     path = tmp_path / "log.csv"
     before = _log(path, range(3))
     with pytest.raises(ss.SpecError, match="checked"):
-        ss.from_csv(path, time="t", unit="s").after(before)
+        ss.from_csv(path, x="t", units={"t": "s"}).after(before)
 
 
 def test_after_binary_trims_the_check(tmp_path):
@@ -446,7 +482,7 @@ def test_after_binary_trims_the_check(tmp_path):
     new = ss.from_npy(path, step="1 ms").checked().after(before)
     array = new.tables[0].parts[0].arrays["x"]
     assert array.rows == (100_000, 200_000) and array.check.first_block == 1
-    assert new.tables[0].parts[0].start_row == 100_000
+    assert new.tables[0].parts[0].arrays["time"] == ss.Range("0", "0.001", start_row=100_000)
     assert _read(new, "x")[0][:2].tolist() == [100_000.0, 100_001.0]
 
 
@@ -455,7 +491,7 @@ def test_a_part_reads_each_csv_once(tmp_path, monkeypatch):
     import seriessource.csvarrays as module
     path = tmp_path / "w.csv"
     path.write_text("t,a,b,ok\n" + "".join(f"{i},{i},{i * 2},0\n" for i in range(100_000)))
-    spec = ss.from_csv(path, time="t", unit="s", status={"b": "ok"})
+    spec = ss.from_csv(path, x="t", units={"t": "s"}, status={"b": "ok"})
     for checked in (False, True):
         calls = []
         read = module._CsvCore._read_block
@@ -475,7 +511,7 @@ def test_a_part_reads_each_csv_once(tmp_path, monkeypatch):
 def test_a_csv_rewritten_between_columns_raises(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x,y\n0,1,10\n1,2,20\n")
-    spec = ss.from_csv(path, time="t", unit="s")
+    spec = ss.from_csv(path, x="t", units={"t": "s"})
     with spec.open() as recording:
         part = next(recording.table_of("x").parts())
         part.arrays["x"].read_range(0, 2)
@@ -516,24 +552,20 @@ def test_headerless_columns_share_a_file(tmp_path):
     fmt = ss.CsvFormat(header=False)
     columns = [ss.Column("t", "double"), ss.Column("v", "double")]
     for check in (False, True):
-        arrays = {"t": ss.CsvColumn(path, column_number=0, format=fmt),
-                  "v": ss.CsvColumn(path, column_number=1, format=fmt)}
-        spec = _spec(_table(index=ss.IrregularTime(column="t", unit="s"), columns=columns,
-                            parts=[ss.Part(arrays)]))
+        arrays = {"t": ss.Csv(path, column_number=0, format=fmt),
+                  "v": ss.Csv(path, column_number=1, format=fmt)}
+        spec = _spec(_table(x="t", columns=columns, parts=[ss.Part(arrays)]))
         spec = spec.checked() if check else spec
         assert [_read(spec, n)[0].tolist() for n in ("v", "t")] == [[1.5, 2.5], [0, 1]]
 
 
-def test_irregular_array_index_column_rules(tmp_path):
-    with pytest.raises(ss.SpecError, match="nullable"):
-        _table(index=ss.IrregularArray(column="x"), columns=[ss.Column("x", "double", nullable=True)])
+def test_a_column_that_is_not_x_has_any_order(tmp_path):
     x = _npy(tmp_path / "x.npy", [3.0, 1.0, np.inf])
-    spec = _spec(_table(index=ss.IrregularArray(column="x"), parts=[ss.Part({"x": x})]))
+    spec = _spec(_table(parts=[ss.Part({"x": x})]))
+    assert _read(spec, "x")[0].tolist() == [3.0, 1.0, np.inf]  # unordered: a plot may still pick it as its x
     with spec.open() as recording:
-        source = next(recording.table_of("x").parts()).arrays["x"]
-        assert source.read_range(0, 2).tolist() == [3.0, 1.0]  # any order
-        with pytest.raises(ss.SourceChangedError, match="row 2"):
-            source.read_range(0, 3)
+        (part,) = recording.table_of("x").parts()
+        assert part.x is None and part.joins_previous is False
 
 
 def test_same_as_is_for_csv_only(tmp_path):
@@ -554,13 +586,13 @@ def test_checked_refuses_a_stored_type_its_column_cannot_take(tmp_path):
         f["s"] = np.full(10, 0.5)
         f["i"] = np.arange(10)
     codes = [ss.StatusCode(0, "valid", "ok")]
-    float_status = ss.RecordingSpec("a", [ss.Table("a", ss.NoIndex(), [ss.Column("v", "double")],
+    float_status = ss.RecordingSpec("a", [ss.Table("a", [ss.Column("v", "double")],
                                                    [ss.Part(arrays={"v": ss.Hdf5(path, "v")},
                                                             status={"v": ss.Hdf5(path, "s")})])],
                                     status_codes=codes)
     with pytest.raises(ss.SourceChangedError, match="integer column"):
         float_status.checked()
-    integers_as_text = ss.RecordingSpec("a", [ss.Table("a", ss.NoIndex(), [ss.Column("v", "text")],
+    integers_as_text = ss.RecordingSpec("a", [ss.Table("a", [ss.Column("v", "text")],
                                                        [ss.Part(arrays={"v": ss.Hdf5(path, "i")})])])
     with pytest.raises(ss.SourceChangedError, match="text column"):
         integers_as_text.checked()

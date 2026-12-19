@@ -15,9 +15,9 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping
 
-from .arrays import ArraySpec, _all_safe, _expect_object, _optional, _os_error, _required, selection_key
+from .arrays import _all_safe, _expect_object, _optional, _os_error, _required, selection_key
 from .canonical import digest
-from .csvarrays import CsvColumn
+from .csvarrays import Csv
 from .errors import (
     FollowerConflictError,
     RowsLostError,
@@ -40,7 +40,7 @@ from .recordings import (
     _part_to_json,
     check_id,
 )
-from .timeindex import Index, IrregularArray, IrregularCalendar, IrregularTime, index_from_json
+from .ranges import Range
 
 UPDATES = ("none", "append", "replace")
 
@@ -145,30 +145,39 @@ def _walk(folder: str, segments: list[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class TableTemplate:
-    """A template's table: columns sharing an index, and one part written
-    with file patterns (`ss.FILE`, `ss.FilePattern(...)`), filled in for each
-    matched file; or, in a template with `parts_from_files`, no part: each
-    file's own spec gives it."""
+    """A template's table: its columns, x and gapOver as a table's, and one
+    part written with file patterns (`ss.FILE`, `ss.FilePattern(...)`),
+    filled in for each matched file; or, in a template with
+    `parts_from_files`, no part: each file's own spec gives it. A range x in
+    the part is placed by the scan: each file's rows go on from the file
+    before's."""
 
     name: str
-    index: Index
     columns: Iterable[Column]
     part: Part | None = None
+    x: str | None = None
+    gap_over: Any = None
 
     def __post_init__(self) -> None:
         if self.part is None:
-            object.__setattr__(self, "columns", Table(self.name, self.index, self.columns).columns)
+            table = self._table()
+            object.__setattr__(self, "columns", table.columns)
+            object.__setattr__(self, "gap_over", table.gap_over)
             return
         if not isinstance(self.part, Part):
             raise SpecError(f"table template {self.name!r}: part is an ss.Part")
-        # The table's own rules (columns, index column, the part's arrays).
-        table = Table(self.name, self.index, self.columns, [self.part])
+        # The table's own rules (columns, x, the part's arrays).
+        table = Table(self.name, self.columns, [self.part], self.x, self.gap_over)
         object.__setattr__(self, "columns", table.columns)
+        object.__setattr__(self, "gap_over", table.gap_over)
         where = f"table template {self.name!r}"
         part = self.part
-        for name in ("start", "start_row", "row_count"):
-            if getattr(part, name) is not None:
-                raise SpecError(f"{where}: its part has no {name}: scan gives it")
+        if part.row_count is not None:
+            raise SpecError(f"{where}: its part has no rowCount: scan gives it")
+        for name, array in part.arrays.items():
+            if isinstance(array, Range) and array.start_row:
+                raise SpecError(f"{where}: its part's range has no startRow: scan gives it, each file's rows going "
+                                "on from the file before's")
         for kind, key, spec in part.all_arrays():
             if not isinstance(spec.file, FilePattern):
                 raise SpecError(f"{where}, {kind}[{key!r}]: a template's arrays name files by patterns (ss.FILE, "
@@ -180,13 +189,13 @@ class TableTemplate:
             raise SpecError(f"{where}: one of its part's arrays is the matched file itself (ss.FILE), so each part "
                             "can be told by its file")
 
-    def _table(self) -> Table:
-        return Table(self.name, self.index, self.columns, [])
+    def _table(self, parts: Iterable[Part] = (), first_position: int | None = None) -> Table:
+        return Table(self.name, self.columns, parts, self.x, self.gap_over, first_position)
 
     def fill(self, matched: str) -> Part:
-        """The part for one matched file, unchecked."""
-        def filled(spec: ArraySpec) -> ArraySpec:
-            return replace(spec, file=spec.file.fill(matched))
+        """The part for one matched file, unchecked (a range as written)."""
+        def filled(spec: Any) -> Any:
+            return spec if isinstance(spec, Range) else replace(spec, file=spec.file.fill(matched))
         part = self.part
         return Part({k: filled(v) for k, v in part.arrays.items()},
                     {k: filled(v) for k, v in part.status.items()} if part.status else None)
@@ -203,7 +212,8 @@ class TableTemplate:
         raise AssertionError
 
     def to_json(self, base: Any = None) -> dict[str, Any]:
-        obj = {"name": self.name, "index": self.index.to_json(), "columns": [c.to_json() for c in self.columns]}
+        obj = self._table().to_json()
+        del obj["parts"]
         if self.part is not None:
             obj["part"] = _part_to_json(self._table(), self.part, base)
         return obj
@@ -251,11 +261,11 @@ class RecordingSpecTemplate:
                 raise SpecError(f"drop is \"oldest\", not {self.drop!r}")
             if self.mode != "append":
                 raise SpecError("drop=\"oldest\" goes with updates=\"append\": files that come and go")
-            for table in tables if not self.parts_from_files else ():  # files' own times do not move
-                if not isinstance(table.index, (IrregularTime, IrregularCalendar, IrregularArray)):
-                    raise SpecError(f"table {table.name!r}: drop=\"oldest\" needs an index that takes its times from "
-                                    "a column; with a regular index, each file's startRow counts the rows before it, "
-                                    "so dropping a file would move every row")
+            for table in tables if not self.parts_from_files else ():  # files' own ranges do not move
+                if any(isinstance(array, Range) for array in table.part.arrays.values()):
+                    raise SpecError(f"table {table.name!r}: drop=\"oldest\" needs x stored in the files; a range "
+                                    "places each file's rows after the rows of the files before it, so a scan "
+                                    "from scratch after a file was dropped would move every row")
         # The recording's own rules (ids, status codes, unique column names).
         self._recording([t._table() for t in tables])
         for table in tables:
@@ -283,13 +293,12 @@ class RecordingSpecTemplate:
                                   for c in sorted(self.status_codes, key=lambda c: c.code)]
         tables = []
         for table in sorted(self.tables, key=lambda t: t.name):
-            entry = {"name": table.name, "index": table.index.filled_json(),
-                     "columns": [c.identity_json() for c in table.columns]}
+            entry = table._table().identity_json()
             if table.part is not None:
                 part = _part_to_json(table._table(), table.part, None)
                 for kind in ("arrays", "status"):
                     for key, spec in (getattr(table.part, kind) or {}).items():
-                        if isinstance(spec, CsvColumn):
+                        if isinstance(spec, Csv):
                             part[kind][key]["format"] = spec._identity_selection()["format"]
                 entry["part"] = part
             tables.append(entry)
@@ -343,13 +352,13 @@ class RecordingSpecTemplate:
             pattern = os.path.join(os.fspath(base), pattern)
         tables = []
         for entry in _required(obj, "tables", list, "template"):
-            _expect_object(entry, "a table template", {"name", "index", "columns", "part"})
+            _expect_object(entry, "a table template", {"name", "x", "gapOver", "columns", "part"})
             name = _required(entry, "name", str, "table template")
             part = _optional(entry, "part", dict, name)
-            tables.append(TableTemplate(name, index_from_json(entry.get("index")),
-                                        [Column.from_json(c) for c in _required(entry, "columns", list, name)],
+            tables.append(TableTemplate(name, [Column.from_json(c) for c in _required(entry, "columns", list, name)],
                                         None if part is None else
-                                        _part_from_json(part, entry, base, f"table template {name!r}", confine)))
+                                        _part_from_json(part, entry, base, f"table template {name!r}", confine),
+                                        _optional(entry, "x", str, name), _optional(entry, "gapOver", str, name)))
         codes = obj.get("statusCodes")
         return cls(Glob(pattern), tables, _required(obj, "id", str, "template"),
                    _optional(obj, "updates", str, "template"), _optional(obj, "drop", str, "template"),
@@ -392,18 +401,17 @@ class RecordingSpecTemplate:
         if len(counts) > 1:
             raise SpecError("since was not scanned from this template: its tables have different numbers of parts")
         for table in self.tables:
-            old = since.table(table.name)
-            if [c.identity_json() for c in old.columns] != [c.identity_json() for c in table.columns] or \
-                    old.index.identity_json() != table.index.identity_json():
-                raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns "
-                                "or another index")
+            if since.table(table.name).identity_json() != table._table().identity_json():
+                raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns, "
+                                "x or gapOver")
         files: list[str] = []
         for table in self.tables:
             for number, part in enumerate(since.table(table.name).parts):
                 matched = table.file_of(part)
                 expected = table.fill(matched)
                 if [(k, n, selection_key(s)) for k, n, s in expected.all_arrays()] != \
-                        [(k, n, selection_key(s)) for k, n, s in part.all_arrays()]:
+                        [(k, n, selection_key(s)) for k, n, s in part.all_arrays()] or \
+                        _unplaced(expected) != _unplaced(part):
                     raise SpecError(f"since was not scanned from this template: table {table.name!r}, part "
                                     f"{number} is not its part for {matched}")
                 if table is self.tables[0]:
@@ -428,8 +436,8 @@ class RecordingSpecTemplate:
                                                  "updates=\"none\": files do not change")
         # since's parts, described as the template describes them now: a
         # corrected title or unit is taken up.
-        return self._recording([Table(t.name, t.index, t.columns, since.table(t.name).parts,
-                                      since.table(t.name).first_position) for t in self.tables])
+        return self._recording([t._table(since.table(t.name).parts, since.table(t.name).first_position)
+                                for t in self.tables])
 
     def _grow(self, files: list[str], since: RecordingSpec, previous: list[str]) -> RecordingSpec:
         present = set(files)
@@ -485,13 +493,13 @@ class RecordingSpecTemplate:
                 table_parts.append(part)
         tables = []
         for table, table_parts, position in zip(self.tables, parts, first_positions):
-            if table.index.regular:
-                rows, placed = 0, []
-                for part in table_parts:
-                    placed.append(replace(part, start_row=rows))
-                    rows += part.row_count
-                table_parts = placed
-            tables.append(Table(table.name, table.index, table.columns, table_parts, position))
+            # A range goes on from the rows of the files before.
+            rows, placed = 0, []
+            for part in table_parts:
+                placed.append(replace(part, arrays={name: replace(array, start_row=rows) if isinstance(array, Range)
+                                                    else array for name, array in part.arrays.items()}))
+                rows += part.row_count
+            tables.append(table._table(placed, position))
         return self._recording(tables)
 
     def _parts_for(self, matched: str, olds: list[Part | None], final: bool, new: bool) -> list[Part]:
@@ -527,7 +535,7 @@ class RecordingSpecTemplate:
                 first = taken[lead]
                 taken[(kind, key)] = replace(getattr(filled, kind)[key], byte_range=first.byte_range,
                                              check=first.check)
-            made.append(Part({k: taken[("arrays", k)] for k in filled.arrays},
+            made.append(Part({k: taken.get(("arrays", k), v) for k, v in filled.arrays.items()},
                              {k: taken[("status", k)] for k in filled.status} if filled.status else None,
                              row_count=rows))
         return made
@@ -536,8 +544,8 @@ class RecordingSpecTemplate:
 
     def _file_parts(self, path: str, spec: Any) -> list[Part]:
         """The part of each table a file's own spec gives, or SpecError if
-        it is not one of this template's files. A part's start is written
-        out, so files of runs with different starts sit in one table."""
+        it is not one of this template's files. Each part keeps its own
+        range, so files of runs with different starts sit in one table."""
         if not isinstance(spec, RecordingSpec):
             raise SpecError(f"{path} holds a {type(spec).__name__}, not a RecordingSpec")
         if sorted(t.name for t in spec.tables) != sorted(t.name for t in self.tables):
@@ -550,9 +558,8 @@ class RecordingSpecTemplate:
         parts = []
         for table in self.tables:
             own = spec.table(table.name)
-            if [c.identity_json() for c in own.columns] != [c.identity_json() for c in table.columns] or \
-                    own.index.identity_json() != table.index.identity_json():
-                raise SpecError(f"{path} holds other columns or another index than the template's table "
+            if own.identity_json() != table._table().identity_json():
+                raise SpecError(f"{path} holds other columns, x or gapOver than the template's table "
                                 f"{table.name!r}")
             if len(own.parts) != 1 or own.first_position:
                 raise SpecError(f"{path}'s table {table.name!r} has {len(own.parts)} parts; a file a template reads "
@@ -562,9 +569,6 @@ class RecordingSpecTemplate:
                 if array.check is None or not array._has_extent() or part.row_count is None:
                     raise SpecError(f"{path}'s spec is not checked (table {table.name!r}, {kind}[{key!r}]): a file "
                                     "read with parts_from_files holds a checked spec, as RecordingWriter writes")
-            index = own.index
-            if part.start is None and (index.regular or (isinstance(index, IrregularTime) and index.unit)):
-                part = replace(part, start=index._table_start() if index.regular else (index.start or "0 s"))
             parts.append(part)
         return parts
 
@@ -573,8 +577,8 @@ class RecordingSpecTemplate:
         """The recording of files' own specs, in order: each one part of
         every table."""
         rows: list[list[Part]] = [self._file_parts(path, spec) for path, spec in specs]
-        tables = [Table(t.name, t.index, t.columns, [file_parts[n] for file_parts in rows],
-                        first_positions[n] if first_positions else None) for n, t in enumerate(self.tables)]
+        tables = [t._table([file_parts[n] for file_parts in rows], first_positions[n] if first_positions else None)
+                  for n, t in enumerate(self.tables)]
         return self._recording(tables)
 
     def _load_file(self, path: str) -> Any:
@@ -642,15 +646,13 @@ class RecordingSpecTemplate:
 
     def _from_this(self, since: RecordingSpec) -> list[tuple[Part, ...]]:
         """`since`'s parts, a tuple of each table's for each file, checking
-        it has this template's tables, columns and index."""
+        it has this template's tables, columns, x and gapOver."""
         if sorted(t.name for t in since.tables) != sorted(t.name for t in self.tables):
             raise SpecError("since was not scanned from this template: its tables differ")
         for table in self.tables:
-            old = since.table(table.name)
-            if [c.identity_json() for c in old.columns] != [c.identity_json() for c in table.columns] or \
-                    old.index.identity_json() != table.index.identity_json():
-                raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns "
-                                "or another index")
+            if since.table(table.name).identity_json() != table._table().identity_json():
+                raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns, "
+                                "x or gapOver")
         counts = {len(since.table(t.name).parts) for t in self.tables}
         if len(counts) > 1:
             raise SpecError("since was not scanned from this template: its tables have different numbers of parts")
@@ -665,6 +667,11 @@ class RecordingSpecTemplate:
         state = os.path.abspath(os.fspath(state))
         require_extension(state, "followerState", "a follower's state")
         return Follow(self, state, from_scratch)
+
+
+def _unplaced(part: Part) -> dict[str, Range]:
+    """A part's ranges as a template writes them: before a scan places them."""
+    return {name: replace(array, start_row=0) for name, array in part.arrays.items() if isinstance(array, Range)}
 
 
 def _located(spec: RecordingSpec) -> dict[str, Any]:
@@ -736,7 +743,7 @@ class Follow:
         saved = None
         if obj is not None and not self._asked:
             if obj.get("template") != template.identity():
-                raise SpecError(f"{self.state} was saved for another template (another glob, columns or index): "
+                raise SpecError(f"{self.state} was saved for another template (another glob, columns or x): "
                                 "delete it with its output, or follow with from_scratch=True")
             saved = _state_spec(obj, self.state)
         if self._asked:

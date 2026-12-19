@@ -27,10 +27,10 @@ with tempfile.TemporaryDirectory() as folder:
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(folder / "run-*.csv"), updates="append", drop="oldest", id="rig",
         tables=[ss.TableTemplate(
-            "t", index=ss.IrregularTime(column="time", unit="s", start="1970-01-01T00:00:00Z"),
-            columns=[ss.Column("time", "integer"), ss.Column("value", "double")],
-            part=ss.Part(arrays={"time": ss.CsvColumn(ss.FILE, "Unix time (s)"),
-                                 "value": ss.CsvColumn(ss.FILE, "Value")}))])
+            "t", x="time",
+            columns=[ss.Column("time", "datetime"), ss.Column("value", "double")],
+            part=ss.Part(arrays={"time": ss.Csv(ss.FILE, "Unix time (s)", unit="s", origin="1970-01-01T00:00:00Z"),
+                                 "value": ss.Csv(ss.FILE, "Value")}))])
 
     for hour in range(3):
         write_hour(folder, hour)
@@ -53,5 +53,7 @@ with tempfile.TemporaryDirectory() as folder:
     except ss.RowsLostError as error:
         print("raised:", error)       # run-2.csv, the last file read, is gone: rows may have been lost
 
-    # A regular index with drop="oldest" is refused: each file's startRow counts
-    # the rows before it, so a scan after a deletion would move every row.
+    # An x range in the template's part with drop="oldest" is refused: each
+    # file's range goes on from the rows before it, so a scan after a deletion
+    # would move every row. (partsFromFiles, where each file holds its own
+    # range, allows it: see examples/l4/06_parts_from_files.py.)

@@ -24,8 +24,9 @@ with tempfile.TemporaryDirectory() as folder:
     specs = {}
     for name, options in (("plain.h5", None), ("small.h5", ss.Hdf5Options(compression="gzip", level=4))):
         with ss.RecordingWriter(folder / name, hdf5=options) as out:
-            out.table("fast", time=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")])
-            out.table("slow", time=ss.RegularTime(step="1 s"), columns=[ss.Column("temperature", "double")])
+            # Column names are unique across a recording: each table's x is named.
+            out.table("fast", x=ss.Range(0, "0.001"), x_name="fast_time", columns=[ss.Column("x", "double")])
+            out.table("slow", x=ss.Range(0, 1), x_name="slow_time", columns=[ss.Column("temperature", "double")])
             out.write("fast", {"x": np.repeat(np.arange(1000.0), 100)})
             out.write("slow", {"temperature": slow})
         specs[name] = out.spec

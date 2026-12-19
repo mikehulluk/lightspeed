@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory() as folder:
     force = np.sin(x * 50).astype(np.float32)          # float32 stays float32 in the file
 
     with ss.RecordingWriter(folder / "run.h5", id="rig") as out:
-        out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
+        # x: a range of times, a column "time" with nothing stored.
+        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"),
                   columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
         for start in range(0, 200_000, 50_000):        # call as often as data arrives
             out.write("t", {"x": x[start:start + 50_000], "force": force[start:start + 50_000]})
@@ -54,7 +55,7 @@ with tempfile.TemporaryDirectory() as folder:
     # temporary file, renamed into place only when the writer closes.
     try:
         with ss.RecordingWriter(folder / "broken.h5") as out:
-            out.table("t", time=ss.RegularTime(step="1 s"), columns=[ss.Column("v", "double")])
+            out.table("t", columns=[ss.Column("v", "double")])
             out.write("t", {"v": [1.0, 2.0]})
             raise RuntimeError("the instrument stopped")
     except RuntimeError:

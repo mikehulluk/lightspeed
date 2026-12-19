@@ -15,10 +15,10 @@ def _many_parts(folder, count, checked=False):
     parts = []
     for number in range(count):
         np.save(folder / f"p{number:03d}.npy", np.arange(10, dtype=np.float64) + 100 * number)
-        parts.append(ss.Part(arrays={"y": ss.Npy(folder / f"p{number:03d}.npy")},
-                             start_row=10 * number if number else None))
-    spec = ss.RecordingSpec(id="many", tables=[ss.Table("t", ss.RegularTime(step="1 s"),
-                                                        [ss.Column("y", "double")], parts)])
+        parts.append(ss.Part(arrays={"time": ss.Range("0", "1", start_row=10 * number),
+                                     "y": ss.Npy(folder / f"p{number:03d}.npy")}))
+    spec = ss.RecordingSpec(id="many", tables=[ss.Table(
+        "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")], parts, x="time")])
     return spec.checked() if checked else spec
 
 
@@ -92,7 +92,7 @@ def test_a_closed_recordings_sources_cannot_be_read(tmp_path):
 
 def _csv(folder):
     (folder / "trial.csv").write_text("t,a,b,c\n" + "".join(f"{i},{i},{2 * i},{i % 2}\n" for i in range(100)))
-    return ss.from_csv(folder / "trial.csv", time="t", unit="s", status={"a": "c"})
+    return ss.from_csv(folder / "trial.csv", x="t", units={"t": "s"}, status={"a": "c"})
 
 
 @pytest.mark.parametrize("checked", [False, True])

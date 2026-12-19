@@ -1,7 +1,5 @@
 """Level 2: data that is not a time series.
 
-PROPOSAL (not built yet).
-
 `x` is whatever the rows are ordered along; a table without `x` is just
 rows. What makes an axis a time axis is the x column's type and unit:
 
@@ -44,7 +42,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # 4. A hysteresis loop: strain against stress, which goes up then down.
     # x must never decrease, so a loop has no x: a plot chooses stress as its
-    # x axis, as it would any column. (Unordered x was `irregularArray`.)
+    # x axis, as it would any column.
     (folder / "loop.csv").write_text("stress,strain\n0,0\n10,0.1\n20,0.25\n10,0.2\n0,0.08\n")
     loop = ss.from_csv(folder / "loop.csv")
 
@@ -66,7 +64,7 @@ with tempfile.TemporaryDirectory() as folder:
     with spec.open() as recording:
         print(next(recording.table_of("power").parts()).x.read_range(0, 3))   # [0.  0.5 1. ]
         print(next(recording.table_of("force").parts()).x.read_range(0, 3))
-        # ['2026-12-18T09:00:00.000' '2026-12-18T09:00:00.010' '2026-12-18T09:00:00.030']
+        # ['2026-12-18T09:00:00.000000000' '2026-12-18T09:00:00.010000000' '2026-12-18T09:00:00.030000000']
 
     # Not covered, as now: 2-D data (images, a spectrogram as one matrix).
     # A column is one value per row; a multichannel dataset gives one column

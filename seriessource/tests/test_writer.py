@@ -14,7 +14,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import seriessource as ss
-from seriessource.csvarrays import CsvColumn
+from seriessource.csvarrays import Csv
 
 FORMATS = ["run.h5", "run.csv"]
 SETTINGS = settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
@@ -36,7 +36,9 @@ def write(path, columns, values, **options):
 def unchecked(spec):
     """The same spec without checks, extents or row counts."""
     def bare(array):
-        if isinstance(array, CsvColumn):
+        if isinstance(array, ss.Range):
+            return array
+        if isinstance(array, Csv):
             return replace(array, byte_range=None, check=None)
         return replace(array, rows=None, check=None)
     tables = [replace(t, parts=[replace(p, arrays={k: bare(v) for k, v in p.arrays.items()},
@@ -145,7 +147,7 @@ def test_many_blocks_round_trip(tmp_path, name):
     x = rng.standard_normal(rows) * 10.0 ** rng.integers(-300, 300, rows)
     t = np.sort(rng.integers(0, 2**62, rows)).view("datetime64[ns]")
     with ss.RecordingWriter(tmp_path / name) as out:
-        out.table("t", time=ss.IrregularTime(column="t"), columns=[ss.Column("t", "datetime"), ss.Column("x", "double")])
+        out.table("t", x="t", columns=[ss.Column("t", "datetime"), ss.Column("x", "double")])
         for start in range(0, rows, 50_000):
             out.write("t", {"t": t[start:start + 50_000], "x": x[start:start + 50_000]})
     assert len(out.spec.tables[0].parts[0].arrays["x"].check.blocks) == 3
@@ -214,8 +216,7 @@ def test_values_a_type_cannot_hold_are_refused(tmp_path):
 
 def test_writes_are_checked(tmp_path):
     with ss.RecordingWriter(tmp_path / "x.h5") as out:
-        out.table("t", time=ss.IrregularTime(column="t", unit="s"), columns=[ss.Column("t", "double"),
-                                                                             ss.Column("v", "double")],
+        out.table("t", x="t", columns=[ss.Column("t", "double", unit="s"), ss.Column("v", "double")],
                   status=["v"])
         with pytest.raises(ValueError, match="every column"):
             out.write("t", {"t": [1.0]})
@@ -223,7 +224,7 @@ def test_writes_are_checked(tmp_path):
             out.write("t", {"t": [1.0], "v": [1.0, 2.0]})
         with pytest.raises(ValueError, match="decrease"):
             out.write("t", {"t": [2.0, 1.0], "v": [1.0, 2.0]})
-        with pytest.raises(ValueError, match="time"):
+        with pytest.raises(ValueError, match="has a place"):
             out.write("t", {"t": [np.nan], "v": [1.0]})
         with pytest.raises(ValueError, match="status codes"):
             out.write("t", {"t": [1.0], "v": [1.0]}, status={"v": [5]})
@@ -239,7 +240,7 @@ def test_writes_are_checked(tmp_path):
 
 
 def _mixed(out):
-    out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1/3 s"),
+    out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1/3 s"),
               columns=[ss.Column("x", "double", unit="mm"), ss.Column("n", "integer", nullable=True),
                        ss.Column("s", "category", categories={1: "a", 2: "b"}), ss.Column("note", "text")],
               status=["x"])
@@ -262,7 +263,7 @@ def test_spec_equals_a_fresh_check_of_the_files(tmp_path, name):
 
 def test_two_tables_spec_equals_a_fresh_check(tmp_path):
     with ss.RecordingWriter(tmp_path / "run.h5", hdf5=ss.Hdf5Options(compression="gzip", level=9)) as out:
-        out.table("a", time=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")])
+        out.table("a", x=ss.Range("0", "0.001"), columns=[ss.Column("x", "double")])
         out.table("b", columns=[ss.Column("y", "integer")])
         out.write("a", {"x": np.ones(100_000)})
         out.write("b", {"y": [1, 2, 3]})
@@ -373,7 +374,7 @@ def test_rollover_then_a_template_scan_gives_the_same_rows(tmp_path, fmt):
     folder = tmp_path / "rig"
     values = np.arange(1000.0)
     with ss.RecordingWriter(folder, format=fmt, rollover=ss.EveryRows(300)) as out:
-        out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
+        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"),
                   columns=[ss.Column("v", "double")], status=["v"])
         for start in range(0, 1000, 70):
             out.write("t", {"v": values[start:start + 70]})
@@ -381,7 +382,7 @@ def test_rollover_then_a_template_scan_gives_the_same_rows(tmp_path, fmt):
     assert sorted(n for n in os.listdir(folder) if n.endswith(extension)) == \
         [f"rig-{n:06d}{extension}" for n in range(4)]
     assert [p.row_count for p in out.spec.tables[0].parts] == [300, 300, 300, 100]
-    assert [p.start_row for p in out.spec.tables[0].parts] == [0, 300, 600, 900]
+    assert [p.arrays["time"].start_row for p in out.spec.tables[0].parts] == [0, 300, 600, 900]
     scanned = out.template.scan()
     assert scanned == out.spec
     assert np.array_equal(_rows(scanned, "v"), values)
@@ -400,7 +401,7 @@ def test_every_cuts_at_row_times_however_rows_arrive(tmp_path):
     for chunk in (len(t), 1000, 7):
         folder = tmp_path / f"by-{chunk}"
         with ss.RecordingWriter(folder, rollover=ss.Every("1 h")) as out:
-            out.table("t", time=ss.IrregularTime(column="t"), columns=[ss.Column("t", "datetime")])
+            out.table("t", x="t", columns=[ss.Column("t", "datetime")])
             for start in range(0, len(t), chunk):
                 out.write("t", {"t": t[start:start + chunk]})
         counts.append([p.row_count for p in out.spec.tables[0].parts])
@@ -416,16 +417,16 @@ def test_every_cuts_at_row_times_however_rows_arrive(tmp_path):
 def test_every_with_an_exact_step(tmp_path):
     # 1/3 s steps from 0: rows 0..2 are in the first second, 3..5 in the next
     with ss.RecordingWriter(tmp_path / "f", rollover=ss.Every("1 s")) as out:
-        out.table("t", time=ss.RegularTime(step="1/3 s"), columns=[ss.Column("v", "integer")])
+        out.table("t", x=ss.Range("0", "1/3"), x_name="t", columns=[ss.Column("t", "double", unit="s"),
+                                                                     ss.Column("v", "integer")])
         out.write("t", {"v": np.arange(10)})
     assert [p.row_count for p in out.spec.tables[0].parts] == [3, 3, 3, 1]
 
 
 def test_every_over_a_number_column(tmp_path):
     with ss.RecordingWriter(tmp_path / "f", rollover=ss.Every("1 s")) as out:
-        out.table("t", time=ss.IrregularTime(column="t", unit="ms", start="2026-01-01T00:00:00.5Z"),
-                  columns=[ss.Column("t", "double")])
-        out.write("t", {"t": np.array([0.0, 499.0, 499.99999999999994, 500.0, 1499.0, 1500.0])})
+        out.table("t", x="t", columns=[ss.Column("t", "double", unit="ms")])
+        out.write("t", {"t": np.array([500.0, 999.0, np.nextafter(1000.0, 0), 1000.0, 1999.0, 2000.0])})
     assert [p.row_count for p in out.spec.tables[0].parts] == [3, 2, 1]
 
 
@@ -433,13 +434,13 @@ def test_a_writer_started_again_continues_the_numbering(tmp_path):
     folder = tmp_path / "rig"
     for start in ("2026-12-18T09:00:00Z", "2026-12-18T10:00:00Z"):
         with ss.RecordingWriter(folder, rollover=ss.EveryRows(2), name="run-{n}") as out:
-            out.table("t", time=ss.RegularTime(start=start, step="1 s"), columns=[ss.Column("v", "double")])
+            out.table("t", x=ss.Range(start, "1 s"), columns=[ss.Column("v", "double")])
             out.write("t", {"v": [1.0, 2.0, 3.0]})
     assert sorted(os.listdir(folder)) == ["run-0.h5", "run-1.h5", "run-2.h5", "run-3.h5"]
     scanned = out.template.scan()
-    assert [(p.start, p.start_row) for p in scanned.tables[0].parts] == \
-        [("2026-12-18T09:00:00Z", 0), ("2026-12-18T09:00:00Z", 2), ("2026-12-18T10:00:00Z", 0),
-         ("2026-12-18T10:00:00Z", 2)]
+    assert [p.arrays["time"] for p in scanned.tables[0].parts] == \
+        [ss.Range("2026-12-18T09:00:00Z", "1 s"), ss.Range("2026-12-18T09:00:00Z", "1 s", start_row=2),
+         ss.Range("2026-12-18T10:00:00Z", "1 s"), ss.Range("2026-12-18T10:00:00Z", "1 s", start_row=2)]
 
 
 def test_rollover_never_overwrites(tmp_path):
@@ -462,7 +463,7 @@ def test_rollover_options_are_checked(tmp_path):
         with ss.RecordingWriter(tmp_path / "f", rollover=ss.EveryRows(2)) as out:
             out.table("a", columns=[ss.Column("x", "double")])
             out.table("b", columns=[ss.Column("y", "double")])
-    with pytest.raises(ValueError, match="regularTime or irregularTime"):
+    with pytest.raises(ValueError, match="a datetime, or numbers in a time unit"):
         ss.RecordingWriter(tmp_path / "f", rollover=ss.Every("1 h")).table("t", columns=[ss.Column("x", "double")])
     with pytest.raises(ValueError, match=r"\{n\}"):
         ss.RecordingWriter(tmp_path / "f", rollover=ss.EveryRows(2), name="run")
@@ -478,14 +479,14 @@ def test_rollover_options_are_checked(tmp_path):
 def _template(folder, **options):
     return ss.RecordingSpecTemplate(
         files=ss.Glob(folder / "f-*.h5"), parts_from_files=True, id="files",
-        tables=[ss.TableTemplate("t", index=ss.RegularTime(start="2026-12-18T00:00:00Z", step="1 s"),
-                                 columns=[ss.Column("v", "double", unit="N")])], **options)
+        tables=[ss.TableTemplate("t", x="time", columns=[ss.Column("time", "datetime"),
+                                                         ss.Column("v", "double", unit="N")])], **options)
 
 
 def _file(folder, n, rows=3, start=None, column_name="v"):
     start = start or f"2026-12-18T{n:02d}:00:00Z"
     with ss.RecordingWriter(folder / f"f-{n}.h5") as out:
-        out.table("t", time=ss.RegularTime(start=start, step="1 s"), columns=[ss.Column(column_name, "double")])
+        out.table("t", x=ss.Range(start, "1 s"), columns=[ss.Column(column_name, "double")])
         out.write("t", {column_name: np.full(rows, float(n))})
 
 
@@ -497,11 +498,13 @@ def test_parts_from_files_json_round_trip_and_identity(tmp_path):
     assert "part" not in saved["tables"][0]
     assert ss.load(tmp_path / "t.sstemplate") == template
     assert template.identity() != replace(template, parts_from_files=False, tables=[
-        ss.TableTemplate("t", index=template.tables[0].index, columns=template.tables[0].columns,
-                         part=ss.Part({"v": ss.Hdf5(ss.FILE, "/t/v")}))]).identity()
+        ss.TableTemplate("t", x="time", columns=template.tables[0].columns,
+                         part=ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
+                                       "v": ss.Hdf5(ss.FILE, "/t/v")}))]).identity()
     with pytest.raises(ss.SpecError, match="no part"):
-        replace(template, tables=[ss.TableTemplate("t", template.tables[0].index, template.tables[0].columns,
-                                                   ss.Part({"v": ss.Hdf5(ss.FILE, "/t/v")}))])
+        replace(template, tables=[ss.TableTemplate("t", template.tables[0].columns,
+                                                   ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
+                                                            "v": ss.Hdf5(ss.FILE, "/t/v")}), x="time")])
     with pytest.raises(ss.SpecError, match="each have a part"):
         replace(template, parts_from_files=False)
 
@@ -568,8 +571,10 @@ def test_parts_from_files_refuses_other_files(tmp_path):
     with pytest.raises(ss.SpecError, match="other columns"):
         template.scan()
     os.unlink(tmp_path / "f-1.h5")
-    _file(tmp_path, 1, start="0 s")
-    with pytest.raises(ss.SpecError, match="same kind"):
+    with ss.RecordingWriter(tmp_path / "f-1.h5") as out:   # elapsed seconds, not datetimes
+        out.table("t", x=ss.Range("0", "1"), columns=[ss.Column("v", "double")])
+        out.write("t", {"v": [1.0]})
+    with pytest.raises(ss.SpecError, match="other columns"):
         template.scan()
     os.unlink(tmp_path / "f-1.h5")
     _file(tmp_path, 1)
@@ -581,13 +586,11 @@ def test_parts_from_files_refuses_other_files(tmp_path):
 def test_parts_from_files_over_ssrec_files_loaded_confined(tmp_path):
     for n in range(2):
         with ss.RecordingWriter(tmp_path / f"f-{n}.csv") as out:
-            out.table("t", time=ss.IrregularTime(column="t"), columns=[ss.Column("t", "datetime"),
-                                                                     ss.Column("v", "double")])
+            out.table("t", x="t", columns=[ss.Column("t", "datetime"), ss.Column("v", "double")])
             out.write("t", {"t": np.array([f"2026-01-0{n + 1}T00:00:00"], dtype="datetime64[ns]"), "v": [n]})
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(tmp_path / "f-*.ssrec"), parts_from_files=True, id="files",
-        tables=[ss.TableTemplate("t", index=ss.IrregularTime(column="t"),
-                                 columns=[ss.Column("t", "datetime"), ss.Column("v", "double")])])
+        tables=[ss.TableTemplate("t", x="t", columns=[ss.Column("t", "datetime"), ss.Column("v", "double")])])
     template.save(tmp_path / "files.sstemplate")
     loaded = ss.load(tmp_path / "files.sstemplate", confine=True)
     assert column(loaded.scan(), "v").tolist() == [0.0, 1.0]
@@ -620,3 +623,40 @@ def test_invalid_unicode_refused(tmp_path, name):
     with pytest.raises(ValueError, match="not valid Unicode"):
         write(tmp_path / name, [ss.Column("s", "text", nullable=True), ss.Column("n", "integer")],
               {"s": np.array(["\ud800"], dtype=object), "n": np.arange(1)})
+
+
+# --- the x column ------------------------------------------------------------------------
+
+
+def test_a_range_x_is_named_time_unless_that_clashes(tmp_path):
+    with ss.RecordingWriter(tmp_path / "a.h5") as out:
+        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 s"), columns=[ss.Column("v", "double")])
+        out.write("t", {"v": [1.0, 2.0]})
+    table = out.spec.tables[0]
+    assert table.x == "time" and table.columns["time"].dtype == "datetime"
+    assert column(out.spec, "time").tolist() == np.array(["2026-12-18T09:00:00", "2026-12-18T09:00:01"],
+                                                        dtype="datetime64[ns]").tolist()
+    with pytest.raises(ValueError, match="x_name="):
+        ss.RecordingWriter(tmp_path / "b.h5").table("t", x=ss.Range(0, 1), columns=[ss.Column("time", "double")])
+    with ss.RecordingWriter(tmp_path / "c.h5") as out:
+        out.table("t", x=ss.Range("2024-01", "1 month"), x_name="month", columns=[ss.Column("v", "double")])
+        out.write("t", {"v": [1.0, 2.0]})
+    assert out.spec.tables[0].columns["month"].dtype == "calendarPeriod"
+
+
+def test_a_range_in_json(tmp_path):
+    np.save(tmp_path / "v.npy", np.arange(3.0))
+    spec = ss.RecordingSpec("r", [ss.Table("t", [ss.Column("time", "double", unit="s"), ss.Column("v", "double")],
+                                           [ss.Part({"time": ss.Range("0", "0.5", start_row=7),
+                                                     "v": ss.Npy(tmp_path / "v.npy")})], x="time", gap_over="2")])
+    spec.save(tmp_path / "r.ssrec")
+    saved = json.loads((tmp_path / "r.ssrec").read_text())["tables"][0]
+    assert saved["x"] == "time" and saved["gapOver"] == "2"
+    assert saved["parts"][0]["arrays"]["time"] == {"kind": "range", "start": "0", "step": "0.5", "startRow": 7}
+    assert ss.load(tmp_path / "r.ssrec") == spec
+    saved["parts"][0]["status"] = {"v": {"kind": "range", "start": "0", "step": "1"}}
+    doc = json.loads((tmp_path / "r.ssrec").read_text())
+    doc["tables"][0] = saved
+    (tmp_path / "bad.ssrec").write_text(json.dumps(doc))
+    with pytest.raises(ss.SpecError, match="range"):
+        ss.load(tmp_path / "bad.ssrec")
