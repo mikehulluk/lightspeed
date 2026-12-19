@@ -61,7 +61,7 @@ everything each project could say (decided 2026-12-18), and it reads data
 | Level | Python | Says | Names files by |
 |---|---|---|---|
 | 1 | `ArraySpec` | how to pull one 1-D array out of a file | exact paths or URLs |
-| 2 | `RecordingSpec` | tables of named, typed columns, each table sharing an index, in parts | exact paths or URLs, through level-1 specs |
+| 2 | `RecordingSpec` | tables of named, typed columns, each table ordered along an optional x column, in parts | exact paths or URLs, through level-1 specs |
 | 3 | `RecordingSpecTemplate` | how to scan a folder and produce a `RecordingSpec` | patterns |
 
 Decided 2026-12-18. Each is a value: made once, never changed. Opening one
@@ -182,7 +182,7 @@ Every level-1 spec names a file:
 | `hdf5` | `ss.Hdf5(file, "/x")` | `file`, `dataset`; *`column`* (of a 2-D dataset), *`field`* (of a compound dataset), *`rows`*, *`check`* |
 | `npy` | `ss.Npy(file)` | `file` (1-D, any byte order, not `object`); *`rows`*, *`check`* |
 | `raw` | `ss.Raw(file, dtype="<f4")` | `file`, `dtype` (a plain numeric numpy type, with its byte order); *`offset`* (bytes before the first value, default 0), *`stride`* (bytes from one value's start to the next's, default the item size), *`rows`*, *`check`* |
-| `csv` | `ss.CsvColumn(file, "Force (N)")` | `file`, and `column` (a header name) or `columnNumber` (from 0, for a file without a header); *`format`*, *`bytes`*, *`check`* |
+| `csv` | `ss.Csv(file, "Force (N)")` | `file`, and `column` (a header name) or `columnNumber` (from 0, for a file without a header); *`format`*, *`bytes`*, *`check`* |
 
 An array in memory is not a spec: write it with `RecordingWriter` (section 12)
 first. A level-1 spec's JSON is a fragment of a document, not a document.
@@ -421,7 +421,7 @@ process. An unchecked CSV builds the same index in memory on its first pass.
 ### 6.5 Reading one
 
 ```python
-force = ss.CsvColumn("trial-07.csv", "Force (N)")
+force = ss.Csv("trial-07.csv", "Force (N)")
 with force.open("double") as array:  # an ArraySource
     array.length
     array.read_range(0, 1000)
@@ -461,10 +461,12 @@ arrays held in memory have no identity.
                  {"code": 9, "meaning": "absent", "label": "dropped", "marker": "cross", "color": "red"}],
  "tables": [
    {"name": "fast",
-    "index": {"kind": "regularTime", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
-    "columns": [{"name": "x", "dtype": "double", "unit": "mm"},
+    "x": "time",
+    "columns": [{"name": "time", "dtype": "datetime"},
+                {"name": "x", "dtype": "double", "unit": "mm"},
                 {"name": "force", "dtype": "double", "unit": "N", "label": "Force"}],
-    "parts": [{"arrays": {"x": {"kind": "hdf5", "file": {"kind": "path", "path": "run.h5"}, "dataset": "/x"},
+    "parts": [{"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
+                          "x": {"kind": "hdf5", "file": {"kind": "path", "path": "run.h5"}, "dataset": "/x"},
                           "force": {"kind": "hdf5", "file": {"kind": "path", "path": "run.h5"}, "dataset": "/force"}},
                "status": {"force": {"kind": "hdf5", "file": {"kind": "path", "path": "run.h5"}, "dataset": "/force_status"}}}]}],
  "signatures": []}
@@ -477,12 +479,17 @@ arrays held in memory have no identity.
 | `statusCodes` | what status codes mean, for every column of every table | limelight |
 | `tables` | at least one | both |
 
-**A table** is columns that share an index, as a limelight source is: `name`,
-`index` (section 7.2), `columns` (in order: limelight's `ArraySchema`, `name`,
-`dtype`, and optional `label`, `unit`, `description`, `nullable`, default
-false), `parts`, and `firstPosition` (optional, section 7.3). Column names are unique across the recording, so a
-reference names a column without its table. A recording sampled at two rates
-has two tables.
+**A table** is columns whose rows go together, as a limelight source is:
+`name`, `x` (optional: the name of one of its columns, what its rows are
+ordered along, section 7.2), `gapOver` (optional, 7.2), `columns` (in order:
+limelight's `ArraySchema`, `name`, `dtype`, and optional `label`, `unit`,
+`description`, `nullable`, default false; a calendar column's `timeZone` and
+`renderAnchor`, 7.2), `parts`, and `firstPosition` (optional, section 7.3).
+Python: `ss.Table(name, columns, parts, x=, gap_over=, first_position=)`.
+Column names are unique across the recording, so a reference names a column
+without its table: two tables each with an x column of times name them
+apart (`"time_fast"`, `"time_slow"`). A recording sampled at two rates has
+two tables, each with its own x.
 
 **Categories as integers** (decided 2026-12-18). Data often gives a category
 as a number: `3` means "running". A `category` column may list what its codes
@@ -552,175 +559,187 @@ except that a category column with `categories` opens its arrays as
 `integer`, and status arrays open as `integer`, not nullable.
 
 **A part** is consecutive rows of every column of its table: `arrays` maps
-each column to a level-1 spec (every column must be given, and all must have
-the same number of rows, or reading raises, 7.4), `status` (optional) maps a
-column to a level-1 spec of integer codes as long as it (section 7.6),
-`rowCount` (optional, written by a scan), and `start` and `startRow`
-(optional, section 7.3). A part whose columns
-come from several files is allowed: the arrays name their own files.
+each column to a level-1 spec, or for the x column a range (7.2); every
+column must be given, and all must have the same number of rows, or reading
+raises (7.4). `status` (optional) maps a column to a level-1 spec of integer
+codes as long as it (section 7.6), and `rowCount` (optional, written by a
+scan). Python: `ss.Part(arrays, status=None, row_count=None)`. A part whose
+columns come from several files is allowed: the arrays name their own files.
 
-### 7.2 Time: `start`, `step` and `column`
+### 7.2 The x column
 
-Decided 2026-12-18. A table says when its rows are in one of two ways:
-
-1. **Evenly spaced:** a `start` and a `step`. Row n is at `start + n × step`.
-2. **Not evenly spaced:** a `column` of the table that holds each row's time.
-
-| `kind` | Fields | Row n is at |
-|---|---|---|
-| `regularTime` | `start`, `step` | start + n × step |
-| `irregularTime` | `column`; `unit` and `start` if the column holds numbers; optional `gapOver` | the column's value (a date-time), or start + the column's value in `unit` |
-| `regularCalendar` | `start` (a period), `step` (periods); optional `renderAnchor`, `timeZone` | the period start + n × step |
-| `irregularCalendar` | `column`; `unit` if the column holds dates; optional `renderAnchor`, `timeZone` | the period the column names |
-| `regularInt`, `regularFloat` | `start`, `step`; optional `unit` | start + n × step |
-| `irregularArray` | `column`; optional `unit` | the column's value |
-| `none` | | the row's position (below) |
+Decided 2026-12-19 (16.12), replacing the index of earlier drafts. A table
+may name one of its columns as its **`x`**: what its rows are ordered along,
+such as time, frequency or depth. A table without `x` is just rows: each row
+is at its position (7.3).
 
 ```json
-{"kind": "regularTime",       "start": "2026-12-18T09:00:00Z", "step": "1 ms"}
-{"kind": "regularTime",       "start": "0 us",                 "step": "2500 us"}
-{"kind": "irregularTime",     "column": "time"}
-{"kind": "irregularTime",     "column": "seconds", "unit": "s", "start": "2026-12-18T09:00:00Z"}
-{"kind": "regularCalendar",   "start": "2024-01",              "step": "1 month"}
-{"kind": "irregularCalendar", "column": "day"}
+{"name": "fast", "x": "time", "gapOver": "5 ms",
+ "columns": [{"name": "time", "dtype": "datetime"}, {"name": "force", "dtype": "double"}],
+ "parts": [{"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
+                       "force": {...}}}]}
 ```
 
-- **`start`** of a time index is a moment (ISO 8601 in UTC, ending `Z`, with up
-  to nine decimal places of seconds) or an elapsed time (`"0 s"`). A moment
-  puts the data on a clock (drawn on a UTC axis); an elapsed time puts it on a
-  stopwatch, drawn as plain numbers in the elapsed time's unit (`"0 us"` draws
-  microseconds). Python: `start="2026-12-18T09:00:00Z"`.
-- **`step`** (and any duration) is a whole number, a fraction or a decimal and
-  a unit: `"1 ms"`, `"2500 us"`, `"1/3 s"`, `"0.001 s"`; units `ns`, `us`,
-  `ms`, `s`, `min`, `h`. It is kept as an exact fraction, never as a float.
-- **A time `column`** is a column of the same table: `datetime` (each value a
-  moment; no `start` or `unit`), or numbers in `unit`, counted from `start`
-  (default `"0 s"`). A column of Unix times is numbers in `s` with
-  `start: "1970-01-01T00:00:00Z"`.
-- **Calendar** indexes are for readings that stand for a whole period: daily,
-  weekly, monthly, quarterly or yearly. `start` is written as the period:
-  `"2024-01-15"` (day), `"2024-W03"` (week), `"2024-01"` (month), `"2024-Q1"`,
-  `"2024"`; `step` as `"1 day"`, `"1 month"` and so on. A calendar column holds
-  `calendarPeriod` values written the same way, or `date`s with a `unit`.
-  `renderAnchor` (`periodStart`, the default, `periodMidpoint` or `periodEnd`)
-  says where in its period a reading is drawn. Weeks start on Monday, as ISO
-  weeks do.
-- **`timeZone`** (optional, calendar indexes; decided 2026-12-18): an IANA
-  name, such as `"Europe/London"`, saying where a day begins. With it, a day
-  runs from local midnight to local midnight (23 or 25 hours on clock-change
-  days). Without it, a calendar index is only dates: drawing and comparing by
-  date work, and anything that needs the moment a period starts (a UTC axis,
-  data with clock times) raises, asking for a time zone, rather than assuming
-  UTC.
-- **`gapOver`** (irregularTime, from limelight's planned SES-C2): a duration
-  (`"5 s"`); a longer step between rows is drawn as a gap, not a line.
-- **An index column** (the `column` of an irregular index) is a column of
-  the table that may not be `nullable` or have a status; NaN, NaT and
-  infinities in it raise `SourceChangedError` (decided 2026-12-18, after
-  review). Its type: for `irregularTime`, `datetime`, or `double`, `integer`
-  or `natural` with `unit`; for `irregularCalendar`, `calendarPeriod`, or
-  `date` with `unit`; for `irregularArray`, any. Anything else is a
-  `SpecError`.
-- The times of an irregular index must not decrease, within a part or from
-  one part to the next; equal times are allowed (two readings at one
-  moment). Times, not values: over a number column a time is the part's
-  `start` + value × `unit`, so trials each counting from 0 with their own
-  `start` are in order. Reading checks this within each block, at each block's start
-  against the block before (read for it if need be), and at each part's
-  start against the part before, skipping empty parts; any decrease raises
-  `SourceChangedError`. Where an increment begins, `after()` checks its
-  first row against the last row of `previous` (section 10), since a reader
-  of the increment alone does not have that row.
-- **`irregularArray`** has no order rule and may be any type (limelight draws
-  categories and unsorted values on it).
-- **Steps** are greater than 0. A calendar `step`'s unit is its `start`'s
-  period (a month index steps in months: `"3 month"`; a day index may step
-  `"7 day"`); `regularTime` steps are durations, never `day` or `month`. An
-  `irregularCalendar` column of `date`s with a `unit` holds the first day of
-  each period, or raises; a `calendarPeriod` column holds one period kind.
+In each part, the x column's array is either **stored** (any level-1 array,
+read like any other column) or a **range**: evenly spaced values with
+nothing stored,
 
-**Values as well as text** (decided in the re-review, 16.10). Where an
-index (or a part's `start`) takes text, the Python constructors also take
-a value that says the same thing exactly, and write it as the text the
-spec holds, so the JSON form is unchanged:
+```json
+{"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms", "startRow": 3600}
+```
+
+Python: `ss.Range(start, step, start_row=0)`. Row n of the part is at
+`start + (startRow + n) × step`, exactly (`startRow` is left out when 0).
+
+- **Only the x column** may be a range; a range anywhere else, or in
+  `status`, is a `SpecError`. A range has no file and no check: nothing is
+  stored or hashed for it, and its start and step are part of the spec's
+  identity (7.5).
+- **Its row count** comes from the part's other arrays (or its `rowCount`).
+  A part whose every array is a range (a table of only an x column) must give
+  `rowCount`.
+- **`step` is greater than 0.** Each part has its own range, so each part may
+  have its own start and its own step (blocks each at their own measured
+  rate: `examples/l2/08_own_rate_per_block.py`).
+- **What `start` and `step` are** follows the x column's type:
+
+| x column | `start` | `step` |
+|---|---|---|
+| `datetime` | a moment: ISO 8601 in UTC, ending `Z`, up to nine decimal places of seconds | a duration: `"1 ms"`, `"2500 us"`, `"1/3 s"`; units `ns`, `us`, `ms`, `s`, `min`, `h`, `day` |
+| `date` | a day (`"2024-03-30"`), or the column's `unit` period (below) | `"n day"`, or n of the column's `unit` |
+| `calendarPeriod` | a period: `"2024-01-15"`, `"2024-W03"`, `"2024-01"`, `"2024-Q1"`, `"2024"` | `"n <kind>"` of the start's kind: `"3 month"`, `"7 day"` |
+| `double` | a number, exact: a decimal or a fraction (`"0.1"`, `"1/3"`) | the same |
+| `integer`, `natural` | a whole number (`natural`: from 0) | a whole number |
+
+  Numbers are kept as exact fractions, never floats. Durations are whole
+  numbers, fractions or decimals with a unit (`"0.001 s"`).
+
+**The axis** follows from the x column's type and unit:
+
+| x column | axis |
+|---|---|
+| `datetime` | moments: UTC |
+| `date`, `calendarPeriod` | calendar periods (dates; with a `timeZone`, UTC) |
+| `double`, `integer`, `natural` with a time unit (`ns`, `us`, `ms`, `s`, `min`, `h`, `day`) | elapsed time, in that unit |
+| `double`, `integer`, `natural`, any other unit or none | plain numbers (`Hz`, `m`, ...) |
+| no x | row position |
+
+- **Calendar columns** are for readings that stand for a whole period:
+  daily, weekly, monthly, quarterly or yearly. A `calendarPeriod` column
+  holds periods written as above, all of one kind; a `date` column holds
+  days, or with a `unit` (`week`, `month`, `quarter`, `year`) the first day
+  of each period of that kind, or raises. Weeks start on Monday, as ISO weeks
+  do. Its options are the column's:
+  - `renderAnchor` (`periodStart`, the default, `periodMidpoint` or
+    `periodEnd`) says where in its period a reading is drawn;
+  - `timeZone` (an IANA name, such as `"Europe/London"`) says where a day
+    begins: with it, a day runs from local midnight to local midnight (23 or
+    25 hours on clock-change days). Without it, the column is only dates:
+    drawing and comparing by date work, and anything that needs the moment a
+    period starts (a UTC axis, data with clock times) raises, asking for a
+    time zone, rather than assuming UTC.
+
+  Both are on `date` and `calendarPeriod` columns only (`Column(...,
+  time_zone=, render_anchor=)`); elsewhere a `SpecError`.
+- **Datetimes stored as numbers** (decided 2026-12-19): any file array may
+  say `unit` (one of the time units above) and `origin` (a moment), both or
+  neither. Its numbers are then `origin + value × unit`, read as `datetime`
+  (to the nearest nanosecond); such an array belongs to a `datetime` column,
+  else a `SpecError`. Per array, so trials each counting "Time (s)" from 0
+  each say their own moment; a column of Unix times is `unit: "s"`,
+  `origin: "1970-01-01T00:00:00Z"`. Python: `ss.Csv(path, "t (s)", unit="s",
+  origin="2026-12-18T09:00:00Z")`, and the same on `ss.Hdf5`, `ss.Npy`,
+  `ss.Raw`. Both are part of the array's identity.
+- **Rules for x** (decided 2026-12-19): the x column is never `nullable` and
+  has no status; NaN, NaT and infinities in it raise `SourceChangedError`.
+  Its type is `datetime`, `date`, `calendarPeriod`, `double`, `integer` or
+  `natural`; anything else is a `SpecError`.
+- **x never decreases**, within a part or from one part to the next; parts
+  are listed in order of x. Equal stored values are allowed (two readings at
+  one moment). A range is checked exactly when the spec is made: a range
+  part after a range part must begin strictly after it ends, once both counts
+  are known (else when read). Stored values are checked when read: within
+  each block, at each block's start against the block before (read for it if
+  need be), and at each part's start against the part before, skipping empty
+  parts; any decrease raises `SourceChangedError`. Where an increment begins,
+  `after()` checks its first row against the last row of `previous`
+  (section 10). Data whose x goes back and forth (a hysteresis loop) has no
+  x: a plot picks the column it draws along, as it would any column.
+- **`gapOver`** (optional, on the table, in the x column's units): a longer
+  step between neighbouring rows is drawn as a gap, not a line. A duration
+  for `datetime` (`"5 s"`); a plain number in the column's unit for numbers
+  (`"1.5"`); `"n day"` or `"n week"` between periods' first days for a
+  calendar. It also decides joins (7.3).
+
+**Values as well as text** (decided in the re-review, 16.10). Where a range
+takes text, `ss.Range` also takes a value that says the same thing exactly,
+and writes it as the text the spec holds, so the JSON form is unchanged:
 
 - a moment: a timezone-aware `datetime`, or a `numpy.datetime64` (taken as
   UTC), written in UTC ending `Z`, to the nanosecond, without trailing
   zeros. A naive `datetime` raises `SpecError` (give it a tz), as do NaT and
   a time finer than a nanosecond;
-- an elapsed start or a duration: a `timedelta` or `numpy.timedelta64`,
-  written as a whole number of the largest unit that holds it exactly
-  (`"90 s"`, `"2 min"`, `"250 us"`), else as a fraction of a second
-  (`"1/1000000000000 s"`). Month and year `timedelta64`s, and a bare number
-  for a duration, are refused;
-- a `regularCalendar` start: a `date` (or a day `datetime64`), written as
-  the period of the step's kind it is the first day of, else `SpecError`;
-- a `regularFloat` number: a float, written as the shortest decimal that
-  reads back as it (`float(text) == value`; a float32 0.1 is `"0.1"`), with
-  no exponent; NaN and infinity raise. A `Fraction` or `Decimal` is written
+- a duration: a `timedelta` or `numpy.timedelta64`, written as a whole
+  number of the largest unit that holds it exactly (`"90 s"`, `"2 min"`,
+  `"250 us"`), else as a fraction of a second (`"1/1000000000000 s"`). Month
+  and year `timedelta64`s are refused;
+- a period: a `date` (or a day `datetime64`), written as the period of the
+  step's kind it is the first day of, else `SpecError`;
+- a number: an int as it is; a float as the shortest decimal that reads back
+  as it (`float(text) == value`; a float32 0.1 is `"0.1"`), with no
+  exponent; NaN and infinity raise. A `Fraction` or `Decimal` is written
   exactly: a decimal if it has a finite one, else `"p/q"`.
 
-A `Part` holds its `start` as given until its `Table` converts it with the
-table's index (a date's period depends on the step), so `table.parts[i].start`
-and `to_json` are text.
+Whether the text suits the column (a moment for `datetime`, a duration step)
+is checked when the `Table` is made.
 
-### 7.3 Parts and time
+### 7.3 Parts and x
 
-For regular indexes (`regularTime`, `regularCalendar`, `regularInt`,
-`regularFloat`), a part's row n is at
-
-```text
-start + (startRow + n) × step
-```
-
-where `start` is the part's own (default: the table's) and `startRow` the
-part's (default 0). Nothing depends on another part, so dropping or slicing
-parts never moves a row, and every time is exact, whatever the step: a part
-that begins at row 100,000 of a 44.1 kHz recording says `"startRow": 100000`,
+A part's x is its own: a range gives every row's place exactly, from the
+part's own `start`, `step` and `startRow`, and a stored x gives it in the
+file. Nothing depends on another part, so dropping or slicing parts never
+moves a row, and every place is exact, whatever the step: a part that
+begins at row 100,000 of a 44.1 kHz recording says `"startRow": 100000`,
 not a rounded moment.
 
 ```text
-"parts": [{"arrays": {...}},                                      // 09:00:00, rows 0…
-          {"startRow": 3600000, "arrays": {...}},                  // straight after
-          {"start": "2026-12-18T10:06:40Z", "arrays": {...}}]      // after a pause
+"parts": [{"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms"}, ...}},
+          {"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms",
+                               "startRow": 3600000}, ...}},                          // straight after
+          {"arrays": {"time": {"kind": "range", "start": "2026-12-18T10:06:40Z", "step": "1 ms"}, ...}}]
+                                                                                    // after a pause
 ```
 
-- A part with neither begins at the table's `start`, row 0: so a second part
-  must say where it is, or it overlaps the first, which raises. Parts may not
-  overlap.
-- Scans and `after()` keep each file's `start` and set `startRow`; a new start
-  is written only where the data has one (a writer restarted, section 12.5).
-- **`irregularTime` over a numeric column**: a part's `start` (default the
-  table's) is what its column counts from, so files that each count
-  "Time (s)" from 0, one per trial, sit in one table with a `start` each. No
-  `startRow`.
-- Other irregular indexes (`datetime`, calendar, `irregularArray`) take every
-  time from their column: their parts have no `start` or `startRow`, and give
-  them raises.
-- **Rules** (decided 2026-12-18, after review): `startRow` ≥ 0; a part's
-  `start` is the same kind as the table's (a moment, an elapsed time, or the
-  same period kind); parts are listed in time order. For regular indexes
-  each part's first time is strictly after the last time of the part before
-  (compared exactly, once both counts are known: 7.4); for irregular ones,
-  not before it (when read). A part may have no rows, and gives no `PartReader`; a
-  table may have no parts.
+- Scans, `after()` and the writer's rollover set each part's range: a
+  template's range goes on from the rows before it (`startRow`), and a file
+  that holds its own range keeps it (section 8, 12.5).
+- **Rules** (decided 2026-12-18, after review; 2026-12-19): `startRow` ≥ 0;
+  parts are listed in order of x and may not overlap (7.2). A part may have
+  no rows, and gives no `PartReader`; a table may have no parts.
 - **Row 0 of a part is the first row of its arrays' extents**, never a row
   number taken from a file: so a CSV check that starts after its file's first
-  block, whose row numbering is trusted (section 16.2), never moves a time.
+  block, whose row numbering is trusted (section 16.2), never moves a place.
 
 Rows also have a **position**: their number counting through the table's
 parts, from the table's `firstPosition` (default 0). Positions say only how
-far a read has got (`after`, section 10), never when a row happened. A scan
-that drops rows (`drop: "oldest"`) raises `firstPosition` by as many rows,
-so the remaining rows keep their positions.
+far a read has got (`after`, section 10), never where a row is on x, except
+in a table with no x, which is drawn by position. A scan that drops rows
+(`drop: "oldest"`) raises `firstPosition` by as many rows, so the remaining
+rows keep their positions.
 
-**Joins** (decided 2026-12-18, after the cross-project review). `PartReader.joins_previous` says whether a part continues the
-one before it: for a regular index, when its first time is exactly the
-previous part's last time plus the step; for `irregularTime` over a number
-column, when its `start` equals the previous part's; for every other
-irregular index and `none`, always; for a table's first part, false. Every
-library draws a break where it is false, and with `gapOver` also between
-neighbouring points further apart than it, part boundaries included.
+**Joins** (decided 2026-12-18, after the cross-project review; 2026-12-19).
+`PartReader.joins_previous` says whether a part continues the one before it.
+A table's first part: false. Then:
+
+- **without `gapOver`**: a part whose x is a range joins only if the part
+  before is a range with the same step and this one continues it exactly
+  (its first value is the previous part's last plus the step); a part whose x
+  is stored always joins; in a table with no x, every part joins;
+- **with `gapOver`**: a part joins when its first x minus the last x before
+  it is at most `gapOver`, whether either is a range or stored.
+
+Every library draws a break where it is false, and with `gapOver` also
+between neighbouring rows further apart than it, part boundaries included.
 
 ### 7.4 Reading one
 
@@ -729,7 +748,7 @@ with spec.open() as recording:            # opens no file yet
     table = recording.table_of("force")
     for part in table.parts():            # a PartReader for each part with rows
         part.positions                    # (first, end)
-        part.index                        # where these rows are in time: below
+        part.x                            # the x column's ArraySource (a RangeSource for a range), or None
         part.arrays["force"]              # an ArraySource of the column's type, opened when first used
         part.status.get("force")          # an ArraySource of codes, or None
 ```
@@ -740,9 +759,9 @@ so a followed folder of a thousand files does not open them all):
 - **When the spec is made** (`SpecError`), all that needs no file: every
   column has an array in every part, status codes are unique, have labels
   and at most 30 mean `absent`, status is given only with status codes, the
-  index's fields and its column's type (7.2), `startRow` and `start` kinds
-  (7.3), `sameAs` (6.1), and a binary `rows` extent that disagrees with
-  `rowCount`.
+  x column and its type, each range against its column, and the order of
+  ranges (7.2), `sameAs` (6.1), and a binary `rows` extent that disagrees
+  with `rowCount`.
 - **A part's row count** is its `rowCount`; else the length of a binary
   `rows` extent; else the length of its first column's array, opened when
   the count is first needed (for positions, or for the overlap check).
@@ -750,46 +769,37 @@ so a followed folder of a thousand files does not open them all):
 - **When an array is first used** (`part.arrays[name]`, and the same for
   status), it is opened (`SourceChangedError`): its file, its type (7.1,
   "Column types"), and that it has the part's row count. Overlapping
-  regular parts are found once their counts are known: a `SpecError` if the
+  range parts are found once their counts are known: a `SpecError` if the
   counts were given, else `SourceChangedError`.
 - **As values are read**: cells that do not parse, values that break their
-  type's rules, undeclared status codes, decreasing times.
+  type's rules, undeclared status codes, a decreasing x.
 
 `recording` closes every reader it opened when closed.
 
 **A `PartReader`** is a part opened for reading (decided 2026-12-18, named
-as `ArrayReader` is for an `ArraySpec`): the part's rows' `positions`, its
-exact `index`, and readers of its `arrays` and `status`. It holds open
-files, so the recording that gave it closes it.
+as `ArrayReader` is for an `ArraySpec`): its `table` (the `ss.Table`), the
+part's rows' `positions`, `row_count`, `joins_previous` (7.3), and readers
+of its `arrays` and `status`. It holds open files, so the recording that
+gave it closes it.
 
-**`part.index`** says exactly where a part's rows are: its kind and
-`first`, the exact place of its first row, in the forms of 7.5 (a `Fraction`
-of a second since 1970 for a moment, of a second for an elapsed time, a
-`Fraction` for `regularInt` and `regularFloat`, a period string for a
-calendar, the position for `none`); for a regular index its `step` (a
-`Fraction` of a second, a `Fraction`, or a count of periods); for an
-irregular one, its column, with `start` and `unit` when the column holds
-numbers. Floats are made from these by the libraries, never stored.
+**`part.x`** (decided 2026-12-19) is the reader of the table's x column in
+this part, `part.arrays[table.x]`, or None for a table with no x. A stored x
+is an ordinary `ArraySource`. A range is a **`RangeSource`**, which reads as
+any other (`read_range(start, stop)`, `iter_blocks`, `dtype`, `length`,
+`identity()`; outside the part's rows, `IndexError`) and says exactly where
+the part's rows are: `start`, the exact place of the part's row 0 (its
+`startRow` folded in), and `step`: `Fraction`s of a second since
+1970-01-01T00:00:00Z for `datetime`, `Fraction`s in the column's unit for
+numbers, or for a calendar the first period's text and a whole number of
+periods. Floats are made from these by the libraries, never stored.
 
-**`part.index_values(start=0, stop=None)`** gives the index of rows `start`
-to `stop` of the part (counted from its first row; outside it, `IndexError`)
-as a numpy array, exactly (decided in the re-review, 16.10; what a table
-view shows):
-
-| Index | Values |
+| x column | a range reads as |
 |---|---|
-| `none` | the rows' table positions, int64 |
-| `regularInt` | int64, exact (`ss.Error` past ±2^62) |
-| `regularFloat` | float64, the float nearest the exact `first + n × step`, rounded once |
-| `regularTime`, a moment | `datetime64[ns]` |
-| `regularTime`, elapsed | `timedelta64[ns]` |
-| `regularCalendar` | period text (`"2024-01"`, `"2025-W01"`, `"2024-Q2"`), an object array |
-| `irregularTime`, `irregularCalendar`, `irregularArray` | the index column's values, as read (and checked) |
-
-A `regularTime` time is exact when it is a whole number of nanoseconds, and
-otherwise rounded to the nearest, half up; a time outside 1678 to 2262
-raises `ss.Error`. Over numbers (`irregularTime` with a `unit`), a row's time
-is `part.index.start` plus its value in `unit`.
+| `datetime` | `datetime64[ns]`, exact when a whole number of nanoseconds, else the nearest, half up; outside 1678 to 2262 raises `ss.Error` |
+| `double` | float64, the float nearest the exact `start + n × step`, rounded once |
+| `integer`, `natural` | int64, exact (`ss.Error` past ±2^62) |
+| `date` | `datetime64[D]`, each period's first day |
+| `calendarPeriod` | period text (`"2024-01"`, `"2025-W01"`, `"2024-Q2"`), an object array |
 
 **Several columns of one CSV in one pass** (requirement 4): the CSV arrays
 of a part that share a file, format, `bytes` and check share one reader,
@@ -808,9 +818,10 @@ the 32 MB could not keep.
 Two digests over RFC 8785 canonical JSON:
 
 - **`dataSha256`**: everything values depend on, in a normalised form
-  (defaults filled in, durations and moments as exact seconds (below), each part's time as the exact time of its first row, so
-  09:00:01 with `startRow` 0 and 09:00:00 with `startRow` 1000 at 1 ms are the
-  same): each table's index, column
+  (defaults filled in, durations and moments as exact seconds (below), a
+  range as the exact place of the part's first row, so 09:00:01 with
+  `startRow` 0 and 09:00:00 with `startRow` 1000 at 1 ms are the same): each
+  table's x and `gapOver`, column
   names, dtypes and `nullable`, category codes and their labels (the label is
   the value seen), status codes and their meanings, and for each
   array its kind, what it selects (dataset, column, field, CSV column and
@@ -835,27 +846,37 @@ Two digests over RFC 8785 canonical JSON:
   ```text
   {"statusCodes": [{"code", "meaning"}, ...]            sorted by code
    "tables": [{"name",
-               "index": {every field, defaults filled in},
+               "x": <the x column's name>,               left out with no x
+               "gapOver": {"seconds" | "days" | "value": "<p/q>"},   left out without
                "columns": [{"name", "dtype", "nullable",
-                            "categories": [{"code", "label"}, ...] sorted by code}],
-               "parts": [{"first": <exact time of the part's first row>,
-                          "arrays": {column: <array identity, hex>},
+                            "categories": [{"code", "label"}, ...] sorted by code,
+                            "unit": <a date column's period kind>,
+                            "renderAnchor", "timeZone"}],        calendar columns
+               "parts": [{"arrays": {column: <array identity, hex>},
                           "status": {column: <array identity, hex>}}]}]}
   ```
 
   One exact form throughout (decided 2026-12-18, after review): a number is
   a reduced fraction written `"p/q"`, `"/q"` left out when q is 1, a minus
-  sign in front if negative (`"1/3"`, `"5"`, `"-1/2"`). A part's `first` is
-  `{"moment": "<seconds since 1970-01-01T00:00:00Z>"}`,
-  `{"elapsed": "<seconds>"}`, `{"value": "<p/q>"}` (`regularInt`,
-  `regularFloat`), or `{"period": "2024-01"}`; for `none` it is `null`, so
-  `firstPosition` and the row counts of earlier parts stay out of it.
-  For `irregularTime` over a number column it is the part's `start`, which
-  every time in the part depends on; for the other irregular indexes it is
-  `null`. The index has every field but `start`, defaults filled in:
-  durations as `{"seconds": "<p/q>"}`, calendar steps as `"3 month"`,
-  `unit`, `gapOver`, `renderAnchor` and `timeZone` included. `rowCount`,
-  `firstPosition`, and how a time was written are left out. `nullable` is
+  sign in front if negative (`"1/3"`, `"5"`, `"-1/2"`). A range's identity
+  is the digest of what its rows hold (decided 2026-12-19):
+
+  ```text
+  {"kind": "range",
+   "first": {"moment": "<seconds since 1970-01-01T00:00:00Z>"} | {"value": "<p/q>"} | {"period": "2024-01"},
+   "step": {"seconds": "<p/q>"} | "<p/q>" | "3 month",
+   "rows": <the part's row count>,
+   "readAs": {"dtype": <the column's type>}}
+  ```
+
+  with `first` the exact place of the part's row 0, so `firstPosition`, the
+  row counts of earlier parts and how a range was written stay out of it.
+  A calendar column's `renderAnchor` (default `periodStart`) and `timeZone`
+  are in its column's identity, and a `date` column's period kind (`unit`,
+  default `day`); a number column's unit is a label and is left out.
+  `gapOver` is exact: `{"seconds"}` for `datetime`, `{"days"}` for a
+  calendar, `{"value"}` for numbers. `rowCount`, `firstPosition`, and how a
+  place was written are left out. `nullable` is
   false for `double` columns (7.1). An array's
   identity is `ArraySpec.identity(dtype, nullable)` with its column's type,
   so the same file read as two types has two identities (7.4, lightspeed's
@@ -908,7 +929,7 @@ The recording lists its codes once in `statusCodes`, each with a `meaning`:
 
 A part's `status` maps a column to an integer array of codes as long as it,
 read and checked like any other array (opened as `integer`, not nullable,
-7.1); its keys are data columns of that table, never the index column. A NaN in a `valid` row of a `double`
+7.1); its keys are data columns of that table, never the x column. A NaN in a `valid` row of a `double`
 column is missing too. A code not in `statusCodes` raises when read.
 
 **Without codes given**, helpers and the writer use the pair
@@ -929,23 +950,38 @@ spec = ss.from_hdf5("run.h5", ["/x", "/force"], step="1 ms", start="2026-12-18T0
                status={"force": "/force_status"})
 spec = ss.from_npy("y.npy", step="1 ms")
 spec = ss.from_raw("dump.bin", dtype="<f4", step="20 us")
-spec = ss.from_csv("trial-07.csv", time="Time (s)", unit="s")
-spec = ss.from_csv("trial-07.csv", time="Time (s)", unit="s", columns=["Force (N)", "State"],
+spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s"})
+spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s"}, columns=["Force (N)", "State"],
               types={"State": "category"}, status={"Force (N)": "Force OK"})
+spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s"}, origin="2026-12-18T09:00:00Z")
+spec = ss.from_csv("daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
 spec = spec.renamed({"Force (N)": "force", "State": "state"})
 ```
 
-- **Time:** `step=` (with `start=`, default `"0 s"`) for evenly spaced rows;
-  `time=` a column of times (with `unit=` and `start=` if it holds numbers);
-  neither for plain row numbers. Both raise.
+- **x** (decided 2026-12-19): `x=` names a column of the file as the
+  table's x, stored (its type from `types=`, its unit from `units=`; with
+  `origin=` too, its numbers in that time unit, counted from that moment,
+  are a `datetime` column, 7.2). Or evenly spaced rows: `step=` and
+  `start=` (`x_step=` and `x_start=` for `from_csv`, whose `x=` is a
+  column) add an x column that is a range:
+  - a duration step and a moment start: `time`, `datetime`;
+  - a duration step and an elapsed start (`"0 s"`, the default; `"0 us"`):
+    `time`, a `double` column in the start's unit, its range in that unit
+    (`step="1 ms"` from `"0 s"` is `Range("0", "0.001")`);
+  - a calendar step (`"1 day"`, `"1 month"`), which needs a start (its first
+    period): a `date` column `day` for days, else a `calendarPeriod` column
+    named by the period (`month`, `week`...); `time_zone=` is its `timeZone`.
+
+  A bare number step is refused (build the table with `ss.Range`), as are
+  `x=` with `step=`. Neither gives a table with no x. A file column with the
+  added x column's name raises, saying to rename it.
 - **Column names** come from the data: a dataset's last name (`/force` is
   `force`) or the CSV header. Every map a helper takes (`types=`, `units=`,
   `categories=`, `status=`) is keyed by these names; `spec.renamed({...})`
   renames afterwards.
 - **Defaults:** `id` is the file's name without its extension; the one table
-  is named `"t"`; a `time=` column stays a column of the table (and its unit is
-  the index's: a column `unit` that differs raises); status columns are not
-  data columns.
+  is named `"t"`; an `x=` column stays a column of the table; status columns
+  are not data columns.
 - **CSV** reads every column (or `columns=`) in one pass, as `double` unless
   `types=` says otherwise. Types are never guessed: a cell that does not parse
   raises, naming the line.
@@ -962,8 +998,8 @@ spec = spec.renamed({"Force (N)": "force", "State": "state"})
   `{"x": "/a/x", "y": "/b/x"}`; two datasets with one last name raise,
   asking for a map.
 - **`ss.from_csv`** reads only the header: cells are parsed when read.
-- **`spec.renamed({...})`** renames columns everywhere: index column, status
-  keys, `sameAs`. An unknown name or two columns with one name raise.
+- **`spec.renamed({...})`** renames columns everywhere: the table's `x`,
+  status keys, `sameAs`. An unknown name or two columns with one name raise.
 - Helpers describe files as they are and write nothing; `spec.checked()`
   freezes a spec with block checks, hashing each CSV file once and writing
   `rowCount` and `sameAs`; `spec.save(path)` writes its JSON, replacing the
@@ -984,22 +1020,25 @@ fills the part in for every matched file and gives an ordinary, checked
  "id": "rig",
  "statusCodes": [...],
  "tables": [{"name": "t",
-             "index": {...},
-             "columns": [...],
-             "part": {"arrays": {"x": {"kind": "csv", "file": {"kind": "pattern", "pattern": "{file}"},
+             "x": "time",
+             "columns": [{"name": "time", "dtype": "double", "unit": "s"}, ...],
+             "part": {"arrays": {"time": {"kind": "range", "start": "0", "step": "0.001"},
+                                 "x": {"kind": "csv", "file": {"kind": "pattern", "pattern": "{file}"},
                                        "column": "Position (mm)"}}}}]}
 ```
 
 ```python
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("run-*.csv"), updates="append", id="rig",
-    tables=[ss.TableTemplate("t", index=ss.RegularTime(step="1 ms"), columns=[ss.Column("x", "double")],
-                             part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)")}))])
+    tables=[ss.TableTemplate("t", x="time",
+                             columns=[ss.Column("time", "double", unit="s"), ss.Column("x", "double")],
+                             part=ss.Part(arrays={"time": ss.Range(0, "0.001"),
+                                                  "x": ss.Csv(ss.FILE, "Position (mm)")}))])
 ```
 
 `ss.RecordingSpecTemplate(files, tables, id, updates="none", drop=None,
-title=, provenance=, status_codes=)`; `ss.TableTemplate(name, index,
-columns, part)`; `ss.Glob(pattern)`; `ss.FilePattern(text)`, and `ss.FILE`,
+title=, provenance=, status_codes=)`; `ss.TableTemplate(name, columns,
+part, x=, gap_over=)`; `ss.Glob(pattern)`; `ss.FilePattern(text)`, and `ss.FILE`,
 which is `ss.FilePattern("{file}")` (decided 2026-12-18, from the reviewed
 examples in `examples/l3`).
 
@@ -1027,16 +1066,19 @@ examples in `examples/l3`).
   `ss.FilePattern("{dir}/{stem}.status.csv")` pairs each log with a file
   beside it. At least one array's pattern is `{file}`: that is how a part is
   matched to its file. The template's part has no `check`, `rows`, `bytes`,
-  `rowCount`, `start` or `startRow`: `scan` gives them. A pattern anywhere
+  `rowCount`, or range `startRow`: `scan` gives them. Its x may be a range,
+  the first file's: each file's part takes it on from the rows of the files
+  before it (`startRow`), as one recording split into files. A pattern anywhere
   but a template, or a level-1 `open()` of one, is a `SpecError`.
 - **`updates`**: section 11.2. Default `"none"`.
 - **`drop: "oldest"`** (optional) lets a logger delete its oldest files
-  (section 11.2). Only with `updates: "append"`, and only where every table's
-  index takes its times from a column (`irregularTime`, `irregularCalendar`,
-  `irregularArray`): with a regular index, or none, a file's `startRow`
-  counts the rows of the files before it, so a scan after a deletion would
-  move every row. Otherwise a `SpecError`. A `partsFromFiles` template may
-  drop with any index, since each file keeps its own times.
+  (section 11.2). Only with `updates: "append"`, and not where a table's
+  template part has a range x (decided 2026-12-19): each file's range goes
+  on from the rows before it (`startRow`), so a scan after a deletion would
+  move every row; such a template raises `SpecError`, saying to store x in
+  the files. A stored x, or no x, is allowed (a table with no x is drawn by
+  position, which `firstPosition` keeps). A `partsFromFiles` template may
+  drop whatever its x, since each file keeps its own range.
 - **Files that hold their own spec** (`"partsFromFiles": true`,
   `parts_from_files=True`, for a writer's rolled files): the template's tables
   have no `part`; each matched file's spec gives its parts (section 12.5).
@@ -1044,15 +1086,15 @@ examples in `examples/l3`).
 - **`templateSha256`** (`template.identity()`), exactly (decided 2026-12-18,
   after review): the canonical JSON of `{"files": <the glob, absolute>,
   "updates", "drop", "statusCodes": [{"code", "meaning"}] sorted by code,
-  "tables": [{"name", "index": <every field, start included, as written>,
-  "columns": [<as in dataSha256>], "part": <its JSON, CSV formats
-  resolved>}] sorted by name}`. Never `id`, titles, provenance, column
+  "tables": [{"name", "x", "gapOver", "columns": [<as in dataSha256>],
+  "part": <its JSON, CSV formats resolved, a range as written>}] sorted by
+  name}`. Never `id`, titles, provenance, column
   labels, units, descriptions, or status labels, markers and colours: a
   follower's state survives correcting them. Moving the files, or changing
   what they may do, starts a follower again.
 
-Every spec a template makes has block checks and extents, a `rowCount` on
-every part, and a `startRow` (0 included) on every part of a regular index.
+Every spec a template makes has block checks and extents and a `rowCount`
+on every part, and each range part its own `startRow` (left out when 0).
 
 ## 9. Scanning
 
@@ -1110,7 +1152,7 @@ bytes than a BOM, since it may yet begin with one.
 - `"replace"`: the same as `scan()`, once `previous` is checked to be this
   template's.
 
-Blocks are fixed (section 6.1) and extents and times explicit (section 7.3),
+Blocks are fixed (section 6.1) and extents and ranges explicit (section 7.3),
 so scanning incrementally, in any number of steps, gives the same spec as
 one scan from scratch, block for block, without `drop`. Tests check this
 with a logger in another process (section 16, step 4).
@@ -1129,7 +1171,7 @@ new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous
   dropped (`drop: "oldest"`); a part `spec`'s `firstPosition` falls inside
   raises `SourceRewrittenError`. Every part of `previous` dropped, its last
   too, raises `RowsLostError`: rows written to it after it was read may have
-  gone, and the order of times cannot be checked across it (decided
+  gone, and the order of x cannot be checked across it (decided
   2026-12-18). The rest of `previous` must be a prefix of
   `spec`: its parts equal `spec`'s first parts, its last perhaps a prefix of
   `spec`'s (the same files, format and selection, an extent that ends no
@@ -1141,16 +1183,16 @@ new = spec.after(previous)   # a RecordingSpec of the rows of spec past previous
 - **What it needs** (decided 2026-12-18, after review): every array of both
   specs has block checks and an extent, or `SpecError`. Tables match by
   name, columns (as in `dataSha256`: names, types, `nullable`, categories;
-  never labels or units) and index (all but `start`); parts are compared
+  never labels or units), `x` and `gapOver`; parts are compared
   with paths resolved and CSV formats resolved, ignoring the last part's
   `rowCount`.
-- **The order of times** where the increment begins: an irregular index's
-  first new row's time is checked against `previous`'s last row's time
-  (7.2), reading at most one more block; a decrease raises
-  `SourceChangedError`.
-- The result's parts keep their `start` and have `startRow` and extents moved
-  on, and its tables a `firstPosition`, so read on its own it gives the same
-  times and positions as within `spec`.
+- **The order of x** where the increment begins: a stored x's first new
+  row is checked against `previous`'s last row (7.2), reading at most one
+  more block; a decrease raises `SourceChangedError`.
+- The result's last part, cut, has its extents moved on and its range's
+  `startRow` raised by the rows before (its `start` and `step` kept), and its
+  tables a `firstPosition`, so read on its own it gives the same x and
+  positions as within `spec`.
 
 ## 11. Following
 
@@ -1253,10 +1295,11 @@ plots, and recordings made from Python all use it. lightspeed's
 
 ```python
 with ss.RecordingWriter("results/run.h5") as out:          # one HDF5 file
-    out.table("t", time=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
+    out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"),   # adds a column "time", nothing stored
               columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")])
     out.write("t", {"x": xs, "force": forces})              # call as often as data arrives
     # out.table("t", ..., status=["force"]); out.write("t", {...}, status={"force": codes})
+    # a stored x: out.table("t", x="time", columns=[ss.Column("time", "datetime"), ...])
 spec = out.spec                                             # checked; also stored inside run.h5
 ```
 
@@ -1277,6 +1320,15 @@ spec = out.spec                                             # checked; also stor
   limited to 64 KB and a checked spec can be larger), naming its own file as
   `{"kind": "self"}`, so the file can be renamed; `ss.load("run.h5")` reads it.
   For CSV it is written beside the data as `run.ssrec`.
+- **x** (decided 2026-12-19): `out.table(name, *, columns, x=None,
+  x_name=None, gap_over=None, status=())`. `x=` is the name of one of
+  `columns`, written like any other column, or an `ss.Range`: the table's x
+  is then a column with nothing written, named `x_name` (default `"time"`),
+  of the type the range's start says (`datetime` for a moment, `date` for a
+  day, `calendarPeriod` for another period, `double` for a number) unless
+  `x_name` names one of `columns`, which then is the range's. A range named
+  `"time"` while `columns` has a `"time"` raises `ValueError`, saying to give
+  `x_name=`. `gap_over=` is the table's `gapOver`.
 - **Tables** (decided 2026-12-18, while building step 7): a CSV file holds one table, and so does every file of a
   rolled writer; a second `table()` raises. HDF5 without rollover may hold
   any number, declared at any time. Status columns are declared with the
@@ -1290,9 +1342,8 @@ spec = out.spec                                             # checked; also stor
   `date` or ISO text, never a date-time. Whole-number floats are accepted in
   integer columns; NaN and `None` mean no value. A double column's stored
   type is fixed by its first write (float32 only if given float32), and a
-  later write it cannot hold exactly raises. An index column holds no NaN or
-  infinity, and an irregular index's times never decrease, within a write or
-  across writes.
+  later write it cannot hold exactly raises. A stored x column holds no NaN
+  or infinity, and never decreases, within a write or across writes.
 - **A failed write** that reached the file abandons the writer, removing the
   file (`out.spec` then raises); one failing on its first block changes
   nothing.
@@ -1362,10 +1413,10 @@ values.
 
 With `rollover`, the writer writes a series of files, each finished and
 renamed into place when the next begins, and each holding its own spec. A
-file keeps its run's `start` and gives its first row as `startRow`, so its
-times are exact whatever the step; for an irregular table, each row's time is
-in its column. A writer stopped and started again begins a new run with a new
-`start`, so the files leave a gap, not a join. `out.template` is the
+file's range keeps its run's `start` and `step` and gives its first row as
+`startRow`, so its x is exact whatever the step; a stored x is in each
+file. A writer stopped and started again begins a new run with a new range,
+so the files leave a gap, not a join. `out.template` is the
 `RecordingSpecTemplate` that reads them all (a glob of the HDF5 files, or of
 the `.ssrec` files for CSV, each written after its data, with
 `partsFromFiles` and `updates: "append"`). Another process follows the output as it follows a logger's
@@ -1381,9 +1432,10 @@ out.template.save("results/rig.sstemplate")
 
 - Rolling by data time (`Every`) cuts files at row times, so the same data
   always rolls the same way: at whole multiples of the duration from
-  1970-01-01T00:00:00Z for moments, or from 0 for elapsed times, for
-  `regularTime` and `irregularTime` only (others use `EveryRows`); a period
-  with no rows makes no file (decided 2026-12-18, while building step 7).
+  1970-01-01T00:00:00Z for moments, or from 0 for elapsed times, for an x of
+  `datetime`s or of numbers in a time unit only (others use `EveryRows`); a
+  period with no rows makes no file (decided 2026-12-18, while building step
+  7).
 - Names are numbered, so they sort in time order, as a template reads them. A
   writer started in a folder that already has files
   continues `n` after the highest, and raises rather than overwrite a name.
@@ -1394,11 +1446,11 @@ out.template.save("results/rig.sstemplate")
   refused.
 - **`partsFromFiles` templates** (section 8, built in step 7): each file's
   spec gives one checked part per table, with its `rowCount`; its tables,
-  columns, index and status codes (code and meaning) must match the
+  columns, `x`, `gapOver` and status codes (code and meaning) must match the
   template's, or `SpecError`; labels and units come from the template. A scan
-  loads each file's spec and reads no data. Each part gives its `start`, so
-  the template's index `start` only says moment or elapsed. `drop="oldest"`
-  is allowed with any index, since each file keeps its own times. When
+  loads each file's spec and reads no data. Each part keeps its file's range.
+  `drop="oldest"` is allowed whatever the x, since each file keeps its own
+  range. When
   loaded confined, every file lies within the template's folder.
 
 ### 12.6 Optional caches (deferred)
@@ -1413,15 +1465,16 @@ left until a measurement shows the need (review, 2026-12-18).
 
 - `Recording.open(spec)` (a `RecordingSpec`, or its JSON file) makes one
   channel per column; each part is a segment, its `TimeBase` from the part's
-  time: `regularTime` with a moment as `start` gives a `RegularGrid` on a
-  `TimeAnchor` at that moment; `irregularTime` an `IrregularGrid`. Other index
-  kinds raise, saying timeseries.basis analyses time. A `start` that is an
-  elapsed time (`"0 s"`) needs an anchor from the caller.
+  x: a range of `datetime`s gives a `RegularGrid` on a `TimeAnchor` at the
+  range's start; stored `datetime`s an `IrregularGrid`. Other x (calendars,
+  numbers that are not time, no x) raise, saying timeseries.basis analyses
+  time. Elapsed time (numbers in a time unit) needs an anchor from the
+  caller.
 - **Where timeseries.basis holds less than the spec, it raises rather than
   rounds:** its anchors are whole microseconds (`TimeAnchor` is a `datetime`,
   saved as `utc_us`), so a `start` with a part of a microsecond raises; its
   `IrregularGrid` needs strictly increasing times, so equal times raise.
-  Steps are read to the float its `RegularGrid` holds, and a part's
+  Steps are read to the float its `RegularGrid` holds, and a range's
   `startRow × step` becomes the grid's start offset.
 - `save()` writes a float `dt` as the shortest decimal that reads back to the
   same float (`"0.001 s"`), which is exact as text (section 4.1), so a saved
@@ -1474,7 +1527,7 @@ lightspeed they were written for, so none breaks between steps.
   closed (a closed `RecordingView` raises `LightspeedError` when asked for a
   frame). Missing rows are marked unless `show_missing=False`. `lightspeed.RecordingView(spec, column)` is the
   matplotlib-free part, closed the same way. `column` may be left out when
-  the spec has one column that is not an index column; otherwise, or for a
+  the spec has one column that is not an x column; otherwise, or for a
   name not there, `ValueError` naming the columns. y columns are `double`,
   `integer`, `natural`, `boolean`, or `category` (drawn as codes); any other
   type raises. The `__lightspeed_plot_series__` hook is called as
@@ -1493,53 +1546,54 @@ lightspeed they were written for, so none breaks between steps.
   `progress(done, total)` counts rows over every part being built, `total`
   from the `rowCount`s scanned and checked specs carry.
 
-**x for each index** (no `axis=` option in step 5; added when a use appears):
+**x for each x column** (no `axis=` option in step 5; added when a use
+appears; 2026-12-19, 16.12):
 
-| Index | Cache's x | Axis x | Axis kind |
+| x column, in a part | Cache's x | Axis x | Axis kind |
 |---|---|---|---|
-| `regularTime`, a moment | none (uniform) | days since 1970 UTC | `utc` |
-| `regularTime`, elapsed | none | `first + i·step`, in the start's unit | `elapsed <unit>` |
-| `irregularTime`, `datetime` column | int64 ns since 1970 | days since 1970 UTC | `utc` |
-| `irregularTime`, number column | the column's values | the part's `start` + value·unit, as above | `utc` or `elapsed` |
-| `regularInt`, `regularFloat` | none | `first + i·step` | `number` |
-| `none` | none | the position | `number` |
-| `regularCalendar`, `irregularCalendar` | int64 day number of each row's `renderAnchor` point | that day; with `timeZone`, the UTC moment | `dates`, or `utc` |
-| `irregularArray` of numbers | the column's values, not decreasing (`NonMonotonicXError` when built) | the value | `number` |
-| `irregularArray` of anything else | | raises | |
+| a range of `datetime`s | none (uniform) | the range's start and step, in days since 1970 UTC | `utc` |
+| stored `datetime`s | int64 ns since 1970 | days since 1970 UTC | `utc` |
+| a range of numbers | none (uniform) | `start + i·step`, in the column's unit | `elapsed <unit>` for a time unit, else `number` |
+| stored numbers | the column's values | the value, in the column's unit | as above |
+| `date`, `calendarPeriod`, a range or stored | int64 day number of each row's `renderAnchor` point | that day; with `timeZone`, the UTC moment | `dates`, or `utc` |
+| none (no x) | none | the position | `number` |
 
-Each Axes records the kind of the first series drawn on it; a series of
-another kind on it, or on Axes sharing its x, raises naming both. `utc` and
-`dates` axes get matplotlib's date locators. On a `utc` axis float64 holds
-about 0.3 µs: MHz data wants an elapsed start.
+Each part is placed by its own range: its `start` and `step`, exactly as
+seriessource gives them, made floats once (`x0`, `dx`). Each Axes records
+the kind of the first series drawn on it; a series of another kind on it,
+or on Axes sharing its x, raises naming both. `utc` and `dates` axes get
+matplotlib's date locators. On a `utc` axis float64 holds about 0.3 µs: MHz
+data wants elapsed time. `lightspeed.axis_kind(table)` gives a table's kind.
 
-**`lightspeed.axis_x(index, part_index, count, column=None) -> np.ndarray`**
-(re-review, 16.10) gives a part's rows' x, float64, exactly as plots put
-them, for anything drawn beside a series (limelight's small plots and
-tables): `part_index` is the `PartReader`'s `index`, and `column` the index
-column's values for an index with a column (for `irregularArray` the x is
-the column). It is the code the pyramids are built and placed with
-(`lightspeed.axis`): calendar periods are worked out without a loop over
-rows, and a time zone's offset is looked up once a week across the dates'
-span, each change found by bisection. An inverted x axis draws: a view's
-range may come in either order.
+**`lightspeed.axis_x(part, start=0, stop=None) -> np.ndarray`** (re-review,
+16.10; 2026-12-19) gives the x of rows `start` to `stop` of a `PartReader`,
+float64, exactly as plots put them, for anything drawn beside a series
+(limelight's small plots and tables). It is the code the pyramids are built
+and placed with (`lightspeed.axis`): calendar periods are worked out without
+a loop over rows, and a time zone's offset is looked up once a week across
+the dates' span, each change found by bisection. An inverted x axis draws: a
+view's range may come in either order.
 
 **Cache key; no memo.** A spec series' pyramid file is `<key>.h5`: `key` is
 the first 32 hex digits of SHA-256 over the canonical JSON of
-`{"lightspeedCache": 5, "chunkSize": 512, "y": <identity>, "x": <identity
+`{"lightspeedCache": 6, "chunkSize": 512, "y": <identity>, "x": <identity
 or null>, "xFrom": <what shapes the stored coordinates, or null>, "status":
 <identity or null>, "statusMap": <the map's fingerprint or null>}`
 (cache-format.md, section 4). Each identity is `Table.array_identity`,
-computed without opening the file. `xFrom` (re-review, 16.10) names how the
-coordinates are made (`values`, `ns` or `calendar`) and, for a calendar,
-its `renderAnchor` (with the `unit` of a date column when it matters, and a
-`regularCalendar`'s step and the part's first period): never what only
-places them on the axis (a part's `start`, `timeZone`, `gapOver`, the
-column's name), so those change no pyramid. A hit is: compute the key, open
+computed without opening the file. `x` and `xFrom` are null when the part
+stores no coordinates (no x, or a range of moments or numbers), so a range's
+start and step change no pyramid. Otherwise `x` is the x array's identity
+(a calendar range's holds its first period, step and row count) and `xFrom`
+(re-review, 16.10) names how the coordinates are made (`values`, `ns` or
+`calendar`) and, for a calendar, its `renderAnchor` (with the period kind of
+a stored date column when it matters): never what only places them on the
+axis (`timeZone`, `gapOver`, the column's name or unit), so those change no
+pyramid. A hit is: compute the key, open
 the file. No memo is read or written for spec series: the memo existed
 because a content hash meant reading the file, and an identity does not.
 Building, or opening a reader for raw samples, checks the reader's
 `identity()` equals the key's, or `SourceChangedError`. The build lock is
-`locks/build-<key[:16]>.lock`. Cache files are schema 5: an attribute `key`,
+`locks/build-<key[:16]>.lock`. Cache files are schema 6: an attribute `key`,
 equal to the file's stem, and every level's buckets in one compound
 dataset (`/buckets`, and `/x` for irregular series; `level_starts` says
 where each level begins), so a pyramid opens in one read or two. The chunk
@@ -1650,7 +1704,8 @@ In memory: write them, then plot.
 
 ```python
 with ss.RecordingWriter("big.h5") as out:
-    out.table("t", time=ss.RegularTime(start="0 s", step="1 ms"), columns=[ss.Column("y", "double")])
+    out.table("t", x=ss.Range(0, "0.001"), columns=[ss.Column("time", "double", unit="s"),
+                                                    ss.Column("y", "double")], x_name="time")
     out.write("t", {"y": y})
 lightspeed.plot_series(ax, out.spec)
 ```
@@ -1661,8 +1716,8 @@ on screen.
 **2. Several columns of a finished CSV, in one pass, nothing written.**
 
 ```python
-spec = ss.from_csv("trial-07.csv", time="Time (s)", unit="s", start="2026-12-18T09:00:00Z",
-              types={"State": "category"}, units={"Position (mm)": "mm", "Force (N)": "N"})
+spec = ss.from_csv("trial-07.csv", x="Time (s)", units={"Time (s)": "s", "Position (mm)": "mm", "Force (N)": "N"},
+              origin="2026-12-18T09:00:00Z", types={"State": "category"})
 spec = spec.renamed({"Time (s)": "time", "Position (mm)": "x", "Force (N)": "force", "State": "state"})
 with ts.Recording.open(spec) as rec:
     running = (rec["state"] == "RUN").windows()
@@ -1675,18 +1730,19 @@ spec.checked().save("trial-07.ssrec")     # freeze it, with block checks
 ```json
 {"seriessource": 1, "kind": "recording", "id": "hours",
  "tables": [{"name": "t",
-   "index": {"kind": "regularTime", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
-   "columns": [{"name": "x", "dtype": "double", "unit": "mm"}],
+   "x": "time",
+   "columns": [{"name": "time", "dtype": "datetime"}, {"name": "x", "dtype": "double", "unit": "mm"}],
    "parts": [
-     {"arrays": {"x": {"kind": "hdf5", "file": {"kind": "path", "path": "hour-09.h5"}, "dataset": "/x"}}},
-     {"start": "2026-12-18T10:06:40Z",
-      "arrays": {"x": {"kind": "hdf5", "file": {"kind": "path", "path": "hour-10.h5"}, "dataset": "/x"}}}]}]}
+     {"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
+                 "x": {"kind": "hdf5", "file": {"kind": "path", "path": "hour-09.h5"}, "dataset": "/x"}}},
+     {"arrays": {"time": {"kind": "range", "start": "2026-12-18T10:06:40Z", "step": "1 ms"},
+                 "x": {"kind": "hdf5", "file": {"kind": "path", "path": "hour-10.h5"}, "dataset": "/x"}}}]}]}
 ```
 
 The first file starts at 09:00:00 and holds an hour; the second starts at
 10:06:40, so 400 s between them are a gap. Positions run on (3,600,000 is the
 second file's first row) but play no part in time: the second part's own
-`start` places it.
+range places it.
 
 **4. Interleaved raw binary.**
 
@@ -1710,11 +1766,12 @@ recording's `statusCodes` saying what its codes mean.
 ```python
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("/data/rig/run.csv"), updates="append", id="rig",
-    tables=[ss.TableTemplate("t",
-        index=ss.RegularTime(start="2026-12-18T09:00:00Z", step="1 ms"),
-        columns=[ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")],
-        part=ss.Part(arrays={"x": ss.CsvColumn(ss.FILE, "Position (mm)"),
-                             "force": ss.CsvColumn(ss.FILE, "Force (N)")}))],
+    tables=[ss.TableTemplate("t", x="time",
+        columns=[ss.Column("time", "datetime"),
+                 ss.Column("x", "double", unit="mm"), ss.Column("force", "double", unit="N")],
+        part=ss.Part(arrays={"time": ss.Range("2026-12-18T09:00:00Z", "1 ms"),
+                             "x": ss.Csv(ss.FILE, "Position (mm)"),
+                             "force": ss.Csv(ss.FILE, "Force (N)")}))],
 )
 with template.follow(state="hourly-means.ssfollow") as new:
     if new.from_scratch:
@@ -1729,8 +1786,9 @@ and blocks extended (109 full blocks and one of 56,576 rows: the same blocks a
 single scan would give):
 
 ```json
-"parts": [{"rowCount": 7200000, "startRow": 0,
-  "arrays": {"x": {"kind": "csv", "file": {"kind": "path", "path": "/data/rig/run.csv"}, "column": "Position (mm)",
+"parts": [{"rowCount": 7200000,
+  "arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms"},
+             "x": {"kind": "csv", "file": {"kind": "path", "path": "/data/rig/run.csv"}, "column": "Position (mm)",
                    "bytes": [33, 162470001],
                    "check": {"kind": "blocks", "header": "5c1d…", "firstBlock": 0, "firstStart": 33,
                              "blocks": [{"end": 1478912, "rows": 65536, "sha256": "9e1f…"},
@@ -1745,11 +1803,11 @@ single scan would give):
 ```python
 template = ss.RecordingSpecTemplate(
     files=ss.Glob("/data/rig/run-*.csv"), updates="append", drop="oldest", id="rig",
-    tables=[ss.TableTemplate("t",
-        index=ss.IrregularTime(column="time", unit="s", start="1970-01-01T00:00:00Z"),   # the column holds Unix time
-        columns=[ss.Column("time", "double"), ss.Column("force", "double", unit="N")],
-        part=ss.Part(arrays={"time": ss.CsvColumn(ss.FILE, "Unix time (s)"),
-                             "force": ss.CsvColumn(ss.FILE, "Force (N)")}))],
+    tables=[ss.TableTemplate("t", x="time",
+        columns=[ss.Column("time", "datetime"), ss.Column("force", "double", unit="N")],
+        part=ss.Part(arrays={"time": ss.Csv(ss.FILE, "Unix time (s)", unit="s",   # the column holds Unix time
+                                            origin="1970-01-01T00:00:00Z"),
+                             "force": ss.Csv(ss.FILE, "Force (N)")}))],
 )
 ```
 
@@ -1808,7 +1866,7 @@ internals may change completely, and its examples are updated with it.
 | `Manifest.sources : List Source` | `datasets : List Text`: paths of `.ssrec` files inside the package (the name language-v2.md planned). Each recording's `id` is its reference name; two with one `id` are an error |
 | `Source = < csv | hdf >`, `IndexedTableFromCsv`, `IndexedTableFromHdf5` | one `RecordingSpec`: one table, one part, whose arrays are `csv` or `hdf5` |
 | `ArraySchema`, `DataType` | a table's `columns`, the same fields |
-| `Index` (untagged, prefixed fields) | the tagged index of section 7.2: `timeOrigin` + `EpochOffset` become `start` (a moment, or `"0 <step unit>"` for relative, so it is drawn in the same unit), `timeStepNom`/`timeStepDenom`/`timeStepUnit` become `step` (`"1/1000 s"`), `startOrdinal` becomes a period (`"2024-01"`), `*CoordArray` becomes `column`; `Calendar` (only `prolepticGregorian`) goes |
+| `Index` (untagged, prefixed fields) | the table's x column (section 7.2; 16.12): a regular index is an x column whose array is a range: `timeOrigin` + `EpochOffset` become its `start` (a moment on a `datetime` column, or, relative, a number on a `double` column in the step's unit, so it is drawn in the same unit), `timeStepNom`/`timeStepDenom`/`timeStepUnit` become `step` (`"1/1000 s"`, or the number in that unit), `startOrdinal` becomes a period (`"2024-01"`) on a calendar column; `*CoordArray` becomes `x` naming that column, stored; no index is no `x`; `Calendar` (only `prolepticGregorian`) goes |
 | `HdfArrayBinding`, `HdfStatusBinding` | `hdf5` arrays in `arrays` and `status` |
 | `StatusCode`, `StatusMeaning`, `StatusMarker` | `statusCodes`, unchanged fields |
 | `path` + `local : Optional LocalFile` + `remote : Optional RemoteFile` | `file`: `path` (bundled: inside the package; local: outside it) or `url` |
@@ -1830,8 +1888,11 @@ line, scatter and stem read their columns whole, and raise above 1,000,000
 rows ("use a timeSeries artist"), also when a script is captured. A line
 breaks where 7.3's `joins_previous` is false. Columns paired in one artist
 (x, y, sizeBy, colorBy) are in one table of one recording, or `verify`
-fails. limelight's own axes use lightspeed's axis kind for each index
-(13.2), so a limelight line and a lightspeed series on one Axes agree.
+fails. limelight's own axes use lightspeed's axis kind for each table
+(`lightspeed.axis_kind(table)`, 13.2), so a limelight line and a lightspeed
+series on one Axes agree. An x column is the default x of a line; any
+column may be drawn along any other (a scatter, a phase plot), x column or
+not.
 
 Packages written by the old language are refused with a message saying to
 rebuild them, as language-v2.md plans: there is no migration (decided
@@ -1896,12 +1957,13 @@ Decided 2026-12-18, after the cross-project review.
 ### 15.3 Reader and writer
 
 - **Capture writes with `RecordingWriter`** (section 12): dates as a
-  `datetime` column (int64 ns) or `regularTime` with an exact `"N ns"` step;
-  numbers as `regularFloat` only when every step is exactly equal, else
-  `irregularArray` over the x column. The lightspeed hook records the
+  stored `datetime` x column (int64 ns) or a range with an exact `"N ns"`
+  step; numbers as a range only when every step is exactly equal, else a
+  stored x column when they never decrease, else no x (the plotted x is
+  then a column like any other, 16.12). The lightspeed hook records the
   `RecordingSpec` it is given as the figure's dataset; `largeseries_bridge`,
   `_source_from_spec` and their warnings go. The writer API (`csv_dataset`,
-  `hdf_dataset`, `array`, `hdf_array`, `Index` constructors) becomes a thin
+  `hdf_dataset`, `array`, `hdf_array`, x-column constructors) becomes a thin
   layer over `RecordingWriter`; `hdf_array` without `dtype` takes the
   dataset's type.
 - **The reader** gives columns as 7.1's types; a cell that does not parse
@@ -1934,8 +1996,8 @@ Every field in limelight-v1-00 to -03 has a place above: `DataType` (5.3),
 colours and the 30-absent limit (7.6), 2-D `column` (5.2), local, remote
 and bundled files (5.1, 15.2), provenance and signatures (7.5),
 and `largeSeriesChunkSize` (15.1). Planned features gained on the way: CSV
-status columns, calendar indexes for HDF5 (and any file), the irregular gap
-threshold (`gapOver`), piecewise-regular time (parts with their own `start`),
+status columns, calendar x columns for HDF5 (and any file), the gap
+threshold (`gapOver`), piecewise-regular time (parts each with their own range),
 full digests checked on read, and `header` honoured.
 
 ### 15.5 The examples
@@ -1950,7 +2012,7 @@ full digests checked on read, and `header` honoured.
 | example11_ai_stock_prices | CSV, date / natural / text / double, `irregular_index_array("calendar-day")` | as 01 |
 | example20_wiki | CSV `noIndex` with `category`; map scatter; `Figure(datasets=[path])` | as 01 |
 | example30_largedataset | HDF5 `local_path`, `.lldsf.local`, `regular_time(1 ms)`, 50M points, `ax.series(pkg.source, "y")` | `ax.series` takes the dataset and column; the file outside the package is a checked `path`, loaded with `confine="checked"`; runs only where `bigseries.h5` exists |
-| example31_style_gallery | CSV `irregular_index_array`, `noIndex` with category, `regular_calendar` month | as 01; the month index is `regular_calendar("2024-01")` |
+| example31_style_gallery | CSV `irregular_index_array`, `noIndex` with category, `regular_calendar` month | as 01; the month index is a `calendarPeriod` x column whose range starts `"2024-01"` |
 | example40_incremental | HDF5 `local_path`, two 1-D datasets, `regular_time(60 s)`, `ax.series` on two panels | as 30 (its uncommitted one-line change is the owner's, left alone) |
 | example90_performance_test | many CSV `noIndex` datasets | as 01 |
 
@@ -2071,11 +2133,11 @@ kept alongside a new one.
 
 ### 16.2 Settled for step 2
 
-- **Python.** `ss.CsvColumn(file, column=... | column_number=..., format=
+- **Python.** `ss.Csv(file, column=... | column_number=..., format=
   ss.CsvFormat(...), byte_range=(start, end), check=ss.CsvCheck(...))`; JSON
   `bytes` is `byte_range` in Python, which keeps the name `bytes` free.
   `CsvFormat`'s fields are the JSON's in snake case (`skip_lines`).
-  `CsvColumn.open(dtype=None, nullable=False)`: text, or parsed as `dtype`.
+  `Csv.open(dtype=None, nullable=False)`: text, or parsed as `dtype`.
   A column is named by `column` in a file with a header, by `column_number`
   in one without; the other raises.
 - **What a typed column gives:** `double` float64; `integer` and `natural`
@@ -2388,6 +2450,77 @@ two clean builds byte-identical; a null build runs only the template scan).
 - **Examples (15.5):** example30 generates its file in its own step into
   `_generated/`; example40's scatter reads through `read_dataset`; a new
   example50_template shows growing logs.
+
+### 16.12 The index became an x column (2026-12-19)
+
+Decided by the owner (motivated by super-easy-sensors' blocks each at their
+own measured rate, and by data that is not a time series), and built on the
+branch `x-column`. A table's index is gone: a table names one of its columns
+as its `x`, or none. Sections 7.1 to 7.7, 8 to 12, 13.2 and 15 are written
+for it; the decisions of 16.1 to 16.11 about indexes are superseded where
+they disagree.
+
+| Before | Now |
+|---|---|
+| `"index": {"kind": "regularTime", "start", "step"}` | `"x": "time"`, a `datetime` column, its array in each part `{"kind": "range", "start", "step"}` |
+| `regularTime` with an elapsed start (`"0 us"`) | a `double` x column in that unit (`"us"`), a range of numbers |
+| `regularInt`, `regularFloat` | an `integer` or `double` x column, a range of numbers |
+| `regularCalendar` (`start`, `step`, `renderAnchor`, `timeZone`) | a `date` (days) or `calendarPeriod` x column, a range of periods; `renderAnchor` and `timeZone` on the column |
+| `irregularTime` over `datetime` | a stored `datetime` x column |
+| `irregularTime` over numbers with `unit` and `start` | a stored number x column with a time unit (elapsed), or a `datetime` x column whose arrays say `unit` and `origin` (each part its own origin) |
+| `irregularCalendar` (a `date` column's `unit`) | a stored `date` or `calendarPeriod` x column (the `date` column's `unit`) |
+| `irregularArray` | a stored x column of numbers, never decreasing; unordered data has no x |
+| `none` | no `x` |
+| `gapOver` on `irregularTime` | `gapOver` on the table, any x, in the x column's units |
+| `Part(start=, start_row=)` | the part's range: `ss.Range(start, step, start_row=)` |
+| `part.index`, `part.index_values()` | `part.x`, an `ArraySource` or a `RangeSource` (`.start`, `.step`, exact) |
+| `ss.CsvColumn` | `ss.Csv` |
+| `from_csv(time=, unit=)`; `from_csv(step=, start=)` | `from_csv(x=, units=, origin=)`; `from_csv(x_step=, x_start=, time_zone=)` |
+| `out.table(name, time=index, columns=)` | `out.table(name, columns=, x=<column or ss.Range>, x_name=, gap_over=)` |
+| `timeindex.py` | `ranges.py` |
+
+Decisions beyond the proposal, made while building:
+
+- **A range only in the x column.** Any other array, and any status array,
+  is a file.
+- **The axis from the x column's type and unit**, with the time units `ns`,
+  `us`, `ms`, `s`, `min`, `h` and `day`; durations take `day` too.
+- **`unit` and `origin` together** on a file array, both or neither; such an
+  array is always read as `datetime` and belongs to a `datetime` column.
+  Both are part of the array's identity.
+- **`RangeSource.start` is the place of the part's row 0**, its `startRow`
+  folded in; for a calendar, period text and a count of periods.
+- **A `date` column's `unit`** names its periods (`day` by default); a
+  `date` range steps in that unit. `timeZone` and `renderAnchor` are on
+  `date` and `calendarPeriod` columns only, and are in the column's identity
+  (`renderAnchor` as `periodStart` when left out); a number's unit is not.
+- **`gapOver`'s forms:** a duration for `datetime`, a plain number in the
+  column's unit for numbers, `"n day"` or `"n week"` for calendars. It also
+  decides joins (7.3).
+- **Order:** range after range is strict (overlap is a `SpecError` once the
+  counts are known); stored values may be equal; a range against a stored
+  part is checked when read.
+- **A table without x** joins every part to the one before (they are rows,
+  one after another).
+- **Helpers:** an elapsed step gives `time`, a `double` column in the start's
+  unit (default `s`); a calendar step gives `day` (a `date` column) or a
+  `calendarPeriod` column named by the period; a bare number step is
+  refused. `origin=` on `from_csv` and `from_hdf5`.
+- **The writer:** `x=` a column name or a range, `x_name=` (default
+  `"time"`, a clash raises saying to give it), `gap_over=`; rolled files
+  each hold their own range, from the run's start with their first row as
+  `startRow`.
+- **`drop="oldest"`** is refused only when a template part's x is a range,
+  since each file's range goes on from the rows before it; a stored x, no x
+  and `partsFromFiles` may drop.
+- **Identity:** a range's identity holds its exact first place, step, row
+  count and type (7.5), so equal ranges written differently are one; a part
+  no longer has a separate `first`. A table's identity holds `x` and an
+  exact `gapOver`. The count of an unchecked part is found by opening its
+  first file array.
+- **lightspeed** (13.2): `axis_kind(table)`, `axis_x(part, start, stop)`;
+  each part placed by its own range; a range of moments or numbers stores no
+  x and is not in the cache key, which became schema 6.
 
 ## 17. Open questions
 
