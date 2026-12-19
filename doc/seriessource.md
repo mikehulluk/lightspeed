@@ -2846,6 +2846,11 @@ spec = out.spec                                       # checked, with spec.image
 
 ### 18.4 limelight: the `.pfig` and an `image` artist
 
+**Now built in `pfig`** (2026-12-19): the format is its own package,
+[`pfig/`](../pfig/README.md), and its `image` artist
+([`pfig/doc/pfig-format.md`](../pfig/doc/pfig-format.md), 8.3) replaces the
+one below: no `transpose`, columns always across.
+
 **Packages: no new format.** A dataset is `datasets/<id>.ssrec` with its
 files (15.2); its images are bundled and checked as its columns are
 (`ss.bundle` copies an image's array and stored axes whole), and captured
