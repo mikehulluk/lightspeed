@@ -430,6 +430,25 @@ def test_helpers_refuse_an_array_that_is_not_1d_at_once(tmp_path):
         ss.from_npy(tmp_path / "m.npy")
 
 
+def test_from_hdf5_status_may_be_a_column_of_a_2d_dataset(tmp_path):
+    path = tmp_path / "a.h5"
+    with h5py.File(path, "w") as f:
+        f["x"] = np.arange(4.0)
+        f["s"] = np.array([[0, 0], [0, 1], [0, 0], [1, 0]], dtype=np.int8)
+    spec = ss.from_hdf5(path, "/x", status={"x": ("/s", 1)}).checked()
+    status = spec.tables[0].parts[0].status["x"]
+    assert (status.dataset, status.column) == ("/s", 1)
+    with spec.open() as recording:
+        (part,) = recording.table_of("x").parts()
+        assert part.status["x"].read(0, 4).tolist() == [0, 1, 0, 0]
+    with pytest.raises(ss.SpecError, match="no column 2"):
+        ss.from_hdf5(path, "/x", status={"x": ("/s", 2)})
+    with pytest.raises(ss.SpecError, match="name a column"):
+        ss.from_hdf5(path, "/x", status={"x": "/s"})
+    with pytest.raises(ss.SpecError, match="the status of 'x'"):
+        ss.from_hdf5(path, "/x", status={"x": ("/s", "s")})
+
+
 def test_from_csv_reads_only_the_header(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x\n0,oops\n")

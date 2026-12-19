@@ -227,7 +227,7 @@ def _default_id(source: str) -> str:
 
 
 def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapping[str, str | tuple[str, int]], *,
-              table: str = "t", columns: Iterable[Column] | None = None, status: Mapping[str, str] | None = None,
+              table: str = "t", columns: Iterable[Column] | None = None, status: Mapping[str, str | tuple[str, int]] | None = None,
               x: str | None = None, origin: Any = None, step: Any = None, start: Any = None,
               time_zone: str | None = None, codes: Iterable[StatusCode] | None = None,
               id: str | None = None) -> RecordingSpec:
@@ -236,7 +236,8 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
     value `("/m", 2)` is column 2 of a 2-D dataset. Each column's type is
     what its dataset holds, unless `columns=` describes it (an `ss.Column`
     of that name: its type, unit, label, categories...). `status` maps a
-    column to the dataset of its status codes. x is a column (`x=`; numbers
+    column to the dataset of its status codes, or `(dataset, column)` for
+    a column of a 2-D one. x is a column (`x=`; numbers
     counted from `origin=` in its unit are datetimes), or evenly spaced rows
     (`step=`, `start=`, section 7.7), or none. `table` names the table."""
     h5py = _h5py()
@@ -283,15 +284,24 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
             else:
                 inferred = _numpy_type(dtype, where)
             found.append((name, Hdf5(path, dataset, column=None if column is None else int(column)), inferred))
-        for column, dataset in (status or {}).items():
+        status_found = {}
+        for name, selected in (status or {}).items():
+            dataset, column = selected if isinstance(selected, tuple) else (selected, None)
+            if not isinstance(dataset, str) or not (column is None or _plain_int(column)):
+                raise SpecError(f"the status of {name!r}: a dataset is its path, or (path, column) for a column of "
+                                f"a 2-D dataset, not {selected!r}")
             if dataset not in handle or not isinstance(handle[dataset], h5py.Dataset):
-                raise SpecError(f"{path} has no dataset {dataset} (the status of {column!r})")
-            if handle[dataset].ndim != 1:
-                raise SpecError(f"{path}{dataset} is {handle[dataset].ndim}-D (the status of {column!r}); status "
-                                "codes are a 1-D dataset")
-            if handle[dataset].dtype.kind not in "iu":
-                raise SpecError(f"{path}{dataset} holds {handle[dataset].dtype} values; status codes are integers")
-    status_found = {column: Hdf5(path, dataset) for column, dataset in (status or {}).items()}
+                raise SpecError(f"{path} has no dataset {dataset} (the status of {name!r})")
+            found_dataset = handle[dataset]
+            if column is None and found_dataset.ndim != 1:
+                raise SpecError(f"{path}{dataset} is {found_dataset.ndim}-D (the status of {name!r}); status "
+                                f"codes are a 1-D dataset, or name a column of it, ({dataset!r}, 0)")
+            if column is not None and (found_dataset.ndim != 2 or not 0 <= column < found_dataset.shape[1]):
+                raise SpecError(f"{path}{dataset} is {found_dataset.ndim}-D of shape {found_dataset.shape}, which "
+                                f"has no column {column} (the status of {name!r})")
+            if found_dataset.dtype.kind not in "iu":
+                raise SpecError(f"{path}{dataset} holds {found_dataset.dtype} values; status codes are integers")
+            status_found[name] = Hdf5(path, dataset, column=None if column is None else int(column))
     return _build(path, found, status_found, id=id, table=table, x=x, step=step, start=start, origin=origin,
                   time_zone=time_zone, columns=columns, codes=codes)
 
