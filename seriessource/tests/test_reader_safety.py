@@ -1,4 +1,6 @@
-"""Behaviour the second step-1 code review asked for."""
+"""Readers kept safe: routes to other HDF5 files, reader identity, errors as
+seriessource errors, closed readers, threads, the kept-block cache, raw byte
+order."""
 
 import hashlib
 import os

@@ -1,4 +1,5 @@
-"""Behaviour the step-1 code review asked for."""
+"""Level-1 arrays at their edges: rewrites in place, short reads, HDF5
+storage, .npy versions, booleans, strings, raw dtypes and offsets, extents."""
 
 import os
 import warnings

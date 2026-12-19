@@ -1,4 +1,5 @@
-"""Step 4b, B: simplifications, pinned where they change what is done."""
+"""Blocks read once: a CSV header, `checked` and scan giving the same blocks,
+`after` rereading a short block once."""
 
 import numpy as np
 

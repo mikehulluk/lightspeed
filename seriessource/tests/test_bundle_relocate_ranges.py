@@ -1,4 +1,4 @@
-"""Additions after the re-review: `files()` and `relocated()`, `ss.bundle`,
+"""`files()` and `relocated()`, `ss.bundle`,
 a part's x (`PartReader.x`), `error.array`, `Table.array_identity`, ranges
 taking Python and numpy values, and `write_json_atomic`'s
 permissions."""

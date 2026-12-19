@@ -1,4 +1,5 @@
-"""Step 4b, A: bugs found by a full review of levels 1 to 3, each pinned."""
+"""Files that grew, `after`, scans, and what loading refuses (floats, lone
+surrogates, an HDF5 enum)."""
 
 import json
 import os

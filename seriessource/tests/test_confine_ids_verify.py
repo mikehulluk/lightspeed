@@ -1,4 +1,4 @@
-"""Step 4b, C: path confinement, ids, status code checks, joins_previous,
+"""Path confinement, ids, markers and colours, status code checks, joins_previous,
 verify() and signatures."""
 
 import hashlib
