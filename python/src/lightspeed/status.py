@@ -9,14 +9,12 @@ per sample - and a table saying what each code means:
   is read on every tenth tick has nine skipped ticks in ten. The line joins
   the samples either side, and nothing is marked.
 * ``absent``: a sample was expected and there is none; the line breaks, and
-  the gap is marked as this code's kind of missing. (Not "missing", which is
-  a Dhall keyword the manifest could not name.)
+  the gap is marked as this code's kind of missing.
 
 Each kind of missing is a bit of a per-bucket mask, so the pyramid can say,
 at every zoom, which kinds of missing a bucket holds. Bit 0 is a NaN under a
-valid code (or in a series with no status at all); bit 1 is not used (it was
-a code the table does not name, which now raises); the declared missing
-codes take the bits from 2, in the order they are declared.
+valid code (or in a series with no status at all); bit 1 is not used; the
+declared missing codes take the bits from 2, in the order they are declared.
 """
 
 from __future__ import annotations

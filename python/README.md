@@ -66,8 +66,7 @@ that is not an index column.
   series itself: `plot_series` calls it as `hook(spec, column=column,
   **options)` and returns what it returns.
 
-`examples/seriessource/` shows each of these; `examples/demo.py` builds a
-20-million-sample source and zooms into it.
+`examples/seriessource/` shows each of these.
 
 ### In pieces
 
@@ -114,8 +113,8 @@ A frame holds numpy arrays and nothing else: NaN in `y_min`/`y_max` is a gap.
 absent), and `view.missing_styles()` gives each a label, marker shape and
 colour, so every tool can mark them alike.
 
-`examples/svg_without_matplotlib.py` draws a five-million-sample series as an
-SVG file this way, with no plotting library at all.
+`examples/seriessource/09_without_matplotlib.py` asks for frames this way,
+with no plotting library at all.
 
 ## The parts
 
