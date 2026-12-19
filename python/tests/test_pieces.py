@@ -29,11 +29,11 @@ def _chunks_of_8(chunk_size) -> None:
 
 @pytest.fixture(params=["file", "memory"])
 def series(request, tmp_path: Path, values: np.ndarray, view_of):
-    """(pyramid, source) of `values`: a spec's pyramid in a file, or one in memory."""
+    """(pyramid, source, x_source) of `values`: a spec's pyramid in a file, or one in memory."""
     if request.param == "memory":
         return pyramid_in_memory(values)
     piece = view_of(npy_spec(tmp_path, values)).pieces[0]
-    return piece.pyramid, piece.source
+    return piece.pyramid, piece.source, piece.x_source
 
 
 def test_rows_never_show_samples_outside_them(series, values) -> None:
@@ -79,25 +79,39 @@ def test_pieces_are_placed_on_their_own(series, values) -> None:
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_uneven_x(series, values, seed) -> None:
+def test_uneven_x_in_memory(values, seed) -> None:
     rng = np.random.default_rng(seed)
     start, stop = 500, 2500
-    x = np.cumsum(rng.uniform(0.1, 3.0, stop - start))
-    view = PiecewiseView([SeriesPiece(*series, rows=(start, stop), x=x)])
+    times = np.cumsum(rng.uniform(0.1, 3.0, N))
+    x0, dx = 100.0, 0.5
+    x = x0 + times[start:stop] * dx
+    view = PiecewiseView([SeriesPiece(*pyramid_in_memory(values, x=times), rows=(start, stop), x0=x0, dx=dx)])
     assert view.full_x_range() == (x[0], x[-1])
     for _ in range(40):
         a, b = np.sort(rng.uniform(x[0], x[-1], 2))
         inside = values[start:stop][(x >= a) & (x <= b)]
         frame = view.frame(a, b, width_px=int(rng.integers(5, 400)))
         if inside.size:
-            assert frame.y_min.min() <= inside.min() and frame.y_max.max() >= inside.max()
-        if not frame.envelope:
-            # Zoomed in, the line goes on to the samples just outside the view.
-            shown = (x >= a) & (x <= b)
-            shown |= np.append(shown[1:], False) | np.insert(shown[:-1], 0, False)
-            if inside.size:
-                np.testing.assert_array_equal(frame.x, x[shown])
-                np.testing.assert_array_equal(frame.y_min, values[start:stop][shown])
+            assert np.nanmin(frame.y_min) <= inside.min() and np.nanmax(frame.y_max) >= inside.max()
+            # Only the piece's rows, never those either side of it.
+            assert np.nanmin(frame.y_min) >= values[start:stop].min()
+            assert np.nanmax(frame.y_max) <= values[start:stop].max()
+        if not frame.envelope and inside.size:
+            # Zoomed in, the samples themselves: a run of them holding every one in view.
+            first = int(np.argmin(np.abs(x - frame.x[0])))
+            run = slice(first, first + len(frame.x))
+            np.testing.assert_allclose(frame.x, x[run], rtol=0, atol=1e-9)
+            np.testing.assert_array_equal(frame.y_min, values[start:stop][run])
+            assert x[run][0] <= x[x >= a][0] and x[run][-1] >= x[x <= b][-1]
+
+
+@pytest.mark.parametrize("x, message", [
+    (np.arange(10.0), "10 x values"), (np.arange(N, 0, -1.0), "less than the row before"),
+    (np.full(N, np.nan), "no NaN"),
+])
+def test_uneven_x_is_checked(values, x, message) -> None:
+    with pytest.raises(InvalidSeriesError, match=message):
+        pyramid_in_memory(values, x=x)
 
 
 def test_a_spike_in_a_narrow_piece_is_visible(series, values) -> None:
@@ -123,7 +137,7 @@ def test_a_single_sample_beside_a_band(series) -> None:
 def test_missing_samples() -> None:
     values = np.arange(200.0)
     values[[20, 21, 150]] = np.nan
-    pyramid, source = pyramid_in_memory(values)
+    pyramid, source, _ = pyramid_in_memory(values)
     view = PiecewiseView([SeriesPiece(pyramid, source, rows=(0, 100)), SeriesPiece(pyramid, source, rows=(160, 200), x0=160.0)])
     near = view.frame(0, 200, width_px=1000)
     ((kind, (mark_x, _)),) = near.marks.items()
@@ -138,9 +152,9 @@ def test_an_empty_part_of_the_axis(series) -> None:
 
 
 def test_bad_pieces(series, tmp_path) -> None:
-    pyramid, source = series
+    pyramid, source, _ = series
     for options in ({"rows": (5, 5)}, {"rows": (0, N + 1)}, {"rows": (-1, 5)}, {"rows": (0, 5), "dx": 0.0},
-                    {"rows": (0, 5), "x": np.arange(4.0)}):
+                    {"rows": (0, 5), "x_source": MemoryArraySource(np.arange(float(N)))}):
         with pytest.raises(InvalidSeriesError):
             SeriesPiece(pyramid, source, **options)
     with pytest.raises(InvalidSeriesError, match="samples but"):
@@ -170,6 +184,6 @@ def test_plot_pieces_follows_the_zoom_with_one_set_of_artists(series, values) ->
 
 
 def test_a_bool_series() -> None:
-    pyramid, source = pyramid_in_memory(np.arange(100) % 50 == 0)
+    pyramid, source, _ = pyramid_in_memory(np.arange(100) % 50 == 0)
     frame = PiecewiseView([SeriesPiece(pyramid, source, rows=(1, 100))]).frame(0, 100, width_px=4)
     assert frame.y_max.max() == 1.0 and frame.y_min.min() == 0.0

@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Arrays in memory: a pyramid with no file, placed by x0 and dx.
     values = np.repeat([0.0, 1.0], 50_000)
-    pyramid, source = lightspeed.pyramid_in_memory(values)
+    pyramid, source, _ = lightspeed.pyramid_in_memory(values)
     view = lightspeed.PiecewiseView([
         lightspeed.SeriesPiece(pyramid, source, x0=0.0, dx=0.001),
         lightspeed.SeriesPiece(pyramid, source, x0=200.0, dx=0.001, joins_previous=False),

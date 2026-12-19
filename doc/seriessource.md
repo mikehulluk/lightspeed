@@ -1523,7 +1523,9 @@ need stay compatible.
 (replaced by `SeriesPlot`), `write_series`, `memo.py` and `memo.json`, cache
 schema 3, `UNKNOWN_KIND` and `SourceIdentity`. `SeriesPiece` and
 `pyramid_in_memory` stay public: a piece is a (part, column) series with its
-placement (`x0`, `dx`, or x values), and arrays in memory are plotted
+placement (`x0` and `dx`, over rows or over coordinates read by its
+`x_source`; `pyramid_in_memory(values, x=)` builds the pyramid of uneven x
+in memory, 16.14), and arrays in memory are plotted
 without a spec (timeseries.basis places pieces this way). A piece is asked
 what to draw with `piece.query(x_start, x_end, target_buckets)` and
 `piece.summarise()` (re-review, 16.10). Projects pin the
@@ -2571,6 +2573,19 @@ fewer lines in `src`). Corrections to section 15:
 - **Asked of seriessource later:** a public type for a range x column (the
   writer's `_range_type`, copied by limelight), a Url array from a local
   copy, and `ss.bundle` naming its copies after the stem.
+
+### 16.14 Step 8: timeseries.basis on specs (2026-12-19)
+
+Built on the branches `step8` of lightspeed and timeseries.basis.
+
+- **One way to place uneven x.** `SeriesPiece(x=)`, a piece's own array of
+  places, is deleted, with its branches in `x_of_coord`, `coord_of_x` and
+  `x_range`; no published lightspeed had it. Uneven samples are always a
+  pyramid built with x: a part's stored x (a `RecordingView` piece's
+  `x_source`), or `pyramid_in_memory(values, x=)` for arrays in memory,
+  which gives `(pyramid, source, x_source)`, the first three fields of a
+  `SeriesPiece` (`x_source` is now its third). A piece places a coordinate
+  `c` at `x0 + c * dx` either way.
 
 ## 17. Open questions
 

@@ -78,14 +78,16 @@ up or moving a part along the axis builds nothing.
 from lightspeed import SeriesPiece, pyramid_in_memory
 from lightspeed.mpl import plot_pieces
 
-handle, source = pyramid_in_memory(values)          # or a RecordingView's pieces
+pyramid, source, _ = pyramid_in_memory(values)      # or a RecordingView's pieces
 plot_pieces(ax, [
-    SeriesPiece(handle, source, rows=(0, 5_000_000), x0=0.0, dx=0.001),
-    SeriesPiece(handle, source, rows=(9_000_000, 9_200_000), x0=6000.0, dx=0.001),
+    SeriesPiece(pyramid, source, rows=(0, 5_000_000), x0=0.0, dx=0.001),
+    SeriesPiece(pyramid, source, rows=(9_000_000, 9_200_000), x0=6000.0, dx=0.001),
 ])
 ```
 
-A piece can be given its own `x` array in place of `x0` and `dx`. Without
+Samples at uneven x are a pyramid built with x: `pyramid_in_memory(values,
+x=times)` gives its `x_source` as well, and a piece places row `k` at `x0 +
+times[k] * dx` (`SeriesPiece(*pyramid_in_memory(values, x=times))`). Without
 matplotlib, `PiecewiseView` gives the frames.
 
 ## With anything else

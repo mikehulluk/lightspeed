@@ -10,12 +10,15 @@ A `PiecewiseView` follows all the pieces of a plot together and gives one
 next `joins_previous`, so they are drawn as one line or band however many
 there are::
 
-    pyramid, source = pyramid_in_memory(values)
+    pyramid, source, _ = pyramid_in_memory(values)
     view = PiecewiseView([
         SeriesPiece(pyramid, source, rows=(0, 5000), x0=0.0, dx=0.001),
         SeriesPiece(pyramid, source, rows=(90000, 95000), x0=60.0, dx=0.001),
     ])
     frame = view.frame(0.0, 70.0, width_px=800)
+
+Samples at uneven x are a pyramid built with x, `pyramid_in_memory(values,
+x=x)`, whose pieces read each row's place from its `x_source`.
 """
 
 from __future__ import annotations
@@ -60,16 +63,32 @@ def read_samples(source: Any, status: Any, status_map: _StatusMap | None, start:
     return masked_values(y, kinds), kind_bits(kinds), kinds != SKIP
 
 
-def pyramid_in_memory(values: np.ndarray) -> tuple[Pyramid, MemoryArraySource]:
-    """The (pyramid, source) of an array held in memory, for a `SeriesPiece`. Writes no file."""
+def pyramid_in_memory(values: np.ndarray, x: np.ndarray | None = None
+                      ) -> tuple[Pyramid, MemoryArraySource, MemoryArraySource | None]:
+    """The (pyramid, source, x_source) of an array held in memory, the first
+    three fields of a `SeriesPiece` (`SeriesPiece(*pyramid_in_memory(values),
+    x0=..., dx=...)`). Writes no file.
+
+    With `x` (as long as `values`, never decreasing, no NaN), the pyramid is
+    built with x and `x_source` reads it: a piece then places row `k` at `x0
+    + x[k] * dx`. Without, `x_source` is None and row `k` of a piece goes
+    at `x0 + (k - first row) * dx`."""
     source = MemoryArraySource(values)
+    x_source = None
+    if x is not None:
+        x_source = MemoryArraySource(x)
+        if x_source.length != source.length:
+            raise InvalidSeriesError(f"{source.length} values were given {x_source.length} x values")
+        if x_source.dtype.kind not in "iuf" or (x_source.dtype.kind == "f" and not np.isfinite(x_source.values).all()):
+            raise InvalidSeriesError("x is numbers, with no NaN or infinity")
 
     def read(start: int, stop: int) -> Any:
         samples, bits, _ = read_samples(source, None, None, start, stop)
-        return samples, None, bits
+        return samples, None if x_source is None else x_source.read_range(start, stop), bits
 
     chunk = constants._CHUNK_SIZE
-    return Pyramid.of(build_levels(read, source.length, chunk, irregular=False), source.length, chunk), source
+    levels = build_levels(read, source.length, chunk, irregular=x_source is not None, where="pyramid_in_memory")
+    return Pyramid.of(levels, source.length, chunk), source, x_source
 
 
 @dataclass(frozen=True, eq=False)
@@ -85,7 +104,7 @@ class SeriesPiece:
     Where a sample goes on x:
 
     - over a pyramid built without x, sample `k` of the piece goes at
-      `x0 + k * dx`, or at `x[k]` if `x` is given (strictly increasing);
+      `x0 + k * dx`;
     - over a pyramid built with x (irregular), `x_source` reads each row's
       coordinate, as the pyramid was built from, and a row goes at
       `x0 + coordinate * dx`.
@@ -100,11 +119,10 @@ class SeriesPiece:
 
     pyramid: Pyramid
     source: Any
+    x_source: Any = field(default=None, repr=False)
     rows: tuple[int, int] | None = None
     x0: float = 0.0
     dx: float = 1.0
-    x: np.ndarray | None = field(default=None, repr=False)
-    x_source: Any = field(default=None, repr=False)
     status: Any = field(default=None, repr=False)
     status_map: _StatusMap | None = None
     zone: str | None = None
@@ -120,13 +138,11 @@ class SeriesPiece:
         if self.source.length != length:
             raise InvalidSeriesError(f"the source has {self.source.length} samples but its pyramid has {length}")
         if self.pyramid.irregular_x:
-            if self.x_source is None or self.x is not None:
+            if self.x_source is None:
                 raise InvalidSeriesError("a pyramid built with x needs the piece's x_source, which it was built from")
         elif self.x_source is not None:
             raise InvalidSeriesError("a piece with an x_source needs a pyramid built with x")
-        if self.x is not None and len(self.x) != stop - start:
-            raise InvalidSeriesError(f"a piece of {stop - start} rows was given {len(self.x)} x values")
-        if self.x is None and not self.dx > 0:
+        if not self.dx > 0:
             raise InvalidSeriesError(f"dx must be positive, got {self.dx}")
         if (self.status is None) != (self.status_map is None):
             raise InvalidSeriesError("a status source and a status map come together")
@@ -178,12 +194,6 @@ class SeriesPiece:
 
     def x_of_coord(self, coord: np.ndarray) -> np.ndarray:
         """Where on the axis coordinates (with x) or rows (without) go."""
-        if self.x is not None:
-            # A bucket's centre can fall between two samples.
-            position = np.clip(np.asarray(coord, dtype=np.float64) - self.rows[0], 0, len(self.x) - 1)
-            before = np.floor(position).astype(np.intp)
-            after = np.minimum(before + 1, len(self.x) - 1)
-            return self.x[before] + (position - before) * (self.x[after] - self.x[before])
         place = np.asarray(coord, dtype=np.float64)
         if self.x_source is None:
             place = place - self.rows[0]
@@ -192,12 +202,6 @@ class SeriesPiece:
 
     def coord_of_x(self, x: float) -> float:
         """The coordinate (with x) or row (without) at axis place `x`."""
-        if self.x is not None:
-            after = int(np.searchsorted(self.x, x, side="left"))
-            if after < len(self.x) and self.x[after] == x:
-                return self.rows[0] + after
-            # Between two samples: a query rounds outwards, to take in both.
-            return self.rows[0] + after - 0.5
         if self.zone is not None:
             x = utc_to_local_days(x, self.zone)
         place = (x - self.x0) / self.dx
@@ -210,8 +214,6 @@ class SeriesPiece:
     @functools.cached_property
     def _x_range(self) -> tuple[float, float]:
         start, stop = self.rows
-        if self.x is not None:
-            return float(self.x[0]), float(self.x[-1])
         if self.x_source is None:
             first, last = start, stop - 1
         elif self.whole:
