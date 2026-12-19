@@ -1336,8 +1336,11 @@ spec = out.spec                                             # checked; also stor
   x_name=None, gap_over=None, status=())`. `x=` is the name of one of
   `columns`, written like any other column, or an `ss.Range`: the table's x
   is then a column with nothing written, named `x_name` (default `"time"`),
-  of the type the range's start says (`datetime` for a moment, `date` for a
-  day, `calendarPeriod` for another period, `double` for a number) unless
+  of the type the helpers' `step=` gives the same range (`datetime` from a
+  moment, `date` for a day, `calendarPeriod` for another period, `double` in
+  the start's unit from an elapsed start such as `"0 s"`, so
+  `ss.Range("0 s", "1 ms")` is seconds counted from 0, and `double` for
+  numbers) unless
   `x_name` names one of `columns`, which then is the range's. A range named
   `"time"` while `columns` has a `"time"` raises `ValueError`, saying to give
   `x_name=`. `gap_over=` is the table's `gapOver`.

@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import replace
-from fractions import Fraction
 from typing import Any, Iterable, Mapping
 
 import numpy as np
@@ -25,7 +24,7 @@ from .ranges import (
     Range,
     _MOMENT,
     _duration_seconds,
-    _moment_seconds,
+    exact,
     parse_calendar_step,
     parse_duration,
 )
@@ -45,44 +44,73 @@ def _numpy_type(dtype: np.dtype, where: str) -> str:
                     "boolean array")
 
 
-def _range_x(step: Any, start: Any, time_zone: str | None, names: list[str]) -> tuple[Column, Range]:
-    """The x column a helper adds for evenly spaced rows, and its range: a
-    calendar step ("1 day", "1 month") gives a column of dates (days) or
-    periods named by the period, `start` its first; a duration gives
-    `time`, datetimes from a moment `start`, or else the elapsed time in
-    `start`'s unit (default "0 s") as numbers."""
-    if isinstance(step, str):
-        try:
-            count, kind = parse_calendar_step(step, "step")
-        except SpecError:
-            kind = None
-        if kind is not None:
-            if start is None:
-                raise SpecError(f"a calendar step ({step!r}) needs a start: the first period, such as \"2024-03-30\"")
-            column = Column(kind, "date" if kind == "day" else "calendarPeriod", time_zone=time_zone)
-            return _named(column, names), Range(start, step)
+_ZONE_WITHOUT_CALENDAR = ("time_zone says where a calendar day begins: give it with a calendar step (\"1 day\") or "
+                          "a calendar x column")
+
+
+def _calendar_kind(step: Any) -> str | None:
+    """The period kind of a calendar step ("1 day", "3 month"), else None."""
+    try:
+        return parse_calendar_step(step, "step")[1]
+    except SpecError:
+        return None
+
+
+def _range_column(x: Range, name: str | None = None, time_zone: str | None = None) -> tuple[Column, Range]:
+    """The x column an evenly spaced range makes, and the range as that
+    column reads it: the one rule of the helpers' `step=` and the writer's
+    `x=ss.Range(...)`. A calendar step ("1 day", "1 month") makes a column
+    of dates (days) or calendar periods, named by the period; a moment
+    start a `datetime` column; a duration step from an elapsed start ("0 s",
+    "5 ms") a `double` column in the start's unit; any other range a
+    `double` column of its numbers. `name` names it instead (default the
+    period, else "time")."""
+    kind = _calendar_kind(x.step)
+    if kind is not None:
+        return Column(name or kind, "date" if kind == "day" else "calendarPeriod", time_zone=time_zone), x
     if time_zone is not None:
-        raise SpecError("time_zone says where a calendar day begins: give it with a calendar step (\"1 day\") or a "
-                        "calendar x column")
-    if _duration_seconds(step, "step") is None:
-        try:
-            parse_duration(step, "step")
-        except SpecError:
-            raise SpecError(f"step is a duration (\"1 ms\", a timedelta) or a calendar step (\"1 day\"), not {step!r}; "
-                            "for a range of other numbers, build the table with ss.Range") from None
-    if _moment_seconds(start, "start") is not None or (isinstance(start, str) and _MOMENT.match(start)):
-        return _named(Column("time", "datetime"), names), Range(start, step)
-    seconds = _duration_seconds(step, "step")
-    seconds = parse_duration(step, "step") if seconds is None else seconds
-    elapsed = _duration_seconds(start, "start")
-    unit = "s"
-    if elapsed is None:
-        text = "0 s" if start is None else start
-        if not isinstance(text, str) or re.match(r"^\d{4}-", text):
-            raise SpecError(f"start is a moment (\"2026-12-18T09:00:00Z\") or an elapsed time (\"0 s\"), not {start!r}")
-        elapsed, unit = parse_duration(text, "start"), text.split(" ")[1]
-    return (_named(Column("time", "double", unit=unit), names),
-            Range(Fraction(elapsed) / SECONDS[unit], Fraction(seconds) / SECONDS[unit]))
+        raise SpecError(_ZONE_WITHOUT_CALENDAR)
+    name = name or "time"
+    if _MOMENT.match(x.start):
+        return Column(name, "datetime"), x
+    try:
+        seconds = parse_duration(x.step, "step")
+    except SpecError:
+        return Column(name, "double"), x
+    try:
+        elapsed = parse_duration(x.start, "start")
+    except SpecError:
+        raise SpecError(f"a range whose step is a duration ({x.step!r}) starts at a moment "
+                        f"(\"2026-12-18T09:00:00Z\") or an elapsed time (\"0 s\"), not {x.start!r}") from None
+    unit = x.start.split(" ")[1]
+    return (Column(name, "double", unit=unit),
+            Range(elapsed / SECONDS[unit], seconds / SECONDS[unit], start_row=x.start_row))
+
+
+def _range_x(step: Any, start: Any, time_zone: str | None, names: list[str]) -> tuple[Column, Range]:
+    """The x column a helper adds for evenly spaced rows, and its range
+    (`_range_column`): `step` is a calendar step, whose `start` is the first
+    period, or a duration, whose `start` is a moment or an elapsed time
+    (default "0 s")."""
+    if _calendar_kind(step) is not None:
+        if start is None:
+            raise SpecError(f"a calendar step ({step!r}) needs a start: the first period, such as \"2024-03-30\"")
+    elif time_zone is not None:
+        raise SpecError(_ZONE_WITHOUT_CALENDAR)
+    else:
+        if _duration_seconds(step, "step") is None:
+            try:
+                parse_duration(step, "step")
+            except SpecError:
+                raise SpecError(f"step is a duration (\"1 ms\", a timedelta) or a calendar step (\"1 day\"), not "
+                                f"{step!r}; for a range of other numbers, build the table with ss.Range") from None
+        elapsed = _duration_seconds(start, "start")
+        if start is None:
+            start = "0 s"
+        elif elapsed is not None:
+            start = f"{exact(elapsed)} s"
+    column, made = _range_column(Range(start, step), time_zone=time_zone)
+    return _named(column, names), made
 
 
 def _named(column: Column, names: list[str]) -> Column:

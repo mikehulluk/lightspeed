@@ -644,6 +644,31 @@ def test_a_range_x_is_named_time_unless_that_clashes(tmp_path):
     assert out.spec.tables[0].columns["month"].dtype == "calendarPeriod"
 
 
+@pytest.mark.parametrize("start, step", [("0 s", "1 ms"), ("5 ms", "1 ms"), ("2026-12-18T09:00:00Z", "1 ms"),
+                                         ("2024-03-30", "1 day")])
+def test_a_range_x_makes_the_column_the_helpers_make(tmp_path, start, step):
+    np.save(tmp_path / "v.npy", np.arange(3.0))
+    helped = ss.from_npy(tmp_path / "v.npy", step=step, start=start).tables[0]
+    with ss.RecordingWriter(tmp_path / "a.h5") as out:
+        out.table("t", x=ss.Range(start, step), x_name=helped.x, columns=[ss.Column("v", "double")])
+        out.write("t", {"v": [1.0, 2.0, 3.0]})
+    written = out.spec.tables[0]
+    assert written.columns[helped.x] == helped.columns[helped.x]
+    assert written.parts[0].arrays[helped.x] == helped.parts[0].arrays[helped.x]
+    assert column(out.spec, helped.x).tolist() == column(ss.from_npy(tmp_path / "v.npy", step=step, start=start)
+                                                         .checked(), helped.x).tolist()
+
+
+@pytest.mark.parametrize("start", ["2026-12-18", "0"])
+def test_a_range_of_durations_from_a_start_that_is_not_one_says_so(tmp_path, start):
+    for make in (lambda: ss.RecordingWriter(tmp_path / "a.h5").table("t", x=ss.Range(start, "1 h"),
+                                                                      columns=[ss.Column("v", "double")]),
+                 lambda: ss.from_npy(tmp_path / "v.npy", step="1 h", start=start)):
+        np.save(tmp_path / "v.npy", np.arange(3.0))
+        with pytest.raises(ss.SpecError, match="a moment .* or an elapsed time"):
+            make()
+
+
 def test_a_range_in_json(tmp_path):
     np.save(tmp_path / "v.npy", np.arange(3.0))
     spec = ss.RecordingSpec("r", [ss.Table("t", [ss.Column("time", "double", unit="s"), ss.Column("v", "double")],

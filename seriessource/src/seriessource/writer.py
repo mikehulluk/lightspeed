@@ -30,7 +30,7 @@ from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
 from .files import Path, write_json_atomic
 from .hashing import BLOCK_ROWS, hash_values, type_name
-from .helpers import _default_id
+from .helpers import _default_id, _range_column
 from .images import Image, ImageAxis
 from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, check_id
 from .ranges import NUMBER_TYPES, SECONDS, Range, RangeX, parse_duration, resolve_range
@@ -787,9 +787,10 @@ class RecordingWriter:
         values are written; or an `ss.Range`, evenly spaced x with nothing
         written, in a column named `x_name` (default "time"): one of
         `columns` if one has that name (written x_name= to say so), else
-        added, its type the range's (datetime for a moment, date for a day,
-        calendarPeriod for other periods, double for numbers); or None, rows
-        only. Each file written gets its own range, going on from the rows
+        added, its type the range's as the helpers' step= makes it
+        (datetime from a moment, date for a day, calendarPeriod for other
+        periods, double in the start's unit for an elapsed start such as
+        "0 s", else double); or None, rows only. Each file written gets its own range, going on from the rows
         before it."""
         self._check_open()
         if name in self._tables:
@@ -804,7 +805,8 @@ class RecordingWriter:
                                  "is already called \"time\": name the x column with x_name= (x_name=\"time\" "
                                  "makes that column the range's)")
             if x not in declared:
-                columns.insert(0, Column(x, _range_type(x_range)))
+                made, x_range = _range_column(x_range, x)
+                columns.insert(0, made)
         elif x_name is not None:
             raise ValueError(f"table {name!r}: x_name names the column of a range x; x={x!r} is not a range")
         elif x is not None and not isinstance(x, str):
@@ -1236,17 +1238,6 @@ def _probe_axis(axis: ImageAxis | None, dataset: str) -> ImageAxis | None:
     if axis is None or not isinstance(axis.coordinates, np.ndarray):
         return axis
     return replace(axis, **{axis.stored_as: Hdf5("probe.h5", dataset, rows=(0, len(axis.coordinates)))})
-
-
-def _range_type(value: Range) -> str:
-    """The type of the x column a range makes: datetime for a moment, date
-    for a day, calendarPeriod for other periods, double for numbers."""
-    if re.match(r"^\d{4}-\d{2}-\d{2}T", value.start):
-        return "datetime"
-    match = re.match(r"^\d+ (day|week|month|quarter|year)s?$", value.step)
-    if match:
-        return "date" if match.group(1) == "day" else "calendarPeriod"
-    return "double"
 
 
 __all__ = ["CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter"]
