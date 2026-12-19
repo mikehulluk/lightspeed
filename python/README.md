@@ -44,15 +44,15 @@ plt.show()
 `.fill`, `.badge` (the corner text) and `.message` (what went wrong, or
 None). The Axes keeps it alive; it is closed by `plot.close()`, a `with`, or
 its figure closing. `column` may be left out when the spec has one column
-that is not an index column.
+that is not an x column.
 
-- **x** comes from the table's index: elapsed time in the start's unit, UTC
+- **x** comes from the table's x column: elapsed time in the start's unit, UTC
   date-times (drawn as matplotlib dates), dates, or plain numbers.
   `ss.axis_kind(table)` says which; an Axes (and the Axes sharing its
   x) draws one kind only.
 - **Parts** are drawn as one line, joined where a part runs straight on from
-  the one before (`joins_previous`), and broken after a pause, or, with an
-  index's `gapOver`, wherever two rows are further apart than it.
+  the one before (`joins_previous`), and broken after a pause, or, with the
+  table's `gapOver`, wherever two rows are further apart than it.
 - **Status codes** from the spec's `statusCodes`: a code meaning `absent` is
   marked with its label, marker and colour (`missing_styles={code:
   MissingStyle(...)}` overrides them); `skip` is not drawn, and the line

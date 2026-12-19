@@ -1,5 +1,8 @@
 class LightspeedError(Exception):
-    """Base error for every error lightspeed raises."""
+    """Base of the errors lightspeed defines. A wrong argument (a column
+    that is not there or not drawn, a type, a bucket count) raises
+    ValueError or TypeError, and seriessource's errors (`ss.Error`) pass
+    through as they are."""
 
 
 class InvalidSeriesError(LightspeedError):

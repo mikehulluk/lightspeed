@@ -1719,7 +1719,11 @@ Section 15.
 
 ## 14. Examples
 
-All proposed API; none of it runs yet.
+Written as the interface before it was built, and kept as sketches: the API
+they show is built, but they are not run, and where they differ from the
+code the examples that are run by the tests are right:
+[`seriessource/examples`](../seriessource/examples) (levels 1 to 4) and
+[`python/examples/seriessource`](../python/examples/seriessource) (lightspeed).
 
 **1. Plot 100 million samples.**
 
@@ -2073,7 +2077,7 @@ lightspeed/
   python/          lightspeed-series: depends on seriessource
   seriessource/    seriessource: numpy, filelock; h5py as an extra
   pfig/            pfig: the .pfig figure-package format; depends on seriessource
-  doc/seriessource-format.md                  the JSON forms, specified
+  doc/seriessource.md                         this document: the design, and the JSON forms
 ```
 
 1. **Level 1, binary** (built 2026-12-18, then fixed after two code
@@ -2628,8 +2632,8 @@ Built on the branches `step8` of lightspeed and timeseries.basis.
 2. **N-dimensional data** (raised 2026-12-19, deferred): images, a
    spectrogram as one matrix, 3-D volumes. A column is one value per row, so
    these are not covered; a multichannel dataset gives one column per
-   channel. Designed in section 18 (2026-12-19) for two dimensions only:
-   an `Array2D` and a recording's `images`, apart from tables; not built.
+   channel. Built for two dimensions only (section 18): an `Array2D` and
+   a recording's `images`, apart from tables.
    Frame stacks, volumes and long spectrograms remain open (18.7).
 
 ## 18. Two-dimensional arrays (`Array2D`, 2026-12-19)
@@ -3095,7 +3099,9 @@ Most of the N-D draft's 15 decisions no longer arise. Each with the
 recommendation first.
 
 1. **Axes named by storage: `rowAxis` and `columnAxis`**, with the
-   artist's `transpose` saying which is drawn across. The array's axes are
+   artist's `transpose` saying which is drawn across. (As built, pfig's
+   `image` artist has no `transpose`: columns are always drawn across,
+   pfig-format.md 8.3.) The array's axes are
    then named for what they unambiguously are, and data stored with time
    down its rows (an STFT written window by window) is drawn in place with
    time across. *Alternative:* `vertical` and `horizontal`, named by how
