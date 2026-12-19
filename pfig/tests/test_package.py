@@ -447,9 +447,12 @@ def test_a_maps_geojson_files_are_entries_of_the_package(tmp_path, readings, nam
     ({}, "the map draws maps/coast.geojson, and map_files does not give it"),
     ({"maps/coast.geojson": COAST, "maps/other.geojson": COAST}, "no layer of the map draws it"),
     ({"maps/coast.geojson": b"[1, 2]"}, "its top-level object's type is one of"),
-    ({"maps/coast.geojson": b'{"type": "Feature", "x": NaN}'}, "NaN is not a JSON number"),
+    ({"maps/coast.geojson": b'{"type": "Feature", "x": NaN}'}, "holds NaN, which is not a JSON number"),
     ({"maps/coast.geojson": b'{"type": '}, "is not GeoJSON"),
     ({"maps/coast.geojson": b"\xef\xbb\xbf" + COAST}, "byte order mark"),
+    ({"maps/coast.geojson": b'{"type": "Feature", "type": "Point"}'}, "type: is given twice"),
+    ({"maps/coast.geojson": b'{"type": "Feature", "x": "\xff"}'}, "not UTF-8"),
+    ({"maps/coast.geojson": b'{"type": "Feature", "x": Infinity}'}, "Infinity"),
     ({"maps/coast.geojson": "text"}, "given as bytes"),
 ])
 def test_a_maps_geojson_files_are_given_and_checked(tmp_path, readings, map_files, said):

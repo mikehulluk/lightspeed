@@ -25,9 +25,11 @@ class _Pairs(list):  # type: ignore[type-arg]
     """An object's members as read, before their keys are checked."""
 
 
-def read_json(data: bytes | str, where: str) -> Any:
+def read_json(data: bytes | str, where: str, *, null: bool = False) -> Any:
     """The JSON value `data` holds, read strictly (see the module); JsonError
-    naming `where` (a file, say) and the place in the document otherwise."""
+    naming `where` (a file, say) and the place in the document otherwise.
+    `null=True` reads `null` as None, for a format that has it (GeoJSON);
+    every other rule holds."""
     if isinstance(data, bytes):
         try:
             data = data.decode("utf-8")
@@ -43,15 +45,17 @@ def read_json(data: bytes | str, where: str) -> Any:
         raise
     except ValueError as error:
         raise JsonError(where, "", f"is not JSON: {error}") from None
-    return _strict(value, "", where)
+    return _strict(value, "", where, null)
 
 
 def _constant(where: str, name: str) -> Any:
     raise JsonError(where, "", f"holds {name}, which is not a JSON number: numbers are finite")
 
 
-def _strict(value: Any, place: str, where: str) -> Any:
+def _strict(value: Any, place: str, where: str, null: bool) -> Any:
     if value is None:
+        if null:
+            return None
         raise JsonError(where, place, "null is never a value: leave the field out")
     if isinstance(value, _Pairs):
         obj: dict[str, Any] = {}
@@ -60,10 +64,10 @@ def _strict(value: Any, place: str, where: str) -> Any:
             _text(key, inner, where)
             if key in obj:
                 raise JsonError(where, inner, "is given twice in one object")
-            obj[key] = _strict(item, inner, where)
+            obj[key] = _strict(item, inner, where, null)
         return obj
     if isinstance(value, list):
-        return [_strict(item, f"{place}[{index}]", where) for index, item in enumerate(value)]
+        return [_strict(item, f"{place}[{index}]", where, null) for index, item in enumerate(value)]
     if isinstance(value, str):
         _text(value, place, where)
     elif isinstance(value, bool):

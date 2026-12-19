@@ -93,6 +93,14 @@ def test_read_json_reads():
         ss.read_json(1, "doc.json")  # type: ignore[arg-type]
 
 
+def test_read_json_reads_null_when_asked():
+    assert ss.read_json('{"a": null, "b": [null]}', "doc.json", null=True) == {"a": None, "b": [None]}
+    with pytest.raises(ss.JsonError, match="given twice"):
+        ss.read_json('{"a": null, "a": 1}', "doc.json", null=True)
+    with pytest.raises(ss.JsonError, match="null is never a value"):
+        ss.read_json('{"a": null}', "doc.json")
+
+
 def test_a_document_with_a_key_twice_or_a_null_is_refused(tmp_path):
     np.save(tmp_path / "y.npy", np.arange(4.0))
     spec = ss.from_npy(tmp_path / "y.npy", id="run")

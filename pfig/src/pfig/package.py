@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import builtins
 import contextlib
-import json
 import os
 import secrets
 import shutil
@@ -222,27 +221,23 @@ def _read(package_path: Path, root: Path, *, confine: bool | str,
 
 
 def check_geojson(data: Any, what: str, path: str = "") -> bytes:
-    """`data`, the bytes of a GeoJSON file, if they are one: UTF-8 JSON
-    without a byte order mark, NaN or Infinity, whose top-level object's
-    `type` is one of `GEOJSON_TYPES`; PackageError at `path` otherwise."""
+    """`data`, the bytes of a GeoJSON file, if they are one: JSON read as
+    strictly as pfig's own documents (`ss.read_json`: UTF-8 without a byte
+    order mark, no key twice, no NaN or Infinity), but with GeoJSON's
+    `null`, whose top-level object's `type` is one of `GEOJSON_TYPES`;
+    PackageError at `path` otherwise."""
     if not isinstance(data, bytes):
         raise PackageError(path, f"{what}: a GeoJSON file is given as bytes, not {type(data).__name__}")
     try:
-        text = data.decode("utf-8")
-        if text.startswith("\ufeff"):
-            raise ValueError("it starts with a byte order mark")
-        obj = json.loads(text, parse_constant=_not_a_number)
-    except ValueError as error:
-        raise PackageError(path, f"{what} is not GeoJSON: {error}") from None
+        obj = ss.read_json(data, what, null=True)
+    except ss.JsonError as error:
+        raise PackageError(path, f"{what} is not GeoJSON: {error.place + ': ' if error.place else ''}"
+                                 f"{error.reason}") from None
     kind = obj.get("type") if isinstance(obj, dict) else None
     if kind not in GEOJSON_TYPES:
         raise PackageError(path, f"{what} is not GeoJSON: its top-level object's type is one of "
                                  f"{', '.join(GEOJSON_TYPES)}, not {kind!r}")
     return data
-
-
-def _not_a_number(name: str) -> Any:
-    raise ValueError(f"{name} is not a JSON number")
 
 
 def _entries(root: Path) -> Iterator[str]:
