@@ -1600,6 +1600,10 @@ spec = out.spec                                             # checked; also stor
   `.*.seriessource-tmp` whose lock it can take, so a writer running at the
   same time is not disturbed. On network file systems, where locks may not
   hold, two writers must not share a folder.
+- **Telling them apart.** `ss.is_temporary(name)` is true of these names, and
+  of the `.<name>.<12 hex digits>.part` a saved spec, a bundle or a JSON
+  document is written to before it is renamed: a tool watching a folder for
+  recordings passes over them.
 - **The spec travels with the data.** In an HDF5 file it is stored inside, as
   the dataset `/seriessource.json` (a dataset, because HDF5 attributes are
   limited to 64 KB and a checked spec can be larger), naming its own file as

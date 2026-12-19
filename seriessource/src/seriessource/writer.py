@@ -128,6 +128,23 @@ class CsvOptions:
 # --- temporary files and their locks (section 12.1) -------------------------------
 
 
+_PART = re.compile(r"\..+\.[0-9a-f]{12}\.part")
+
+
+def is_temporary(name: str | os.PathLike[str]) -> bool:
+    """Whether `name` (a file name, or a path, whose last part is looked at)
+    is one of the files seriessource writes on the way to another and
+    removes once it is done: a writer's `.<name>.seriessource-tmp` and its
+    `.lock`, and the `.<name>.<12 hex digits>.part` a spec, a bundle or a
+    JSON document is written to before it is renamed into place. A folder
+    being watched for recordings should pass over them."""
+    base = os.path.basename(os.fspath(name))
+    if base.endswith(".lock"):
+        base = base[:-len(".lock")]
+    return (base.startswith(".") and base.endswith(_TEMPORARY) and len(base) > 1 + len(_TEMPORARY)) or (
+        _PART.fullmatch(base) is not None)
+
+
 def _lock(path: str) -> Any:
     from filelock import FileLock
 

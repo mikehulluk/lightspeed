@@ -364,6 +364,25 @@ def test_a_running_writers_temporary_file_is_kept(tmp_path):
     assert sorted(os.listdir(tmp_path)) == ["a.h5", "b.h5"]
 
 
+def test_is_temporary_names_a_running_writers_files_and_nothing_it_keeps(tmp_path):
+    first = ss.RecordingWriter(tmp_path / "a.h5")
+    first.table("t", columns=[ss.Column("x", "double")])
+    first.write("t", {"x": [1.0]})
+    during = sorted(os.listdir(tmp_path))
+    assert during == [".a.h5.seriessource-tmp", ".a.h5.seriessource-tmp.lock"]
+    assert all(ss.is_temporary(name) for name in during)
+    assert ss.is_temporary(tmp_path / during[0])
+    first.close()
+    from seriessource.files import create_temporary
+    handle, part = create_temporary(str(tmp_path), "a.ssrec")
+    os.close(handle)
+    assert ss.is_temporary(part)
+    os.unlink(part)
+    for kept in [*os.listdir(tmp_path), "a.ssrec", "a.csv", ".hidden", ".seriessource-tmp", "x.part",
+                 "a.h5.lock", ".a.h5.part"]:
+        assert not ss.is_temporary(kept), kept
+
+
 # --- rollover -----------------------------------------------------------------------------
 
 

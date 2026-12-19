@@ -60,7 +60,7 @@ from .ranges import Period, Range
 from .reading import ColumnReader, ColumnSource, PartReader, RangeSource, Recording, TableReader
 from .recordings import VALID_ABSENT, Column, Columns, Images, Part, Tables, RecordingSpec, StatusCode, Table, is_id, load, load_template
 from .templates import Follow, Glob, RecordingSpecTemplate, TableTemplate
-from .writer import CsvOptions, Every, EveryRows, Hdf5Options, RecordingWriter
+from .writer import CsvOptions, Every, EveryRows, Hdf5Options, RecordingWriter, is_temporary
 
 __all__ = [
     "ArrayReader", "ArraySource", "ArraySpec", "CsvBlock", "CsvCheck", "Csv", "CsvFormat", "DATA_TYPES", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5", "IdentifiedArray",
@@ -75,6 +75,6 @@ __all__ = [
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
-    "axis_kind", "is_color", "format_size",
+    "axis_kind", "is_color", "format_size", "is_temporary",
     "JsonError", "read_json", "write_json", "is_id", "is_sha256", "user_cache_folder",
 ]
