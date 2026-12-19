@@ -27,7 +27,8 @@ from .errors import (
     SourceRewrittenError,
     SpecError,
 )
-from .files import FILE, FilePattern, Path, check_relative, require_extension, write_json_atomic
+from .files import (FILE, FilePattern, Path, check_relative, refuse_existing, require_extension,
+                    write_json_atomic)
 from .growing import Growth, Waiting, ends_at_extent, growth
 from .recordings import (
     VERSION,
@@ -370,10 +371,12 @@ class RecordingSpecTemplate:
                    parts_from_files=bool(_optional(obj, "partsFromFiles", bool, "template")),
                    _confine=(confine, os.path.realpath(os.fspath(base))) if confine else False)
 
-    def save(self, path: str | os.PathLike[str]) -> None:
-        """Writes the JSON form, the glob relative to its folder."""
+    def save(self, path: str | os.PathLike[str], *, overwrite: bool = False) -> None:
+        """Writes the JSON form, the glob relative to its folder. A file
+        already at `path` is a FileExistsError unless `overwrite`."""
         path = os.path.abspath(os.fspath(path))
         require_extension(path, "template", "a template")
+        refuse_existing(path, overwrite)
         write_json_atomic(path, self.to_json(base=os.path.dirname(path)))
 
     # -- scanning (section 9)

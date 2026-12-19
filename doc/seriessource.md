@@ -1076,8 +1076,13 @@ spec = ss.from_csv("daily.csv", step="1 day", start="2024-03-30", time_zone="Eur
   status keys, `sameAs`. An unknown name or two columns with one name raise.
 - Helpers describe files as they are and write nothing; `spec.checked()`
   freezes a spec with block checks, hashing each CSV file once and writing
-  `rowCount` and `sameAs`; `spec.save(path)` writes its JSON, replacing the
-  file in one step (a temporary file, then a rename).
+  `rowCount` and `sameAs`; `spec.save(path, *, overwrite=False)` writes its
+  JSON in one step (a temporary file, then a rename).
+- **Nothing is replaced unless asked.** `spec.save`, `template.save`,
+  `ss.RecordingWriter` and `ss.bundle` (and pfig's `write`) take
+  `overwrite=False`: a file already where they write is a `FileExistsError`,
+  raised before anything is written, unless `overwrite=True`. Replacing a
+  data file silently would invalidate every spec checked against it.
 
 ## 8. Level 3: `RecordingSpecTemplate`
 
@@ -1417,8 +1422,10 @@ spec = out.spec                                             # checked; also stor
   any number, declared at any time. Status columns are declared with the
   table (`status=[...]`), since a CSV header cannot gain a column later.
 - **Paths** (decided 2026-12-18, while building step 7): without rollover the path is the file (`.h5`, `.hdf5` or
-  `.csv`), replaced if it exists. With rollover, a path not ending in one of
-  those is a folder, whose name is the stem; rolled files never replace one.
+  `.csv`), a `FileExistsError` if it exists unless `overwrite=True` (for a
+  CSV, its `.ssrec` too). With rollover, a path not ending in one of those is
+  a folder, whose name is the stem; rolled files never replace one, and
+  `overwrite=` is refused.
 - **Input** (decided 2026-12-18, while building step 7): numpy `datetime64` is taken as UTC; pandas date-times
   without a time zone are refused, with one converted; Python datetimes need
   a `tzinfo`, strings a `Z` or offset. A date column takes `datetime64[D]`,
@@ -2020,8 +2027,7 @@ Decided 2026-12-18, after the cross-project review.
   refused with "rebuild".
 - **Growing data.** Bundling copies a file a spec names only up to its
   extent's end, so the copy holds exactly the blocks the spec checks.
-- **`ss.bundle(spec, folder, document)`** (decided in the re-review, 16.10;
-  `document` in place of a stem on 2026-12-19) does it, copying into
+- **`ss.bundle(spec, folder, document, *, overwrite=False)`** does it, copying into
   `folder` and writing the `.ssrec` `document` with paths relative to its
   own folder,
   returning the spec that reads the copies (as `ss.load` of it would). Each
@@ -2037,9 +2043,14 @@ Decided 2026-12-18, after the cross-project review.
   against the checks before any copy is named, and a mismatch is
   `SourceChangedError` with nothing kept. A `url` is copied from its
   download and becomes a `path` (not downloaded: `NotDownloaded`, before
-  anything is written). Copies keep their source's name (a `url`, the last
-  part of its path); two of one name become `name.ext` and `name-2.ext`.
-  A name already in `folder` raises before anything is copied. Copies are
+  anything is written); a spec reading both `url` files and local files is
+  a `SpecError` (a spec of downloads alone can be kept as it is). Copies are
+  named after `document`'s stem with their source's extension
+  (`trial-07.ssrec` copies `run.h5` as `trial-07.h5`); more of one
+  extension become `trial-07-2.h5`, `trial-07-3.h5`. A name already in
+  `folder` is a `FileExistsError` before anything is copied, unless
+  `overwrite=True`. `spec.relocated({path: ss.Url.of_file(url, path)})`
+  names a file by the URL it is published at instead. Copies are
   written under hidden names and renamed once all are verified, the
   `.ssrec` last; on any error every file written is removed. A
   package holds scanned `RecordingSpec`s, never a template or a follower's

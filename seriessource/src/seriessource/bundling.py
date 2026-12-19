@@ -25,7 +25,8 @@ from .recordings import RecordingSpec
 _CHUNK = 16 << 20
 
 
-def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | os.PathLike[str]) -> RecordingSpec:
+def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | os.PathLike[str], *,
+           overwrite: bool = False) -> RecordingSpec:
     """Copies every file `spec` reads into `folder` (made if need be) and
     writes the `.ssrec` `document` naming the copies by paths relative to
     its own folder (`folder / "trial-07.ssrec"` puts it beside them);
@@ -47,12 +48,15 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | 
       a source that does not match raises SourceChangedError.
     - A `url` file is copied from its download, which must be there
       (`ss.fetch(spec.urls())`), or NotDownloaded; the bundle names it by
-      a path.
-    - A copy is named as its source (a `url` by the last part of its path);
-      two sources of one name are told apart as `name-2.ext`, `name-3.ext`.
+      a path. A spec reading both `url` files and local files is refused
+      (SpecError): a bundle is all local, and a spec of downloads alone
+      can be kept as it is.
+    - A copy is named after `document`'s stem, with its source's extension
+      (`trial-07.ssrec` copies `run.h5` as `trial-07.h5`); more than one
+      of one extension are told apart as `trial-07-2.h5`, `trial-07-3.h5`.
     - A file already in `folder` under a name the bundle would write, or at
-      `document`, raises (`ss.Error`), before anything is copied: nothing is
-      overwritten.
+      `document`, is a FileExistsError before anything is copied, unless
+      `overwrite`.
     - Every file is written under a temporary name and renamed once all are
       written and verified, the `.ssrec` last; on any error, every file the
       bundle wrote is removed.
@@ -64,6 +68,8 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | 
     spec.require_checked("a bundle copies what its block checks cover")
     spec.files()  # an ss.SELF not yet given its file raises
     folder = os.path.abspath(os.fspath(folder))
+    if not isinstance(overwrite, bool):
+        raise TypeError(f"overwrite is True or False, not {overwrite!r}")
 
     readers: dict[Any, list[Any]] = {}
     for _, array in spec._every_array():
@@ -72,13 +78,20 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | 
         kinds = sorted({array.kind for array in arrays})
         if len(kinds) > 1:
             raise SpecError(f"{file} is read as {' and as '.join(kinds)}: a bundle copies a file read one way")
+    remote = sorted(str(f) for f in readers if isinstance(f, Url))
+    local = sorted(str(f) for f in readers if not isinstance(f, Url))
+    if remote and local:
+        raise SpecError(f"this spec reads both downloads ({remote[0]}) and local files ({local[0]}): a bundle is of "
+                        "one or the other")
     used = {os.path.basename(document).lower()} if os.path.dirname(document) == folder else set()
+    stem = os.path.splitext(os.path.basename(document))[0]
     finals: dict[Any, str] = {}
     for file in readers:
-        finals[file] = os.path.join(folder, _unique(_name_of(file), used))
+        finals[file] = os.path.join(folder, _unique(stem + os.path.splitext(_name_of(file))[1], used))
     for path in [*finals.values(), document]:
-        if os.path.lexists(path):
-            raise Error(f"{path} is already there: bundle into a folder without it (nothing was copied)")
+        if not overwrite and os.path.lexists(path):
+            raise FileExistsError(f"{path} already exists: bundle into a folder without it, or pass overwrite=True "
+                                  "(nothing was copied)")
     for file in readers:
         if isinstance(file, Url) and not file.downloaded():
             raise NotDownloaded(file.url, file.size_bytes, file.host)
@@ -100,7 +113,7 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | 
             os.replace(temporary, finals[file])
             renamed.append(finals[file])
         result = spec._with_arrays(lambda a: replace(a, file=Path(finals[a.file]), _confined=None))
-        result.save(document)
+        result.save(document, overwrite=True)  # refused above unless overwrite
     except BaseException:
         for path in [*temporaries.values(), *renamed]:
             if os.path.lexists(path):

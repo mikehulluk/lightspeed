@@ -29,7 +29,8 @@ from .colors import is_color
 from .csvarrays import Csv
 from .errors import SourceChangedError, SpecError
 from .jsontext import read_json
-from .files import EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, require_extension, write_json_atomic
+from .files import (EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, refuse_existing,
+                    require_extension, write_json_atomic)
 from .hashing import BLOCK_ROWS
 from .images import Image, check_length
 from .ranges import (
@@ -813,11 +814,12 @@ class RecordingSpec:
                                                                                             "recording")],
                    signatures=_optional(obj, "signatures", list, "recording"), images=images)
 
-    def save(self, path: str | os.PathLike[str]) -> None:
-        """Writes the JSON form, paths relative to its folder, replacing the
-        file in one step."""
+    def save(self, path: str | os.PathLike[str], *, overwrite: bool = False) -> None:
+        """Writes the JSON form, paths relative to its folder, in one step.
+        A file already at `path` is a FileExistsError unless `overwrite`."""
         path = os.path.abspath(os.fspath(path))
         require_extension(path, "recording", "a RecordingSpec")
+        refuse_existing(path, overwrite)
         write_json_atomic(path, self.to_json(base=os.path.dirname(path)))
 
     # -- identity (section 7.5)
@@ -874,13 +876,15 @@ class RecordingSpec:
                 found[array.file.path] = None
         return list(found)
 
-    def relocated(self, mapping: Mapping[str | os.PathLike[str], str | os.PathLike[str]]) -> "RecordingSpec":
+    def relocated(self, mapping: Mapping[str | os.PathLike[str], str | os.PathLike[str] | Url]) -> "RecordingSpec":
         """The same spec with each local file whose path is a key of
-        `mapping` moved to its value (relative paths taken from the current
-        folder); checks, extents and everything else unchanged, so its
-        identity and `contentSha256` are too. A key that is not one of
+        `mapping` moved to its value: another path (relative paths taken
+        from the current folder), or an `ss.Url` it is published at
+        (`ss.Url.of_file(url, path)`); checks, extents and everything else
+        unchanged, so its `dataSha256` is too. A key that is not one of
         `files()` raises SpecError."""
-        moves = {os.path.abspath(os.fspath(old)): Path(new) for old, new in mapping.items()}
+        moves = {os.path.abspath(os.fspath(old)): new if isinstance(new, Url) else Path(new)
+                 for old, new in mapping.items()}
         unknown = sorted(set(moves) - set(self.files()))
         if unknown:
             raise SpecError(f"{', '.join(unknown)}: not a file this spec reads, so it cannot be moved")

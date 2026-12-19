@@ -329,10 +329,7 @@ def _bundled(spec: ss.RecordingSpec, scratch: Path, target: Path) -> dict[str, P
     datasets = scratch / DATASETS
     datasets.mkdir(exist_ok=True)
     document = scratch / dataset_path(spec.id)
-    if spec.files() and spec.urls():
-        raise PackageError("", f"{target}: dataset {spec.id!r} reads urls and files on this computer: a package "
-                               "copies its files in and leaves its urls remote, so it holds one or the other")
-    if not spec.files():
+    if not spec.files():  # downloads only: they stay remote; ss.bundle refuses downloads and files mixed
         spec.save(document)
     else:
         try:

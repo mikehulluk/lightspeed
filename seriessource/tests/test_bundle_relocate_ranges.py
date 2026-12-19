@@ -150,12 +150,13 @@ def test_bundle_copies_each_file_once_up_to_its_extent(tmp_path):
         handle.write("99,1,2\n")
     out = tmp_path / "out"
     bundled = ss.bundle(spec, out, out / "mixed.ssrec")
-    assert sorted(os.listdir(out)) == ["mixed.ssrec", "pairs.bin", "ramp.npy", "run.h5", "trial.csv"]
+    # each copy is named after the document: mixed.<its source's extension>
+    assert sorted(os.listdir(out)) == ["mixed.bin", "mixed.csv", "mixed.h5", "mixed.npy", "mixed.ssrec"]
     csv = spec.tables[0].parts[0].arrays["a"]
-    assert os.path.getsize(out / "trial.csv") == csv.byte_range[1]
-    assert os.path.getsize(out / "pairs.bin") == 69_999 * 10 + 2 + 8  # y's extent reaches furthest
-    assert np.load(out / "ramp.npy").shape == (70_000,) and np.load(out / "ramp.npy").dtype == np.dtype(">f4")
-    with h5py.File(out / "run.h5") as f:
+    assert os.path.getsize(out / "mixed.csv") == csv.byte_range[1]
+    assert os.path.getsize(out / "mixed.bin") == 69_999 * 10 + 2 + 8  # y's extent reaches furthest
+    assert np.load(out / "mixed.npy").shape == (70_000,) and np.load(out / "mixed.npy").dtype == np.dtype(">f4")
+    with h5py.File(out / "mixed.h5") as f:
         assert sorted(f) == ["grid", "names", "rec"]  # only what the spec reads
         assert f["grid"].shape == (66_000, 3) and f["rec"].shape == (66_000,)
     assert bundled.data_sha256() == spec.data_sha256()
@@ -164,7 +165,7 @@ def test_bundle_copies_each_file_once_up_to_its_extent(tmp_path):
     loaded = ss.load(out / "mixed.ssrec", confine=True)
     assert loaded == bundled
     saved = json.loads((out / "mixed.ssrec").read_text())
-    assert saved["tables"][0]["parts"][0]["arrays"]["a"]["file"] == {"kind": "path", "path": "trial.csv"}
+    assert saved["tables"][0]["parts"][0]["arrays"]["a"]["file"] == {"kind": "path", "path": "mixed.csv"}
     before, after = _values(spec), _values(loaded)
     assert before.keys() == after.keys()
     for key in before:
@@ -201,18 +202,20 @@ def test_two_sources_of_one_name_get_distinct_names(tmp_path):
                                              parts=[ss.Part({"p": ss.Npy(tmp_path / "a" / "x.npy"),
                                                        "q": ss.Npy(tmp_path / "b" / "x.npy")})])]).checked()
     bundled = ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "two.ssrec")
-    assert [os.path.basename(p) for p in bundled.files()] == ["x.npy", "x-2.npy"]
-    np.testing.assert_array_equal(np.load(tmp_path / "out" / "x-2.npy"), np.arange(5.0) + 1)
+    assert [os.path.basename(p) for p in bundled.files()] == ["two.npy", "two-2.npy"]
+    np.testing.assert_array_equal(np.load(tmp_path / "out" / "two-2.npy"), np.arange(5.0) + 1)
 
 
 def test_bundle_overwrites_nothing(tmp_path):
     spec = ss.from_npy(_save(tmp_path / "r.npy"), step="1 s").checked()
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "r.npy").write_bytes(b"mine")
-    with pytest.raises(ss.Error, match="already there"):
+    with pytest.raises(FileExistsError, match="overwrite=True"):
         ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "r.ssrec")
     assert (tmp_path / "out" / "r.npy").read_bytes() == b"mine"
     assert os.listdir(tmp_path / "out") == ["r.npy"]
+    ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "r.ssrec", overwrite=True)
+    assert np.load(tmp_path / "out" / "r.npy").tolist() == np.arange(10.0).tolist()
 
 
 def test_bundle_refuses_a_stem_with_folders(tmp_path):
@@ -237,9 +240,13 @@ def test_bundle_copies_a_downloaded_url_and_refuses_one_not_downloaded(tmp_path)
     (folder / url.sha256).write_bytes(data)
     assert url.downloaded()
     bundled = ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "u.ssrec")
-    assert [os.path.basename(p) for p in bundled.files()] == ["r one.npy"]
+    assert [os.path.basename(p) for p in bundled.files()] == ["u.npy"]
     assert bundled.content_sha256() == spec.content_sha256()
-    np.testing.assert_array_equal(np.load(tmp_path / "out" / "r one.npy"), np.arange(10.0))
+    np.testing.assert_array_equal(np.load(tmp_path / "out" / "u.npy"), np.arange(10.0))
+    both = ss.RecordingSpec("both", tables=[*spec.tables, ss.Table("l", columns=[ss.Column("l", "double")],
+                                                                  parts=[ss.Part({"l": checked_local})])])
+    with pytest.raises(ss.SpecError, match="both downloads"):
+        ss.bundle(both, tmp_path / "out2", tmp_path / "out2" / "both.ssrec")
 
 
 def test_bundle_of_a_writers_own_file(tmp_path):
@@ -524,6 +531,14 @@ def test_bundle_writes_its_document_where_it_is_told(tmp_path):
     assert os.listdir(tmp_path / "out" / "files") == ["r.npy"]
     assert '"path": "files/r.npy"' in (tmp_path / "out" / "r.ssrec").read_text()
     assert ss.load(tmp_path / "out" / "r.ssrec") == bundled
-    with pytest.raises(ss.Error, match="already there"):
+    with pytest.raises(FileExistsError, match="already exists"):
         ss.bundle(spec, tmp_path / "again", tmp_path / "out" / "r.ssrec")
     assert not (tmp_path / "again").exists()
+
+
+def test_relocated_moves_a_file_to_a_url(tmp_path):
+    spec = ss.from_npy(_save(tmp_path / "r.npy"), step="1 s").checked()
+    url = ss.Url.of_file("https://data.example.org/r.npy", tmp_path / "r.npy")
+    assert url.size_bytes == (tmp_path / "r.npy").stat().st_size
+    remote = spec.relocated({tmp_path / "r.npy": url})
+    assert remote.urls() == [url] and remote.data_sha256() == spec.data_sha256()

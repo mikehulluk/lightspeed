@@ -317,9 +317,9 @@ def test_bundle_copies_images_whole(files, tmp_path):
     ]).checked()
     bundled = ss.bundle(spec, tmp_path / "bundle", tmp_path / "bundle" / "b.ssrec")
     assert bundled.data_sha256() == spec.data_sha256()
-    with h5py.File(tmp_path / "bundle" / "maps.h5") as f:
+    with h5py.File(tmp_path / "bundle" / "b.h5") as f:
         assert sorted(f) == ["edges", "power"]
-    assert os.path.getsize(tmp_path / "bundle" / "frame.bin") == 4 + 12
+    assert os.path.getsize(tmp_path / "bundle" / "b.bin") == 4 + 12
     with ss.load(tmp_path / "bundle" / "b.ssrec").open() as recording:
         assert recording.images["photo"].read().tolist() == np.arange(12).reshape(3, 4).tolist()
         np.testing.assert_array_equal(recording.images["power"].column_axis.edges(), np.arange(7.0))

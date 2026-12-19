@@ -28,7 +28,7 @@ from .arrays import BlockCheck, Block, Hdf5, _h5py
 from .arrays2d import Array2D
 from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
-from .files import Path, write_json_atomic
+from .files import Path, refuse_existing, write_json_atomic
 from .hashing import BLOCK_ROWS, hash_values, type_name
 from .helpers import _default_id, _default_name, x_range as x_range_of
 from .images import Image, ImageAxis
@@ -633,7 +633,7 @@ class _CsvFile:
         os.fsync(self.handle.fileno())
         self.handle.close()
         self.temporary.done(True)
-        spec.save(_spec_path(self.final))
+        spec.save(_spec_path(self.final), overwrite=True)  # the writer refused it before writing, unless told
 
     def discard(self) -> None:
         try:
@@ -674,7 +674,8 @@ class RecordingWriter:
                  name: str | None = None, id: str | None = None, title: str | None = None,
                  provenance: Mapping[str, Any] | None = None, status_codes: Iterable[StatusCode] | None = None,
                  hdf5: Hdf5Options | None = None, csv: CsvOptions | None = None,
-                 sign: Iterable[Callable[[bytes], Mapping[str, Any]]] | None = None) -> None:
+                 sign: Iterable[Callable[[bytes], Mapping[str, Any]]] | None = None,
+                 overwrite: bool = False) -> None:
         path = os.path.abspath(os.fspath(path))
         # With rollover, a path not named as a file of ours is the folder
         # the files go in; without, the path is the file.
@@ -721,7 +722,13 @@ class RecordingWriter:
             if name is not None:
                 raise ValueError("name= numbers the files of a writer with rollover=")
             self.final = path
+            self.overwrite = overwrite
+            self._refuse_existing()
         else:
+            if overwrite is not False:
+                raise ValueError("overwrite= is for a writer of one file: one with rollover= numbers its files "
+                                 "onward and never overwrites one")
+            self.overwrite = False
             self.name = "{stem}-{n:06d}" if name is None else name
             self.stem = stem
             self._name_pattern()
@@ -1115,6 +1122,7 @@ class RecordingWriter:
     def _open(self, state: _TableState, arrays: Mapping[str, np.ndarray], done: int) -> None:
         if self.rollover is None:
             final = self.final
+            self._refuse_existing()
         else:
             final = os.path.join(self.folder, self._file_name(self._n))
             if os.path.exists(final) or (self.format == "csv" and os.path.exists(_spec_path(final))):
@@ -1192,6 +1200,13 @@ class RecordingWriter:
         if self._file is not None:
             file, self._file = self._file, None
             file.discard()
+
+    def _refuse_existing(self) -> None:
+        """A FileExistsError for a file already where this writer writes,
+        unless overwrite=True."""
+        refuse_existing(self.final, self.overwrite)
+        if self.format == "csv":
+            refuse_existing(_spec_path(self.final), self.overwrite)
 
     def _check_open(self) -> None:
         if self._closed:

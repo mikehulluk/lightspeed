@@ -27,6 +27,8 @@ def column(spec, name):
 
 
 def write(path, columns, values, **options):
+    if "rollover" not in options:
+        options.setdefault("overwrite", True)  # hypothesis writes one path many times
     with ss.RecordingWriter(path, **options) as out:
         out.table("t", columns=columns)
         out.write("t", values)

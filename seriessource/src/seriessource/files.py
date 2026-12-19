@@ -76,6 +76,25 @@ class Url:
 
         return is_downloaded(self)
 
+    @classmethod
+    def of_file(cls, url: str, path: str | os.PathLike[str]) -> "Url":
+        """The `Url` of a local file published at `url`: its `sha256` and
+        `size_bytes` worked out from the file, read once."""
+        import hashlib
+
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with open(path, "rb") as handle:
+                while chunk := handle.read(1 << 20):
+                    digest.update(chunk)
+                    size += len(chunk)
+        except OSError as error:
+            from .arrays import _os_error
+
+            raise _os_error(os.fspath(path), error, "read") from error
+        return cls(url, digest.hexdigest(), size)
+
 
 @dataclass(frozen=True)
 class SelfFile:
@@ -118,6 +137,15 @@ def create_temporary(folder: str, name: str) -> tuple[int, str]:
             return os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666), temporary
         except FileExistsError:
             continue
+
+
+def refuse_existing(path: str, overwrite: bool) -> None:
+    """A FileExistsError for something already at `path`, unless
+    `overwrite` (which must be True or False)."""
+    if not isinstance(overwrite, bool):
+        raise TypeError(f"overwrite is True or False, not {overwrite!r}")
+    if not overwrite and os.path.lexists(path):
+        raise FileExistsError(f"{path} already exists; pass overwrite=True to replace it")
 
 
 def write_json_atomic(path: str, obj: Any) -> None:

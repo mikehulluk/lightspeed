@@ -60,12 +60,12 @@ def test_a_zip_holds_a_copy_of_each_file_under_datasets_id(written):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         assert names == sorted(names)
-        assert names[:2] == ["datasets/readings.ssrec", "datasets/readings/a.npy"]
-        assert set(names) >= {"spec.json", "preview.png", "datasets/readings/names.csv"}
+        assert names[:2] == ["datasets/readings.ssrec", "datasets/readings/readings-2.npy"]
+        assert set(names) >= {"spec.json", "preview.png", "datasets/readings/readings.csv"}
         assert all(name.startswith("datasets/readings") for name in names if name not in ("spec.json", "preview.png"))
         assert json.loads(archive.read("spec.json")) == json.loads(pfig.dumps(written[1]))
         saved = json.loads(archive.read("datasets/readings.ssrec"))
-        assert "readings/a.npy" in json.dumps(saved)                     # paths relative to the .ssrec
+        assert "readings/readings.npy" in json.dumps(saved)                     # paths relative to the .ssrec
 
 
 def test_a_zip_is_deterministic(tmp_path, readings, clock, written):
@@ -91,7 +91,7 @@ def test_hdf5_is_stored_and_the_rest_deflated(tmp_path):
                       {"h": spec}, preview_png=PREVIEW)
     with zipfile.ZipFile(path) as archive:
         kinds = {info.filename: info.compress_type for info in archive.infolist()}
-    assert kinds["datasets/h/d.h5"] == zipfile.ZIP_STORED
+    assert kinds["datasets/h/h.h5"] == zipfile.ZIP_STORED
     assert kinds["spec.json"] == zipfile.ZIP_DEFLATED
     with pfig.open(path) as opened:
         opened.held["h"].verify()
@@ -137,7 +137,7 @@ def test_remote_data_stays_remote(tmp_path, readings):
     with pfig.open(path) as opened:
         assert opened.held["r"].urls() == spec.urls()
     mixed = ss.RecordingSpec(id="r", tables=[*spec.tables, dataclasses.replace(readings.tables[1], name="local")])
-    with pytest.raises(pfig.PackageError, match="reads urls and files"):
+    with pytest.raises(pfig.PackageError, match="both downloads"):
         pfig.write(tmp_path / "m.pfig", package(panel(pfig.Line(data="r", y="v")),
                                                 datasets=[pfig.HeldDataset.of(mixed)]),
                    {"r": mixed}, preview_png=PREVIEW)
@@ -319,9 +319,9 @@ def test_a_zips_recording_names_no_file_outside_it(written, readings):
 
 def test_the_files_in_a_zip_are_checked_as_read(written):
     def corrupt(members):
-        data = bytearray(members["datasets/readings/a.npy"])
+        data = bytearray(members["datasets/readings/readings.npy"])
         data[-1] ^= 0xFF
-        members["datasets/readings/a.npy"] = bytes(data)
+        members["datasets/readings/readings.npy"] = bytes(data)
     path = rezip(written[0], corrupt)
     with pfig.open(path) as opened:                       # values are checked when read, not when opened
         with pytest.raises(ss.SourceChangedError):
