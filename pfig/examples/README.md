@@ -1,0 +1,18 @@
+# pfig examples
+
+The interface, written before the code. The `*.spec.json` files are what a
+package's `spec.json` holds ([../doc/pfig-format.md](../doc/pfig-format.md));
+their `dataSha256` values are placeholders, with no recordings behind them.
+The Python examples run (`tests/test_examples.py` runs each).
+
+| File | Shows |
+|---|---|
+| [`01-time-series.spec.json`](01-time-series.spec.json) | a large recording (referenced, shared by a data step) drawn as a `timeSeries` envelope over a held one's stepped `line`, on two time panels that pan together; a second view zoomed to an hour |
+| [`02-phase-plot.spec.json`](02-phase-plot.spec.json) | a phase plot: a `line` and a `scatter` of two columns of one table (`x: "prey"`, `y: "predator"`), neither of them the table's x column, coloured by a third; a labelled point |
+| [`03-scatter.spec.json`](03-scatter.spec.json) | a scatter of data that is not over time (salinity against depth), coloured and sized by columns, on a log axis with limits; a table of the same dataset |
+| [`04-parameters.spec.json`](04-parameters.spec.json) | a dropdown on a discrete parameter and a slider on an integer one, each choosing artists by `visibleWhen`; a view adding a time span |
+| [`05-image.spec.json`](05-image.spec.json) | an `image` artist (a camera frame in grey, to scale) on an `inverted` y axis, so row 0 is at the top |
+| [`01_build_in_code.py`](01_build_in_code.py) | the model: 02's document built in code, `dumps` and `loads`; every document above read and written back |
+| [`02_write_and_open.py`](02_write_and_open.py) | `write` and `open`: a held and a referenced recording, a zip and a folder, the same bytes twice, `check` with the referenced data |
+| [`03_images.py`](03_images.py) | images: a camera frame upright and to scale; a spectrogram on the time axis of its sound; what an image may not be |
+| [`04_refusals.py`](04_refusals.py) | refusals, each naming its place: unknown fields and kinds, `null`, enumerations, colours, cross-references, versions, JSON, package entries |

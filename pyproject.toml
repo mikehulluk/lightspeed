@@ -1,6 +1,7 @@
-# The development workspace: lightspeed-series (python/) and seriessource
-# (seriessource/) are built and tested together, lightspeed-series using the
-# seriessource beside it rather than one from PyPI. Each is still released
-# on its own, from its own pyproject.toml.
+# The development workspace: lightspeed-series (python/), seriessource
+# (seriessource/) and pfig (pfig/, the figure-package format) are built and
+# tested together, lightspeed-series and pfig using the seriessource beside
+# them rather than one from PyPI. Each is still released on its own, from its
+# own pyproject.toml.
 [tool.uv.workspace]
-members = ["python", "seriessource"]
+members = ["python", "seriessource", "pfig"]

@@ -1,0 +1,46 @@
+{
+  "datasets": [
+    {"dataSha256": "c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2", "id": "region-temperatures", "kind": "held"}
+  ],
+  "figure": {
+    "forms": [
+      {"controls": [{"kind": "dropdown", "parameter": "region"}, {"kind": "slider", "label": "Season", "parameter": "season"}],
+       "title": "Controls"}
+    ],
+    "id": "regional-temperature",
+    "maps": [],
+    "panels": [
+      {
+        "artists": [
+          {"data": "region-temperatures", "kind": "line", "label": "North", "visibleWhen": {"equals": "north", "parameter": "region"}, "x": "date", "y": "north"},
+          {"data": "region-temperatures", "kind": "line", "label": "South", "visibleWhen": {"equals": "south", "parameter": "region"}, "x": "date", "y": "south"},
+          {"data": "region-temperatures", "kind": "scatter", "label": "Season 1 readings", "visibleWhen": {"equals": 1, "parameter": "season"}, "x": "date", "y": "season-1-reading"},
+          {"data": "region-temperatures", "kind": "scatter", "label": "Season 2 readings", "visibleWhen": {"equals": 2, "parameter": "season"}, "x": "date", "y": "season-2-reading"}
+        ],
+        "id": "plot",
+        "x": {"calendar": "day", "kind": "time", "label": "Date"},
+        "y": {"kind": "continuous", "label": "Mean temperature", "unit": "°C"}
+      }
+    ],
+    "tables": [],
+    "title": "Temperature by region"
+  },
+  "kind": "figurePackage",
+  "limelightFigure": 3,
+  "parameters": [
+    {"default": "north", "id": "region", "kind": "discrete", "label": "Region",
+     "options": [{"label": "North", "value": "north"}, {"label": "South", "value": "south"}]},
+    {"default": 1, "id": "season", "kind": "integer", "label": "Season", "max": 2, "min": 1}
+  ],
+  "views": [
+    {"actions": [], "id": "regional-temperature"},
+    {
+      "actions": [
+        {"decoration": {"kind": "xSpan", "label": "Heatwave",
+                        "range": {"end": "2024-07-21T00:00:00Z", "kind": "time", "start": "2024-07-14T00:00:00Z"}},
+         "kind": "addDecoration", "panel": "plot"}
+      ],
+      "id": "regional-temperature-heatwave"
+    }
+  ]
+}

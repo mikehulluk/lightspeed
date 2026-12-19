@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pfig"
+version = "0.0.1"
+description = "The .pfig figure-package format: one figure, its views and parameters, and the seriessource recordings it draws."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Mike Hull" }]
+# The format needs seriessource (recordings, axis kinds, the colour rule)
+# and nothing that draws: no matplotlib, Qt, Typst, Pillow or lightspeed.
+dependencies = [
+    "seriessource",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "hypothesis>=6.100", "h5py>=3.10", "numpy>=1.26"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pfig = ["py.typed"]
+
+# While developing, the seriessource beside this package (the repository
+# root is a uv workspace).
+[tool.uv.sources]
+seriessource = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

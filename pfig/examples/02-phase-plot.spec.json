@@ -1,0 +1,31 @@
+{
+  "datasets": [
+    {"dataSha256": "0b9a8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b", "id": "population-simulation", "kind": "held"}
+  ],
+  "figure": {
+    "forms": [],
+    "id": "phase-plot",
+    "maps": [],
+    "panels": [
+      {
+        "artists": [
+          {"color": "#1f77b4", "data": "population-simulation", "kind": "line", "label": "Trajectory", "x": "prey", "y": "predator"},
+          {"data": "population-simulation", "kind": "scatter", "label": "Each season", "marker": "o", "size": 12, "x": "prey", "y": "predator", "colorBy": "season", "colorLabel": "Season"}
+        ],
+        "decorations": [
+          {"kind": "arrow", "label": "Fixed point", "labelOffset": [8, -14], "start": [40.0, 9.0], "end": [40.0, 9.0]}
+        ],
+        "id": "plot",
+        "x": {"kind": "continuous", "label": "Prey"},
+        "y": {"kind": "continuous", "label": "Predators"}
+      }
+    ],
+    "size": {"aspect": 1.0, "width": {"kind": "percent", "value": 60}},
+    "tables": [],
+    "title": "Predators against prey"
+  },
+  "kind": "figurePackage",
+  "limelightFigure": 3,
+  "parameters": [],
+  "views": [{"actions": [], "id": "phase-plot"}]
+}

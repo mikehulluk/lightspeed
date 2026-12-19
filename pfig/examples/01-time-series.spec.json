@@ -1,0 +1,46 @@
+{
+  "datasets": [
+    {"dataSha256": "3f6c0d8a51e2b7c94a0e6d21f8b3c5a7e9d1f2a4b6c8d0e2f4a6b8c0d2e4f6a8", "id": "rig", "kind": "referenced"},
+    {"dataSha256": "8e1d4c7b0a3f6e9d2c5b8a1f4e7d0c3b6a9f2e5d8c1b4a7f0e3d6c9b2a5f8e1d", "id": "weather", "kind": "held"}
+  ],
+  "figure": {
+    "caption": "Force at the rig, sampled at 1 kHz, with the outside temperature on the same clock.",
+    "forms": [],
+    "id": "rig-day",
+    "maps": [],
+    "panels": [
+      {
+        "artists": [
+          {"color": "#2c7fb8", "data": "rig", "fillAlpha": 0.4, "kind": "timeSeries", "label": "Force", "y": "force"}
+        ],
+        "height": 2,
+        "id": "force",
+        "x": {"kind": "time", "label": "Time (UTC)"},
+        "y": {"kind": "continuous", "label": "Force", "unit": "N"}
+      },
+      {
+        "artists": [
+          {"color": "#c0392b", "data": "weather", "drawStyle": "stepsPost", "kind": "line", "label": "Outside", "y": "temperature"}
+        ],
+        "id": "temperature",
+        "x": {"kind": "time", "label": "Time (UTC)"},
+        "y": {"kind": "continuous", "label": "Temperature", "unit": "°C"}
+      }
+    ],
+    "tables": [],
+    "title": "A day at the rig"
+  },
+  "kind": "figurePackage",
+  "limelightFigure": 3,
+  "parameters": [],
+  "views": [
+    {"actions": [], "id": "rig-day"},
+    {
+      "actions": [
+        {"axis": "x", "kind": "setLimits", "panel": "force",
+         "range": {"end": "2026-12-18T10:00:00Z", "kind": "time", "start": "2026-12-18T09:00:00Z"}}
+      ],
+      "id": "rig-morning"
+    }
+  ]
+}
