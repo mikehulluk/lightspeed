@@ -26,6 +26,7 @@ from .canonical import digest
 from .csvarrays import Csv, CsvShare
 from .errors import Error, SourceChangedError
 from .hashing import BLOCK_ROWS
+from .images import ImageReaders
 from .ranges import Range, exact_key, key_gap, parse_period, period_kind
 from .recordings import RecordingSpec, Table, _group_key, _open_type
 
@@ -521,7 +522,8 @@ def _listed(allowed: set[int], where: str, what: str, problem: str) -> _SourceCh
 
 class Recording:
     """An open `RecordingSpec`. Opening opens no file; closing closes every
-    reader it opened."""
+    reader it opened. `images` maps each image's name to its `ImageReader`
+    (section 18.2)."""
 
     def __init__(self, spec: RecordingSpec) -> None:
         self.spec = spec
@@ -532,6 +534,7 @@ class Recording:
         self._lru: OrderedDict[ColumnSource, None] = OrderedDict()  # those open now, least recently used first
         self._closed = False
         self._tables = {table.name: TableReader(self, table) for table in spec.tables}
+        self.images = ImageReaders(self, spec.images)
 
     def table(self, name: str) -> TableReader:
         return self._tables[name]
@@ -576,6 +579,7 @@ class Recording:
             opened, self._opened = self._opened, []
             for source in opened:
                 source.close()
+            self.images.close()
 
     def __enter__(self) -> "Recording":
         return self

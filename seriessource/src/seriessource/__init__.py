@@ -6,7 +6,9 @@ block checks, extents, the checks made at every open, and downloads of
 `https` files, with sign-in (step D); level-2 `RecordingSpec`s, read lazily, with helpers (step 3); level-3
 templates, scanned and followed (step 4); `RecordingWriter`, with rollover and
 templates over files that hold their own spec (step 7). A table's rows are
-ordered along its x column, stored or a `Range` (2026-12-19).
+ordered along its x column, stored or a `Range` (2026-12-19). Two-dimensional
+arrays (`Array2D`) and a recording's `images`, written with `out.image`
+(section 18, 2026-12-19).
 """
 
 from .arrays import (
@@ -53,6 +55,7 @@ from .errors import (
 from .files import EXTENSIONS, FILE, SELF, FilePattern, Path, SelfFile, Url
 from .hashing import BLOCK_ROWS
 from .helpers import from_csv, from_hdf5, from_npy, from_raw
+from .images import Image, ImageAxis, ImageAxisReader, ImageReader
 from .ranges import Range
 from .reading import ColumnSource, PartReader, RangeSource, Recording, TableReader
 from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, load
@@ -71,5 +74,6 @@ __all__ = [
     "from_raw", "load",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
-    "is_color", "Array2D", "Array2DReader", "ValueBlock", "ValueCheck",
+    "Array2D", "Array2DReader", "ValueBlock", "ValueCheck", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
+    "is_color",
 ]

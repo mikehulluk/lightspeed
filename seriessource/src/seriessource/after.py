@@ -29,6 +29,26 @@ def _require_checked(spec: RecordingSpec, what: str) -> None:
                 if array.check is None or not array._has_extent():
                     raise SpecError(f"after() compares block checks: {what}'s table {table.name!r}, part {number}, "
                                     f"{kind}[{name!r}] has none; use spec.checked()")
+    for image in spec.images:
+        for key, array in image.arrays():
+            if array.check is None:
+                raise SpecError(f"after() compares block checks: {what}'s image {image.name!r}, {key} has none; use "
+                                "spec.checked()")
+
+
+def _same_images(spec: RecordingSpec, previous: RecordingSpec) -> None:
+    """An image never grows, so after() keeps each as it was, and raises
+    for one that is new, gone or changed (section 18.2)."""
+    old = {image.name: image for image in previous.images}
+    for image in spec.images:
+        if image.name not in old:
+            raise SourceRewrittenError(f"image {image.name!r} is new since previous: an image never grows, so "
+                                       "after() gives no part of one")
+        if old.pop(image.name).identity_json() != image.identity_json():
+            raise SourceRewrittenError(f"image {image.name!r} is not what it was in previous: an image never grows, "
+                                       "so after() gives no part of one")
+    if old:
+        raise SourceRewrittenError(f"image {sorted(old)[0]!r} of previous is gone")
 
 
 def _ranges(part: Part) -> dict[str, Range]:
@@ -120,10 +140,13 @@ def _files(part: Part) -> list[str]:
 
 
 def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
+    """The rows of `spec` past `previous` (section 10); its images, which
+    never grow, kept as they are."""
     if not isinstance(previous, RecordingSpec):
         raise SpecError("after() takes the RecordingSpec read before")
     _require_checked(spec, "the spec")
     _require_checked(previous, "previous")
+    _same_images(spec, previous)
     from .reading import Recording
 
     tables: list[Table] = []

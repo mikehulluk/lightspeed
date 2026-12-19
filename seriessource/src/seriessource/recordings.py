@@ -33,6 +33,7 @@ from .csvarrays import Csv
 from .errors import SourceChangedError, SpecError
 from .files import EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, require_extension, write_json_atomic
 from .hashing import BLOCK_ROWS
+from .images import Image, check_length
 from .ranges import (
     CALENDAR_TYPES,
     PERIODS,
@@ -252,6 +253,11 @@ class Columns(tuple):
 
     def names(self) -> list[str]:
         return [column.name for column in self]
+
+
+class Images(Columns):
+    """A recording's images, in order; `images["spectrogram"]` finds one by
+    name."""
 
 
 # --- parts and tables ------------------------------------------------------------
@@ -620,22 +626,32 @@ def _part_from_json(obj: Any, table: dict[str, Any], base: Any, where: str, conf
 
 @dataclass(frozen=True)
 class RecordingSpec:
-    """How arrays make a recording (section 7): its tables, what its status
-    codes mean, and what describes it."""
+    """How arrays make a recording (section 7): its tables, its images
+    (section 18.2), what its status codes mean, and what describes it. It
+    has at least one table or image."""
 
     id: str
-    tables: Iterable[Table]
+    tables: Iterable[Table] = ()
     title: str | None = None
     provenance: Mapping[str, Any] | None = None
     status_codes: Iterable[StatusCode] | None = None
     signatures: Iterable[Mapping[str, Any]] | None = None
+    images: Iterable[Image] = ()
 
     def __post_init__(self) -> None:
         check_id(self.id, "a recording")
+        if isinstance(self.tables, Table) or isinstance(self.images, Image):
+            raise SpecError("tables and images are lists")
         tables = tuple(self.tables)
-        if not tables or not all(isinstance(t, Table) for t in tables):
-            raise SpecError("a recording has at least one table, each an ss.Table")
+        if not all(isinstance(t, Table) for t in tables):
+            raise SpecError("a recording's tables are each an ss.Table")
+        images = Images(self.images)
+        if not all(isinstance(i, Image) for i in images):
+            raise SpecError("a recording's images are each an ss.Image")
+        if not tables and not images:
+            raise SpecError("a recording has at least one table or image")
         object.__setattr__(self, "tables", tables)
+        object.__setattr__(self, "images", images)
         names = [t.name for t in tables]
         if len(set(names)) != len(names):
             raise SpecError("two tables have one name")
@@ -644,6 +660,17 @@ class RecordingSpec:
         if repeated:
             raise SpecError(f"column names are unique across a recording: {', '.join(map(repr, repeated))} is in two "
                             "tables")
+        taken = set(names) | set(columns)
+        image_names = images.names()
+        for name in image_names:
+            if name in taken or image_names.count(name) > 1:
+                raise SpecError(f"image {name!r}: an image's name is unique among the recording's table, column and "
+                                "image names")
+        for image in images:
+            for key, array in image.arrays():
+                if isinstance(array.file, FilePattern):
+                    raise SpecError(f"image {image.name!r}, {key} names a file pattern ({array.file}): an image is "
+                                    "read from one file, and templates make tables only")
         if self.status_codes is not None:
             codes = tuple(self.status_codes)
             if not all(isinstance(c, StatusCode) for c in codes):
@@ -699,6 +726,9 @@ class RecordingSpec:
     def column(self, name: str) -> Column:
         return self.table_of(name).columns[name]
 
+    def image(self, name: str) -> Image:
+        return self.images[name]
+
     # -- JSON
 
     def to_json(self, *, base: str | os.PathLike[str] | None = None,
@@ -713,6 +743,8 @@ class RecordingSpec:
         if self.status_codes is not None:
             obj["statusCodes"] = [c.to_json() for c in self.status_codes]
         obj["tables"] = [t.to_json(base=base, self_path=self_path) for t in self.tables]
+        if self.images:
+            obj["images"] = [i.to_json(base=base, self_path=self_path) for i in self.images]
         if self.signatures is not None:
             obj["signatures"] = [dict(s) for s in self.signatures]
         return obj
@@ -724,7 +756,7 @@ class RecordingSpec:
         `{"kind": "self"}` is `self_path`, the file holding the JSON. With
         `confine` (see `load`), every file lies within `base`."""
         _expect_object(obj, "a recording", {"seriessource", "kind", "id", "title", "provenance", "statusCodes",
-                                            "tables", "signatures"})
+                                            "tables", "images", "signatures"})
         _all_safe(obj, "recording")
         if obj.get("seriessource") != VERSION:
             raise SpecError(f"this reads seriessource {VERSION} documents, not {obj.get('seriessource')!r}")
@@ -732,7 +764,7 @@ class RecordingSpec:
             raise SpecError(f"a recording's kind is 'recording', not {obj.get('kind')!r}")
         codes = obj.get("statusCodes")
         tables = []
-        for entry in _required(obj, "tables", list, "recording"):
+        for entry in _optional(obj, "tables", list, "recording") or []:
             _expect_object(entry, "a table", {"name", "x", "gapOver", "columns", "parts", "firstPosition"})
             name = _required(entry, "name", str, "table")
             where = f"table {name!r}"
@@ -741,11 +773,13 @@ class RecordingSpec:
             tables.append(Table(name, [Column.from_json(c) for c in _required(entry, "columns", list, where)],
                                 parts, _optional(entry, "x", str, where), _optional(entry, "gapOver", str, where),
                                 _optional(entry, "firstPosition", int, where)))
+        images = [Image.from_json(i, base=base, self_path=self_path, confine=confine)
+                  for i in _optional(obj, "images", list, "recording") or []]
         return cls(_required(obj, "id", str, "recording"), tables, _optional(obj, "title", str, "recording"),
                    _optional(obj, "provenance", dict, "recording"),
                    None if codes is None else [StatusCode.from_json(c) for c in _required(obj, "statusCodes", list,
                                                                                             "recording")],
-                   _optional(obj, "signatures", list, "recording"))
+                   _optional(obj, "signatures", list, "recording"), images)
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the JSON form, paths relative to its folder, replacing the
@@ -773,6 +807,8 @@ class RecordingSpec:
                 parts.append(entry)
             tables.append({**table.identity_json(), "parts": parts})
         obj["tables"] = tables
+        if self.images:
+            obj["images"] = [image.identity_json() for image in sorted(self.images, key=lambda i: i.name)]
         return obj
 
     def identity(self) -> str:
@@ -785,24 +821,23 @@ class RecordingSpec:
         its `size_bytes`, `host` and `downloaded()`, for a consent dialog
         and `ss.fetch` (section 5.5)."""
         found: dict[Url, None] = {}
-        for table in self.tables:
-            for part in table.parts:
-                for _kind, _name, array in part.all_arrays():
-                    found.update(dict.fromkeys(array.urls()))
+        for _where, array in self._every_array():
+            found.update(dict.fromkeys(array.urls()))
         return list(found)
 
     def files(self) -> list[str]:
         """Every local file its arrays read, as absolute paths, once each, in
-        order (tables, parts, then `Part.all_arrays()`): the keys
+        order (tables, parts, then `Part.all_arrays()`; then images, each
+        its values and its axes' stored coordinates): the keys
         `relocated` takes. `url` files are `urls()`. The file a spec is
         stored in (`{"kind": "self"}`) is a local file like any other once
         the spec is loaded from it; a spec holding `ss.SELF` not yet given
         its file raises SpecError, since where it is is not known."""
         found: dict[str, None] = {}
-        for table, number, kind, name, array in self._arrays():
+        for where, array in self._every_array():
             if isinstance(array.file, SelfFile):
-                raise SpecError(f"table {table.name!r}, part {number}, {kind}[{name!r}] names the file holding "
-                                "the spec, which is not known here: load it from that file")
+                raise SpecError(f"{where} names the file holding the spec, which is not known here: load it from "
+                                "that file")
             if isinstance(array.file, Path):
                 found[array.file.path] = None
         return list(found)
@@ -832,8 +867,19 @@ class RecordingSpec:
                 for kind, name, array in part.all_arrays():
                     yield table, number, kind, name, array
 
-    def _with_arrays(self, change: Callable[[ArraySpec], ArraySpec]) -> "RecordingSpec":
-        """The same spec with `change` applied to every array."""
+    def _every_array(self) -> Iterator[tuple[str, Any]]:
+        """(where, level-1 spec) for every array read from a file: the
+        tables' (`ArraySpec`s), then the images' (`Array2D`s and their axes'
+        `ArraySpec`s)."""
+        for table, number, kind, name, array in self._arrays():
+            yield f"table {table.name!r}, part {number}, {kind}[{name!r}]", array
+        for image in self.images:
+            for key, array in image.arrays():
+                yield f"image {image.name!r}, {key}", array
+
+    def _with_arrays(self, change: Callable[[Any], Any]) -> "RecordingSpec":
+        """The same spec with `change` applied to every array read from a
+        file (an `ArraySpec` or an image's `Array2D`)."""
         tables = []
         for table in self.tables:
             parts = [replace(part, arrays={n: change(a) if isinstance(a, ArraySpec) else a
@@ -841,7 +887,7 @@ class RecordingSpec:
                              status={n: change(a) for n, a in part.status.items()} if part.status else None)
                      for part in table.parts]
             tables.append(replace(table, parts=parts))
-        return replace(self, tables=tables)
+        return replace(self, tables=tables, images=[image.changed(change) for image in self.images])
 
     def content_json(self) -> dict[str, Any]:
         """The object `contentSha256` hashes: the spec as saved, without its
@@ -855,6 +901,11 @@ class RecordingSpec:
                 for kind in ("arrays", "status"):
                     for entry in part.get(kind, {}).values():
                         entry.pop("file", None)  # a range has none
+        for image in obj.get("images", []):
+            image["values"].pop("file")
+            for key in ("rowAxis", "columnAxis"):
+                for coordinates in ("centres", "edges"):
+                    image.get(key, {}).get(coordinates, {}).pop("file", None)  # a range has none
         return obj
 
     def content_sha256(self) -> str:
@@ -867,13 +918,14 @@ class RecordingSpec:
         b"seriessource-signature-v1\\0" and `contentSha256`'s 32 bytes, so a
         signature over a spec is never one over anything else. Every array
         needs block checks and an extent, so the signature covers the data."""
-        for table in self.tables:
-            for number, part in enumerate(table.parts):
-                for kind, name, array in part.all_arrays():
-                    if array.check is None or not array._has_extent():
-                        raise SpecError(f"a signed spec has block checks on every array: table {table.name!r}, part "
-                                        f"{number}, {kind}[{name!r}] has none; use spec.checked()")
+        self._require_checked("a signed spec has block checks on every array")
         return hashlib.sha256(SIGNATURE_DOMAIN + bytes.fromhex(self.content_sha256())).digest()
+
+    def _require_checked(self, why: str) -> None:
+        """Every array has block checks (and an extent), or SpecError."""
+        for where, array in self._every_array():
+            if array.check is None or not array._has_extent():
+                raise SpecError(f"{why}: {where} has none; use spec.checked()")
 
     # -- changing
 
@@ -930,7 +982,8 @@ class RecordingSpec:
                                      status={n: done[("status", n)] for n in part.status} if part.status else None,
                                      row_count=count))
             tables.append(replace(table, parts=parts))
-        return replace(self, tables=tables)
+        images = [_checked_image(image) for image in self.images]
+        return replace(self, tables=tables, images=images)
 
     def verify(self, progress: Callable[[int, int], None] | None = None) -> None:
         """Reads every block of every array and checks it, and every value
@@ -938,20 +991,18 @@ class RecordingSpec:
         raising on the first mismatch: so an edit is found before
         anything is drawn. Every array needs block checks. `progress(done,
         total)` is called as it goes, in rows read, each array's counted:
-        a part of 10 rows and 3 arrays is 30."""
+        a part of 10 rows and 3 arrays is 30; an image counts its values
+        and its axes' stored coordinates."""
         from .reading import Recording
 
-        for table in self.tables:
-            for number, part in enumerate(table.parts):
-                for kind, name, array in part.all_arrays():
-                    if array.check is None or not array._has_extent():
-                        raise SpecError(f"verify() reads block checks: table {table.name!r}, part {number}, "
-                                        f"{kind}[{name!r}] has none; use spec.checked()")
+        self._require_checked("verify() reads block checks")
         with Recording(self) as recording:
             # Every part's count, and range parts checked not to overlap.
             parts = [(table, [(p.number, p.row_count) for p in table.parts()]) for table in recording.tables]
         total = sum(count * len(list(table.table.parts[number].all_arrays()))
                     for table, found in parts for number, count in found)
+        total += sum(image.values.check.values + sum(axis.stored_length() or 0 for _, axis in image.axes())
+                     for image in self.images)
         done = 0
         if progress is not None:
             progress(done, total)
@@ -969,6 +1020,23 @@ class RecordingSpec:
                             done += end - start
                             if progress is not None:
                                 progress(done, total)
+        for image in self.images:
+            with Recording(self) as reading:
+                reader = reading.images[image.name]
+                rows, columns = reader.shape
+                step = max(1, BLOCK_ROWS // columns)
+                for start in range(0, rows, step):
+                    end = min(start + step, rows)
+                    reader.read(rows=slice(start, end))
+                    done += (end - start) * columns
+                    if progress is not None:
+                        progress(done, total)
+                for _, axis in (("rowAxis", reader.row_axis), ("columnAxis", reader.column_axis)):
+                    if axis.axis.stored_as is not None:
+                        axis.centres()
+                        done += axis.axis.stored_length() or 0
+                        if progress is not None:
+                            progress(done, total)
 
     def open(self) -> "Any":
         """A `Recording` to read it: no file is opened until it is read."""
@@ -981,6 +1049,25 @@ class RecordingSpec:
         from .after import after
 
         return after(self, previous)
+
+
+def _checked_image(image: Image) -> Image:
+    """An image with block checks on its values and its axes' stored
+    coordinates, each of the length its cells need (section 18.2)."""
+    values = image.values.checked()
+    with values.open(image.open_type):  # its stored type suits its dtype (7.1)
+        pass
+    done = {id(image.values): values}
+    for key, axis in image.axes():
+        if isinstance(axis.coordinates, ArraySpec):
+            array = axis.coordinates.checked()
+            with array.open(axis.dtype):  # its stored type suits the axis's
+                pass
+            count = values.shape[0] if key == "rowAxis" else values.shape[1]
+            check_length(axis, array.rows[1] - array.rows[0], count, f"image {image.name!r}, {key}",
+                         SourceChangedError)
+            done[id(axis.coordinates)] = array
+    return image.changed(lambda array: done[id(array)])
 
 
 def _open_type(table: Table, name: str, kind: str) -> tuple[str, bool]:

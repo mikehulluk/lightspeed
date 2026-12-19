@@ -16,7 +16,8 @@ from urllib.parse import unquote, urlsplit
 
 import numpy as np
 
-from .arrays import ArraySpec, Hdf5, Npy, Raw, _h5py, _os_error
+from .arrays import Hdf5, Raw, _h5py, _os_error
+from .arrays2d import Array2D
 from .csvarrays import Csv
 from .errors import Error, NotDownloaded, SourceChangedError, SpecError
 from .files import EXTENSIONS, Path, Url, create_temporary
@@ -39,7 +40,9 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], stem: str) -> Re
       `.npy` file its first rows under a header giving that count, an HDF5
       file the datasets the spec reads, each its first rows (all of a 2-D
       dataset's columns, all of a compound one's fields), and nothing else
-      of it. Rows before an extent's start are kept, so `rows`, `bytes` and
+      of it. An image's array is copied whole: an image file as it is, an
+      `.npy` its header and values, a raw file to its last value, an HDF5
+      dataset all of it. Rows before an extent's start are kept, so `rows`, `bytes` and
       checks are unchanged, and so are `identity()` and `contentSha256`.
     - The copies are verified against the checks before anything is named:
       a source that does not match raises SourceChangedError.
@@ -58,16 +61,13 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], stem: str) -> Re
         raise SpecError(f"bundle takes a RecordingSpec, not {type(spec).__name__}")
     if not isinstance(stem, str) or not stem or stem in (".", "..") or "/" in stem or "\\" in stem:
         raise SpecError(f"the stem is a file name without folders, such as \"trial-07\", not {stem!r}")
-    for table, number, kind, name, array in spec._arrays():
-        if array.check is None or not array._has_extent():
-            raise SpecError(f"a bundle copies what its block checks cover: table {table.name!r}, part {number}, "
-                            f"{kind}[{name!r}] has none; use spec.checked()")
+    spec._require_checked("a bundle copies what its block checks cover")
     spec.files()  # an ss.SELF not yet given its file raises
     folder = os.path.abspath(os.fspath(folder))
     document = os.path.join(folder, stem + EXTENSIONS["recording"])
 
-    readers: dict[Any, list[ArraySpec]] = {}
-    for _, _, _, _, array in spec._arrays():
+    readers: dict[Any, list[Any]] = {}
+    for _, array in spec._every_array():
         readers.setdefault(array.file, []).append(array)
     for file, arrays in readers.items():
         kinds = sorted({array.kind for array in arrays})
@@ -130,7 +130,7 @@ def _unique(name: str, used: set[str]) -> str:
     return candidate
 
 
-def _source_path(file: Any, array: ArraySpec) -> str:
+def _source_path(file: Any, array: Any) -> str:
     """The local file to copy: the path (within its confinement), or a
     `url`'s download, which must be there."""
     if isinstance(file, Url) and not file.downloaded():  # deleted since it was looked for
@@ -139,7 +139,7 @@ def _source_path(file: Any, array: ArraySpec) -> str:
 
 
 def _not_bundled(error: SourceChangedError, temporaries: dict[Any, str],
-                 readers: dict[Any, list[ArraySpec]]) -> SourceChangedError:
+                 readers: dict[Any, list[Any]]) -> SourceChangedError:
     text = str(error)
     for file, temporary in temporaries.items():
         text = text.replace(temporary, str(file))
@@ -148,15 +148,24 @@ def _not_bundled(error: SourceChangedError, temporaries: dict[Any, str],
     return found
 
 
-def _copy(source: str, handle: int, temporary: str, arrays: list[ArraySpec]) -> None:
+def _copy(source: str, handle: int, temporary: str, arrays: list[Any]) -> None:
     """Copies what `arrays` read of `source` into the open temporary file."""
+    kind = arrays[0].kind
     try:
         if isinstance(arrays[0], Csv):
             _copy_bytes(source, handle, max(array.byte_range[1] for array in arrays))
-        elif isinstance(arrays[0], Raw):
+        elif kind == "raw":
             _copy_bytes(source, handle, max(_raw_bytes(array) for array in arrays))
-        elif isinstance(arrays[0], Npy):
-            _copy_npy(source, handle, max(array.rows[1] for array in arrays))
+        elif kind == "image":
+            _copy_bytes(source, handle, os.path.getsize(source))
+        elif kind == "npy":
+            whole = [array for array in arrays if isinstance(array, Array2D)]
+            if whole and len(whole) != len(arrays):
+                raise SpecError(f"{source} is read as a 1-D column and as a 2-D Array2D: it is one or the other")
+            if whole:
+                _copy_npy_2d(source, handle, whole[0].shape)
+            else:
+                _copy_npy(source, handle, max(array.rows[1] for array in arrays))
         else:
             os.close(handle)
             handle = -1
@@ -171,8 +180,10 @@ def _copy(source: str, handle: int, temporary: str, arrays: list[ArraySpec]) -> 
                 pass
 
 
-def _raw_bytes(array: Raw) -> int:
-    """The bytes of a raw file its extent needs."""
+def _raw_bytes(array: Raw | Array2D) -> int:
+    """The bytes of a raw file its extent (or its whole Array2D) needs."""
+    if isinstance(array, Array2D):
+        return (array.offset or 0) + array.shape[0] * array.shape[1] * np.dtype(array.dtype).itemsize
     end = array.rows[1]
     if end == 0:
         return 0
@@ -226,12 +237,31 @@ def _copy_npy(source: str, handle: int, rows: int) -> None:
     _copy_bytes(source, handle, rows * dtype.itemsize, offset)
 
 
-def _copy_hdf5(source: str, temporary: str, arrays: list[ArraySpec]) -> None:
+def _copy_npy_2d(source: str, handle: int, shape: tuple[int, int]) -> None:
+    """A 2-D `.npy` file's header and values, as they are."""
+    fmt = np.lib.format
+    with open(source, "rb") as src:
+        try:
+            version = fmt.read_magic(src)
+            found, _fortran, dtype = fmt._read_array_header(src, version)
+        except (ValueError, SyntaxError) as error:
+            raise SourceChangedError(f"{source} is not a .npy file: {error}") from error
+        offset = src.tell()
+    if tuple(found) != tuple(shape):
+        raise SourceChangedError(f"{source} holds shape {found}, not the {tuple(shape)} the spec reads")
+    _copy_bytes(source, handle, offset + shape[0] * shape[1] * dtype.itemsize)
+
+
+def _copy_hdf5(source: str, temporary: str, arrays: list[Any]) -> None:
     """An HDF5 file of the datasets `arrays` read, each its first rows to
-    the furthest extent's end, under the same names; nothing else."""
+    the furthest extent's end (an image's, all of it), under the same
+    names; nothing else."""
     h5py = _h5py()
     ends: dict[str, int] = {}
     for array in arrays:
+        if isinstance(array, Array2D):
+            ends[array.dataset] = max(ends.get(array.dataset, 0), array.shape[0])
+            continue
         assert isinstance(array, Hdf5)
         ends[array.dataset] = max(ends.get(array.dataset, 0), array.rows[1])
     try:
@@ -244,9 +274,10 @@ def _copy_hdf5(source: str, temporary: str, arrays: list[ArraySpec]) -> None:
             if not isinstance(dataset, h5py.Dataset) or dataset.ndim == 0 or dataset.shape[0] < end:
                 raise SourceChangedError(f"{source} has no dataset {name} of at least {end} rows")
             copy = out.create_dataset(name, shape=(end, *dataset.shape[1:]), dtype=dataset.dtype)
-            for start in range(0, end, BLOCK_ROWS):
-                stop = min(start + BLOCK_ROWS, end)
-                copy[start:stop] = dataset[start:stop]
+            row_bytes = dataset.dtype.itemsize * int(np.prod(dataset.shape[1:], dtype=np.int64))
+            step = max(1, min(BLOCK_ROWS, _CHUNK // max(1, row_bytes)))  # a wide image a few rows at a time
+            for start in range(0, end, step):
+                copy[start:min(start + step, end)] = dataset[start:min(start + step, end)]
         out.flush()
     with open(temporary, "rb+") as synced:
         os.fsync(synced.fileno())

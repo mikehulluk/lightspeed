@@ -548,6 +548,9 @@ class RecordingSpecTemplate:
         range, so files of runs with different starts sit in one table."""
         if not isinstance(spec, RecordingSpec):
             raise SpecError(f"{path} holds a {type(spec).__name__}, not a RecordingSpec")
+        if spec.images:
+            raise SpecError(f"{path} holds images ({', '.join(i.name for i in spec.images)}): a template makes tables "
+                            "only, so its files hold tables only")
         if sorted(t.name for t in spec.tables) != sorted(t.name for t in self.tables):
             raise SpecError(f"{path} holds tables {sorted(t.name for t in spec.tables)}, not the template's "
                             f"{sorted(t.name for t in self.tables)}")
