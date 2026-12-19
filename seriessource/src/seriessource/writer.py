@@ -25,11 +25,13 @@ from typing import Any, Callable, Iterable, Mapping
 import numpy as np
 
 from .arrays import BlockCheck, Block, Hdf5, _h5py
+from .arrays2d import Array2D, ValueBlock, ValueCheck
 from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
 from .files import Path, write_json_atomic
 from .hashing import BLOCK_ROWS, hash_values, type_name
 from .helpers import _default_id
+from .images import Image, ImageAxis
 from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, check_id
 from .ranges import NUMBER_TYPES, SECONDS, Range, RangeX, parse_duration, resolve_range
 from .values import as_input, missing_of, normal
@@ -374,6 +376,31 @@ class _Hdf5File:
             out[state.name] = (Part(arrays, status or None, row_count=count), count)
         return out
 
+    def write_image(self, name: str, values: np.ndarray, axes: Mapping[str, np.ndarray]) -> tuple[Array2D, dict]:
+        """Writes an image's values whole as `/<name>/values`, and each axis's
+        coordinates given as numpy as `/<name>/<rowAxis or columnAxis>`,
+        hashing them on the way: the checked specs that read them."""
+        extra: dict[str, Any] = {"chunks": True}
+        if self.options.compression == "gzip":
+            extra.update(compression="gzip", compression_opts=self.options.level, shuffle=True)
+        group = self.file.create_group(name)
+        group.create_dataset("values", data=values, **extra)
+        path = Path(self.final)
+        flat = values.reshape(-1)
+        blocks = tuple(ValueBlock(len(flat[start:start + BLOCK_ROWS]), hash_values(flat[start:start + BLOCK_ROWS]))
+                       for start in range(0, len(flat), BLOCK_ROWS))
+        array = Array2D.hdf5(path, f"/{name}/values", shape=values.shape,
+                             check=ValueCheck(type_name(values.dtype), blocks))
+        written = {}
+        for key, coordinates in axes.items():
+            stored = coordinates.view(np.int64) if coordinates.dtype.kind == "M" else coordinates
+            group.create_dataset(key, data=stored, **extra)
+            check = BlockCheck(type_name(stored.dtype), 0, tuple(
+                Block(len(stored[start:start + BLOCK_ROWS]), hash_values(stored[start:start + BLOCK_ROWS]))
+                for start in range(0, len(stored), BLOCK_ROWS)))
+            written[key] = Hdf5(path, f"/{name}/{key}", rows=(0, len(stored)), check=check)
+        return array, written
+
     def finish(self, spec: RecordingSpec) -> None:
         """Stores the spec inside, closes the file and renames it into place."""
         h5py = _h5py()
@@ -637,6 +664,7 @@ class RecordingWriter:
         if not all(callable(s) for s in self.signers):
             raise TypeError("sign is a list of callables, each given the 32 bytes to sign")
         self._tables: dict[str, _TableState] = {}
+        self._images: dict[str, Image] = {}
         self._file: _Hdf5File | _CsvFile | None = None
         self._file_period: int | None = None
         self._file_rows = 0
@@ -736,6 +764,9 @@ class RecordingWriter:
         taken = {c for t in self._tables.values() for c in t.columns.names()}
         if taken & set(table.columns.names()):
             raise ValueError(f"column names are unique across a recording: {sorted(taken & set(table.columns.names()))}")
+        if {name, *table.columns.names()} & set(self._images):
+            raise ValueError(f"table {name!r}: an image is already called {sorted({name, *table.columns.names()} & set(self._images))[0]!r}; "
+                             "table, column and image names are unique across a recording")
         if self.format == "hdf5":
             for text in [name, *names]:
                 if "/" in text or text in (".", ".."):
@@ -755,6 +786,85 @@ class RecordingWriter:
                 raise SpecError("rows written without status get the first code meaning valid: these status codes "
                                 "have none")
         self._tables[name] = state
+
+    # -- images (section 18.3)
+
+    def image(self, name: str, values: Any, *, dtype: str | None = None, unit: str | None = None,
+              label: str | None = None, description: str | None = None, categories: Mapping[int, str] | None = None,
+              row_axis: ImageAxis | None = None, column_axis: ImageAxis | None = None) -> None:
+        """Writes an image whole: `values`, a 2-D numpy array, as the dataset
+        `/<name>/values`, and an axis's `centres=` or `edges=` given as a
+        numpy array as `/<name>/rowAxis` or `/<name>/columnAxis` (an
+        `ss.Range`, or a level-1 array of another file, is kept as it is).
+        `dtype` is double (the default for float values, stored as given),
+        integer, natural, boolean or category (with `categories`): integer
+        and boolean values without `dtype` raise rather than be guessed. An
+        image is written to one HDF5 file: a CSV writer or one with
+        rollover raises."""
+        self._check_open()
+        if self.format != "hdf5" or self.rollover is not None:
+            raise ValueError("an image is written to one HDF5 file: not with a CSV writer or rollover=")
+        where = f"image {name!r}"
+        if not isinstance(name, str) or not name:
+            raise ValueError("an image has a name")
+        if "/" in name or name in (".", "..", SPEC_DATASET):
+            raise ValueError(f"{name!r} cannot name an image's HDF5 group (no '/', not '.', '..' or {SPEC_DATASET!r})")
+        taken = set(self._tables) | {c for t in self._tables.values() for c in t.columns.names()}
+        if name in self._images:
+            raise ValueError(f"{where} is written once: a second image() of one name")
+        if name in taken:
+            raise ValueError(f"{where}: a table or column is already called {name!r}; table, column and image names are "
+                             "unique across a recording")
+        if isinstance(values, np.ma.MaskedArray):
+            raise ValueError(f"{where} is a masked array: fill it with NaN (values.filled(np.nan)) for a double image")
+        values = np.asarray(values)
+        if values.ndim != 2:
+            raise ValueError(f"{where}: values are a 2-D array, not {values.ndim}-D")
+        if dtype is None:
+            if values.dtype.kind != "f":
+                raise ValueError(f"{where} holds {values.dtype}: give dtype= (\"integer\", \"natural\", \"boolean\" or "
+                                 "\"category\"; \"double\" to store whole numbers as float64)")
+            dtype = "double"
+        axes = {"row_axis": row_axis, "column_axis": column_axis}
+        for key, axis in axes.items():
+            if axis is not None and not isinstance(axis, ImageAxis):
+                raise TypeError(f"{where}: {key} is an ss.ImageAxis, not {type(axis).__name__}")
+        # Everything but the files, checked before anything is written.
+        probe = {key: _probe_axis(axis, f"/{name}/{_AXIS_KEYS[key]}") for key, axis in axes.items()}
+        shape = values.shape if values.size else None
+        Image(name, Array2D.npy("probe.npy", shape=shape), dtype, unit, label, description, categories, **probe)
+        if not values.size:
+            raise ValueError(f"{where} is {values.shape[0]} × {values.shape[1]}: an image has at least one cell")
+        stored = self._image_values(values, dtype, categories, where)
+        if self._file is None:
+            self._open(None, {}, 0)
+        memory = {_AXIS_KEYS[key]: axis.coordinates for key, axis in axes.items()
+                  if axis is not None and isinstance(axis.coordinates, np.ndarray)}
+        try:
+            array, written = self._file.write_image(name, stored, memory)
+        except BaseException:
+            self._abandon()
+            raise
+        made = {}
+        for key, axis in axes.items():
+            if axis is not None and _AXIS_KEYS[key] in written:
+                axis = replace(axis, **{axis.stored_as: written[_AXIS_KEYS[key]]})
+            made[key] = axis
+        self._images[name] = Image(name, array, dtype, unit, label, description, categories, **made)
+
+    def _image_values(self, values: np.ndarray, dtype: str, categories: Mapping[int, str] | None,
+                      where: str) -> np.ndarray:
+        """An image's values as stored: a column's normal form (12.1), cell by
+        cell; a double image as given (float32 only if given float32)."""
+        try:
+            flat = normal(values.reshape(-1), dtype, False, where, where,
+                          categories=None if categories is None else dict(categories))
+        except (ValueError, TypeError) as error:
+            columns = values.shape[1]
+            text = re.sub(r"row (\d+)", lambda m: "row {}, column {}".format(*divmod(int(m.group(1)), columns)),
+                          str(error))
+            raise type(error)(text) from None
+        return np.ascontiguousarray(flat.reshape(values.shape))
 
     def _codes(self) -> tuple[StatusCode, ...]:
         return self.status_codes if self.status_codes is not None else VALID_INVALID
@@ -944,7 +1054,7 @@ class RecordingWriter:
 
     def _recording(self, tables: list[Table]) -> RecordingSpec:
         codes = self._codes() if any(s.status for s in self._tables.values()) else self.status_codes
-        return RecordingSpec(self.id, tables, self.title, self.provenance, codes)
+        return RecordingSpec(self.id, tables, self.title, self.provenance, codes, images=list(self._images.values()))
 
     def _signed(self, spec: RecordingSpec) -> RecordingSpec:
         if not self.signers:
@@ -958,9 +1068,10 @@ class RecordingWriter:
         """Finishes the file (or the last rolled file) and makes `out.spec`."""
         if self._closed:
             return
-        if not self._tables:
+        if not self._tables and not self._images:
             self._abandon()
-            raise ValueError("a recording has at least one table: out.table(...) before closing")
+            raise ValueError("a recording has at least one table or image: out.table(...) or out.image(...) before "
+                             "closing")
         try:
             if self.rollover is None and self._file is None:
                 state = next(iter(self._tables.values()))
@@ -1025,6 +1136,17 @@ class RecordingWriter:
             title=self.title, provenance=self.provenance, status_codes=codes,
             tables=[TableTemplate(s.name, s.columns, x=s.table.x, gap_over=s.table.gap_over)
                     for s in self._tables.values()])
+
+
+_AXIS_KEYS = {"row_axis": "rowAxis", "column_axis": "columnAxis"}
+
+
+def _probe_axis(axis: ImageAxis | None, dataset: str) -> ImageAxis | None:
+    """`axis` with numpy coordinates stood in for by a spec of their
+    length, to check the image before it is written."""
+    if axis is None or not isinstance(axis.coordinates, np.ndarray):
+        return axis
+    return replace(axis, **{axis.stored_as: Hdf5("probe.h5", dataset, rows=(0, len(axis.coordinates)))})
 
 
 def _range_type(value: Range) -> str:
