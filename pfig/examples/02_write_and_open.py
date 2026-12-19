@@ -80,3 +80,33 @@ with tempfile.TemporaryDirectory() as folder:
     except FileExistsError as error:
         print("refused:", error)
     pfig.write(zipped, package, recordings, preview_png=PREVIEW, overwrite=True)
+
+    # A figure is one thing: panels, a table or a map. A map's GeoJSON
+    # layers are files the package holds, given as bytes, as the preview is.
+    np.save(folder / "lon.npy", np.array([-0.13, -2.24, -1.55]))
+    np.save(folder / "lat.npy", np.array([51.51, 53.48, 53.80]))
+    places = ss.RecordingSpec(id="places", tables=[ss.Table(
+        "places", columns=[ss.Column("longitude", "double"), ss.Column("latitude", "double")],
+        parts=[ss.Part(arrays={"longitude": ss.Npy(folder / "lon.npy"),
+                               "latitude": ss.Npy(folder / "lat.npy")})])]).checked()
+    outline = b'{"type": "Feature", "properties": null, "geometry": {"type": "Polygon", ' \
+              b'"coordinates": [[[-6, 50], [2, 50], [2, 58], [-6, 58], [-6, 50]]]}}'
+    a_map = pfig.FigurePackage(
+        datasets=[pfig.HeldDataset.of(places)],
+        figure=pfig.Figure(id="places", title="Places", map=pfig.Map(
+            layers=[pfig.GeoJsonLayer(file="maps/outline.geojson", label="Outline")],   # fill #eeeeee, stroke #888888
+            points=[pfig.MapPoints(data="places", longitude="longitude", latitude="latitude")])),
+        views=[pfig.View(id="places")])
+    mapped = pfig.write(folder / "places.pfig", a_map, {"places": places}, preview_png=PREVIEW,
+                        map_files={"maps/outline.geojson": outline})
+    with pfig.open(mapped) as opened:
+        print(sorted(opened.map_files))                  # -> ['maps/outline.geojson']
+    try:
+        pfig.write(folder / "both.pfig", pfig.FigurePackage(
+            datasets=[pfig.HeldDataset.of(places)],
+            figure=pfig.Figure(id="places", title="Places", map=a_map.figure.map,
+                               table=pfig.Table(data="places")),
+            views=[pfig.View(id="places")]), {"places": places}, preview_png=PREVIEW,
+            map_files={"maps/outline.geojson": outline})
+    except pfig.FormatError as error:
+        print("refused:", error)   # -> figure: a figure is one thing: ..., not table and map

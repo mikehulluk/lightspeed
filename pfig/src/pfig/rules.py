@@ -244,15 +244,23 @@ def _map_limits(limits: m.MapLimits, path: str) -> None:
 
 
 def _figure(f: m.Figure, path: str) -> None:
-    if not (f.panels or f.tables or f.maps):
-        raise FormatError(join(path, "panels"), "a figure has at least one panel, table or map")
+    given = [name for name, value in (("panels", f.panels), ("table", f.table), ("map", f.map)) if value]
+    if len(given) != 1:
+        raise FormatError(path, "a figure is one thing: panels (one or more), a table or a map, " +
+                          ("and has none of them" if not given else f"not {' and '.join(given)}"))
+
+
+def _map(map_: m.Map, path: str) -> None:
+    if not (map_.layers or map_.points):
+        raise FormatError(join(path, "points"), "a map draws at least one layer or set of points")
 
 
 _OBJECT_RULES: dict[type, Any] = {
     m.NumberRange: _number_range, m.TimeRange: _time_range, m.DiscreteParameter: _discrete_parameter,
     m.IntegerParameter: _bounded_parameter, m.FloatParameter: _bounded_parameter, m.Line: _line,
     m.Scatter: _scatter, m.Image: _image, m.Rect: _rect, m.Frame: _frame, m.Panel: _panel,
-    m.ColumnFormat: _column_format, m.Table: _table, m.MapLimits: _map_limits, m.Figure: _figure,
+    m.ColumnFormat: _column_format, m.Table: _table, m.MapLimits: _map_limits, m.Map: _map,
+    m.Figure: _figure,
 }
 
 
@@ -286,11 +294,11 @@ class _Document:
         self._share_groups()
         for index, panel in enumerate(package.figure.panels):
             self._panel(panel, f"figure.panels[{index}]")
-        for index, table in enumerate(package.figure.tables):
-            self._data(table.data, f"figure.tables[{index}].data")
-        for index, map_ in enumerate(package.figure.maps):
-            for number, points in enumerate(map_.points):
-                self._data(points.data, f"figure.maps[{index}].points[{number}].data")
+        if package.figure.table is not None:
+            self._data(package.figure.table.data, "figure.table.data")
+        if package.figure.map is not None:
+            for number, points in enumerate(package.figure.map.points):
+                self._data(points.data, f"figure.map.points[{number}].data")
         for index, form in enumerate(package.figure.forms):
             for number, control in enumerate(form.controls):
                 self._control(control, f"figure.forms[{index}].controls[{number}]")

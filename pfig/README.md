@@ -46,12 +46,12 @@ is not written; lists are kept as tuples.
 |---|---|
 | the document | `FigurePackage(figure, views, datasets=(), parameters=())` |
 | datasets | `HeldDataset(id, data_sha256)`, `ReferencedDataset(...)`, each with `.of(spec)` |
-| the figure | `Figure(id, title, caption, size, panels, tables, maps, forms)`, `Size(width, aspect)`, `Millimetres(value)`, `Percent(value)` |
+| the figure | `Figure(id, title, caption, size, panels, table, map, forms)` (exactly one of `panels`, `table`, `map`), `Size(width, aspect)`, `Millimetres(value)`, `Percent(value)` |
 | panels | `Panel(id, x, y, artists, decorations, title, caption, legend, height, frame)`, `Frame(left, bottom, width, height)` |
 | axes, ranges | `ContinuousAxis(label, share_group, limits, inverted, unit, scale)`, `TimeAxis(... calendar)`, `DiscreteAxis(label, share_group, inverted, categories)`, `NumberRange(lower, upper)`, `TimeRange(start, end)` |
 | artists | `Line`, `Scatter`, `Stem`, `TimeSeries`, `Image`, `Fill(color, alpha, baseline)`, `VisibleWhen(parameter, equals)` |
 | decorations | `XSpan(range, ...)`, `YSpan`, `Rect(x_range, y_range, ...)`, `Arrow(start, end, ...)` |
-| tables, maps | `Table(data, ...)`, `ColumnFormat`, `CellStyle`, `Auto()`, `Share(value)`; `Map(points, ...)`, `MapPoints`, `MapLimits` |
+| tables, maps | `Table(data, ...)`, `ColumnFormat`, `CellStyle`, `Auto()`, `Share(value)`; `Map(layers, points, ...)`, `GeoJsonLayer(file, ...)`, `MapPoints`, `MapLimits` |
 | parameters, forms | `DiscreteParameter(id, label, options, default)`, `Option(value, label)`, `IntegerParameter(id, label, min, max, default)`, `FloatParameter`; `Form(controls, ...)`, `Dropdown(parameter, label)`, `Slider` |
 | views | `View(id, actions)`, `SetLimits(panel, axis, range)`, `AddDecoration(panel, decoration)` |
 
@@ -71,8 +71,9 @@ Unions, for annotations: `Dataset`, `Axis`, `Range`, `Artist`, `Decoration`,
   document against a recording of each of its datasets, by id (`DataError`).
   Recordings it does not list are ignored.
 - `pfig.write(path, package, recordings, *, preview_png: bytes,
-  overwrite=False) -> Path`: checks everything (`recordings` holds every
-  dataset the package lists, held and referenced, and no other), then
+  map_files=None, overwrite=False) -> Path`: checks everything (`recordings` holds every
+  dataset the package lists, held and referenced, and no other; `map_files`
+  the bytes of each GeoJSON file the map's layers name, by that name), then
   writes a zip (`*.pfig`: the held recordings' files copied in by
   `ss.bundle`, verified) or a folder (`*.pfigf`: they are named where they
   are), deterministically, replacing `path` only once whole.
@@ -80,8 +81,8 @@ Unions, for annotations: `Dataset`, `Axis`, `Range`, `Artist`, `Decoration`,
   entries (nothing unlisted), its document, its held recordings (confined;
   each the one listed, every array with block checks) and everything drawn
   from them. `OpenedPackage` has `path`, `package`, `held` (recordings by
-  id), `preview_png`, and `close()` (a context manager), which removes a
-  zip's scratch folder.
+  id), `preview_png`, `map_files` (the GeoJSON files' bytes, by name), and
+  `close()` (a context manager), which removes a zip's scratch folder.
 - `pfig.package_kind(path)` (`"zip"` or `"folder"`), `pfig.dataset_path(id)`
   (`datasets/<id>.ssrec`).
 

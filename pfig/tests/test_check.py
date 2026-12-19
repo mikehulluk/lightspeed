@@ -220,13 +220,15 @@ def test_an_image_has_at_most_16777216_cells(tmp_path: Path):
      "columnFormats[0].column", "not a column of table 'other'"),
 ])
 def test_table_checks(readings, table, path, said):
-    bad(package(tables=[table], **of(readings)), {"readings": readings},
-        "figure.tables[0]" + (f".{path}" if path else ""), said)
+    bad(package(table=table, **of(readings)), {"readings": readings},
+        "figure.table" + (f".{path}" if path else ""), said)
 
 
 def test_a_table_of_a_recording_of_one_table_need_not_name_it(readings, clock):
-    ok(package(tables=[pfig.Table(data="clock", columns=["v"]), pfig.Table(data="readings", table="other")],
-               **of(readings, clock)), {"readings": readings, "clock": clock})
+    ok(package(table=pfig.Table(data="clock", columns=["v"]), **of(readings, clock)),
+       {"readings": readings, "clock": clock})
+    ok(package(table=pfig.Table(data="readings", table="other"), **of(readings, clock)),
+       {"readings": readings, "clock": clock})
 
 
 @pytest.mark.parametrize("points, path, said", [
@@ -237,10 +239,10 @@ def test_a_table_of_a_recording_of_one_table_need_not_name_it(readings, clock):
     (pfig.MapPoints(data="readings", longitude="a", latitude="b", color_by="x"), "colorBy", "has no column 'x'"),
 ])
 def test_map_checks(readings, points, path, said):
-    bad(package(maps=[pfig.Map(points=[points])], **of(readings)), {"readings": readings},
-        "figure.maps[0].points[0]" + (f".{path}" if path else ""), said)
+    bad(package(map=pfig.Map(points=[points]), **of(readings)), {"readings": readings},
+        "figure.map.points[0]" + (f".{path}" if path else ""), said)
 
 
 def test_map_points_may_be_coloured_by_any_column(readings):
-    ok(package(maps=[pfig.Map(points=[pfig.MapPoints(data="readings", longitude="a", latitude="b", color_by="name",
-                                                     size_by="count")])], **of(readings)), {"readings": readings})
+    ok(package(map=pfig.Map(points=[pfig.MapPoints(data="readings", longitude="a", latitude="b", color_by="name",
+                                                   size_by="count")]), **of(readings)), {"readings": readings})

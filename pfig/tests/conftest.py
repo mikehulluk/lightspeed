@@ -114,12 +114,12 @@ def pictures(tmp_path: Path) -> ss.RecordingSpec:
     ]).checked()
 
 
-def package(*panels: pfig.Panel, datasets=(), parameters=(), tables=(), maps=(), forms=(), views=None
+def package(*panels: pfig.Panel, datasets=(), parameters=(), table=None, map=None, forms=(), views=None
             ) -> pfig.FigurePackage:
-    """A package of one figure, `fig`, holding `panels`."""
+    """A package of one figure, `fig`, holding `panels`, `table` or `map`."""
     return pfig.FigurePackage(
         datasets=datasets, parameters=parameters,
-        figure=pfig.Figure(id="fig", title="A figure", panels=panels, tables=tables, maps=maps, forms=forms),
+        figure=pfig.Figure(id="fig", title="A figure", panels=panels, table=table, map=map, forms=forms),
         views=views if views is not None else [pfig.View(id="fig")])
 
 

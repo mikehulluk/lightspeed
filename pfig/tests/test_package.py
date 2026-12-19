@@ -418,3 +418,57 @@ def test_a_failed_open_removes_its_scratch_folder(tmp_path, written, monkeypatch
         pfig.open(written[0])
     assert made and not Path(made[0].name).exists()
     shutil.rmtree(tmp_path / "out")
+
+
+# --- a map's GeoJSON files --------------------------------------------------------------------------
+
+COAST = json.dumps({"type": "FeatureCollection", "features": [
+    {"type": "Feature", "properties": None,
+     "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}}]}).encode()
+
+
+def map_of(readings: ss.RecordingSpec) -> pfig.FigurePackage:
+    return package(datasets=[pfig.HeldDataset.of(readings)], map=pfig.Map(
+        layers=[pfig.GeoJsonLayer(file="maps/coast.geojson", label="Coast", fill="#eeeeee", stroke="#888888",
+                                  alpha=0.75)],
+        points=[pfig.MapPoints(data="readings", longitude="a", latitude="b")]))
+
+
+@pytest.mark.parametrize("name", ["fig.pfig", "fig.pfigf"])
+def test_a_maps_geojson_files_are_entries_of_the_package(tmp_path, readings, name):
+    path = pfig.write(tmp_path / name, map_of(readings), {"readings": readings}, preview_png=PREVIEW,
+                      map_files={"maps/coast.geojson": COAST})
+    with pfig.open(path) as opened:
+        assert opened.map_files == {"maps/coast.geojson": COAST}
+        assert opened.package == map_of(readings)
+
+
+@pytest.mark.parametrize("map_files, said", [
+    ({}, "the map draws maps/coast.geojson, and map_files does not give it"),
+    ({"maps/coast.geojson": COAST, "maps/other.geojson": COAST}, "no layer of the map draws it"),
+    ({"maps/coast.geojson": b"[1, 2]"}, "its top-level object's type is one of"),
+    ({"maps/coast.geojson": b'{"type": "Feature", "x": NaN}'}, "NaN is not a JSON number"),
+    ({"maps/coast.geojson": b'{"type": '}, "is not GeoJSON"),
+    ({"maps/coast.geojson": b"\xef\xbb\xbf" + COAST}, "byte order mark"),
+    ({"maps/coast.geojson": "text"}, "given as bytes"),
+])
+def test_a_maps_geojson_files_are_given_and_checked(tmp_path, readings, map_files, said):
+    with pytest.raises(pfig.PackageError, match=said):
+        pfig.write(tmp_path / "fig.pfig", map_of(readings), {"readings": readings}, preview_png=PREVIEW,
+                   map_files=map_files)
+    assert not (tmp_path / "fig.pfig").exists()
+
+
+def test_a_package_without_the_geojson_its_map_draws_is_refused(tmp_path, readings):
+    path = pfig.write(tmp_path / "fig.pfig", map_of(readings), {"readings": readings}, preview_png=PREVIEW,
+                      map_files={"maps/coast.geojson": COAST})
+    rezip(path, lambda m: m.pop("maps/coast.geojson"))
+    with pytest.raises(pfig.PackageError, match="there is no maps/coast.geojson, and the map draws it") as caught:
+        pfig.open(path)
+    assert caught.value.path == "figure.map.layers[0].file"
+    rezip(path, lambda m: m.update({"maps/coast.geojson": b"{}"}))
+    with pytest.raises(pfig.PackageError, match="not GeoJSON"):
+        pfig.open(path)
+    rezip(path, lambda m: m.update({"maps/coast.geojson": COAST, "maps/more.geojson": COAST}))
+    with pytest.raises(pfig.PackageError, match="'maps/more.geojson' is not an entry of a figure package"):
+        pfig.open(path)

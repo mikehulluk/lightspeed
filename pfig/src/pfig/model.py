@@ -48,6 +48,10 @@ SHA256 = Rule(ss.is_sha256, "64 lowercase hex digits")
 POSITIVE = Rule(lambda v: v > 0, "greater than 0")
 NOT_NEGATIVE = Rule(lambda v: v >= 0, "0 or more")
 UNIT = Rule(lambda v: 0 <= v <= 1, "within 0..1")
+_MAP_FILE = re.compile(r"maps/[A-Za-z0-9][A-Za-z0-9._-]*\.geojson")
+MAP_FILE = Rule(lambda v: _MAP_FILE.fullmatch(v) is not None,
+                "a GeoJSON file of the package: maps/<name>.geojson, the name a letter or digit, then letters, "
+                "digits, '.', '_' or '-'")
 AT_LEAST_1 = Rule(lambda v: v >= 1, "1 or more")
 DISTINCT = Rule(lambda v: len(set(v)) == len(v), "without repeats")
 
@@ -81,6 +85,7 @@ ColumnName = Annotated[str, NON_EMPTY]
 Colour = Annotated[str, COLOUR]
 Time = Annotated[str, TIME_RULE]
 Sha256 = Annotated[str, SHA256]
+MapFile = Annotated[str, MAP_FILE]
 Number = float  # any finite JSON number: an int or a float
 Positive = Annotated[float, POSITIVE]
 NotNegative = Annotated[float, NOT_NEGATIVE]
@@ -533,10 +538,26 @@ class MapPoints(Model):
 
 
 @_model
-class Map(Model):
-    """Points of datasets over a longitude/latitude extent."""
+class GeoJsonLayer(Model):
+    """Shapes from a GeoJSON file the package holds, drawn under the map's points."""
 
-    points: Annotated[tuple[MapPoints, ...], NON_EMPTY]
+    KIND = "geoJson"
+    file: MapFile
+    label: Text | None = None
+    fill: Colour | None = None
+    stroke: Colour | None = None
+    alpha: Alpha | None = None
+
+
+MapLayer = GeoJsonLayer
+
+
+@_model
+class Map(Model):
+    """GeoJSON layers and points of datasets over a longitude/latitude extent."""
+
+    layers: tuple[MapLayer, ...] = optional_list()
+    points: tuple[MapPoints, ...] = optional_list()
     title: Text | None = None
     caption: Text | None = None
     limits: MapLimits | None = None
@@ -576,9 +597,9 @@ class Figure(Model):
     title: NonEmptyText
     caption: Text | None = None
     size: Size | None = None
-    panels: tuple[Panel, ...] = required_list()
-    tables: tuple[Table, ...] = required_list()
-    maps: tuple[Map, ...] = required_list()
+    panels: tuple[Panel, ...] = optional_list()
+    table: Table | None = None
+    map: Map | None = None
     forms: tuple[Form, ...] = required_list()
 
 
@@ -626,8 +647,9 @@ class FigurePackage(Model):
 __all__ = [
     "Action", "AddDecoration", "Arrow", "Artist", "Auto", "Axis", "CATEGORY_COLORMAPS", "COLORMAPS", "CellStyle",
     "ColumnFormat", "ContinuousAxis", "Control", "Dataset", "Decoration", "DiscreteAxis", "DiscreteParameter",
-    "Dropdown", "Figure", "FigurePackage", "Fill", "FloatParameter", "Form", "Frame", "HeldDataset", "Image",
-    "IntegerParameter", "Line", "MARKERS", "Map", "MapLimits", "MapPoints", "Millimetres", "NumberRange", "Option",
+    "Dropdown", "Figure", "FigurePackage", "Fill", "FloatParameter", "Form", "Frame", "GeoJsonLayer", "HeldDataset",
+    "Image",
+    "IntegerParameter", "Line", "MARKERS", "Map", "MapLayer", "MapLimits", "MapPoints", "Millimetres", "NumberRange", "Option",
     "Panel", "Parameter", "Percent", "Range", "Rect", "ReferencedDataset", "Scatter", "SetLimits", "Share", "Size",
     "Slider", "Stem", "Table", "TimeAxis", "TimeRange", "TimeSeries", "View", "VisibleWhen", "XSpan", "YSpan",
 ]

@@ -5,7 +5,6 @@
   "figure": {
     "forms": [],
     "id": "camera-frame",
-    "maps": [],
     "panels": [
       {
         "artists": [
@@ -18,7 +17,6 @@
         "y": {"inverted": true, "kind": "continuous", "label": "y", "unit": "mm"}
       }
     ],
-    "tables": [],
     "title": "Camera, 18 December"
   },
   "kind": "figurePackage",

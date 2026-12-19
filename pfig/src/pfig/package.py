@@ -2,8 +2,9 @@
 (doc/pfig-format.md, section 2).
 
 A package holds `spec.json` (the document), `preview.png` (bytes its writer
-drew; pfig never reads or draws one) and each held dataset as
-`datasets/<id>.ssrec`, with the files it names. A zip's files are copied in
+drew; pfig never reads or draws one), each held dataset as
+`datasets/<id>.ssrec`, with the files it names, and each GeoJSON file a
+map's layers draw, `maps/<name>.geojson`. A zip's files are copied in
 by `ss.bundle`, which verifies each copy against the recording's checks,
 under `datasets/<id>/`; a folder's recordings name their files where they
 are. Nothing else may be in a package.
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import json
 import os
 import secrets
 import shutil
@@ -45,6 +47,9 @@ FOLDER_SUFFIX = ".pfigf"
 SPEC = "spec.json"
 PREVIEW = "preview.png"
 DATASETS = "datasets"
+# What a GeoJSON file's top-level object may be (RFC 7946, section 3).
+GEOJSON_TYPES = ("FeatureCollection", "Feature", "Point", "MultiPoint", "LineString", "MultiLineString", "Polygon",
+                 "MultiPolygon", "GeometryCollection")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # A fixed time for every zip entry, so the same package zips to the same bytes.
 _ZIP_TIME = (1980, 1, 1, 0, 0, 0)
@@ -72,7 +77,8 @@ def package_kind(path: str | os.PathLike[str]) -> str:
 @dataclass
 class OpenedPackage:
     """A package as read: its document, its held recordings by id (loaded
-    and checked), and its preview's bytes. Everything drawn from the held
+    and checked), its preview's bytes, and the bytes of each GeoJSON file
+    its map's layers draw, by its path in the package (`maps/<name>.geojson`). Everything drawn from the held
     recordings has been checked against them (`pfig.check`); what is drawn
     from referenced ones is checked by whoever has them:
     `pfig.check(opened.package, {**opened.held, **theirs})`.
@@ -85,6 +91,7 @@ class OpenedPackage:
     package: m.FigurePackage
     held: Mapping[str, ss.RecordingSpec]
     preview_png: bytes
+    map_files: Mapping[str, bytes] = field(default_factory=dict)
     _scratch: tempfile.TemporaryDirectory[str] | None = field(default=None, repr=False)
 
     def close(self) -> None:
@@ -193,15 +200,49 @@ def _read(package_path: Path, root: Path, *, confine: bool | str,
             inside = os.path.relpath(os.path.abspath(file), base)
             if not inside.startswith(".." + os.sep) and inside != "..":
                 allowed.add(PurePosixPath(*Path(inside).parts).as_posix())
+    map_files: dict[str, bytes] = {}
+    for index, layer in enumerate(package.figure.map.layers if package.figure.map is not None else ()):
+        where = f"figure.map.layers[{index}].file"
+        if layer.file not in map_files:
+            if not (root / layer.file).is_file():
+                raise PackageError(where, f"{package_path}: there is no {layer.file}, and the map draws it")
+            map_files[layer.file] = check_geojson((root / layer.file).read_bytes(), f"{package_path}: {layer.file}",
+                                                  where)
+        allowed.add(layer.file)
     for entry in _entries(root):
         if entry not in allowed:
             raise PackageError("", f"{package_path}: {entry!r} is not an entry of a figure package (spec.json, "
-                                   f"preview.png, each held dataset's .ssrec and the files it names)")
+                                   f"preview.png, each held dataset's .ssrec and the files it names, and the "
+                                   f"GeoJSON files the map draws)")
     try:
         _check(package, held, partial=True, validated=True)  # each held recording's id and dataSha256 too
     except (DataError, FormatError) as error:
         raise type(error)(error.path, f"{error.text} (in {package_path})") from None
-    return OpenedPackage(package_path, package, held, preview_png, scratch)
+    return OpenedPackage(package_path, package, held, preview_png, map_files, scratch)
+
+
+def check_geojson(data: Any, what: str, path: str = "") -> bytes:
+    """`data`, the bytes of a GeoJSON file, if they are one: UTF-8 JSON
+    without a byte order mark, NaN or Infinity, whose top-level object's
+    `type` is one of `GEOJSON_TYPES`; PackageError at `path` otherwise."""
+    if not isinstance(data, bytes):
+        raise PackageError(path, f"{what}: a GeoJSON file is given as bytes, not {type(data).__name__}")
+    try:
+        text = data.decode("utf-8")
+        if text.startswith("\ufeff"):
+            raise ValueError("it starts with a byte order mark")
+        obj = json.loads(text, parse_constant=_not_a_number)
+    except ValueError as error:
+        raise PackageError(path, f"{what} is not GeoJSON: {error}") from None
+    kind = obj.get("type") if isinstance(obj, dict) else None
+    if kind not in GEOJSON_TYPES:
+        raise PackageError(path, f"{what} is not GeoJSON: its top-level object's type is one of "
+                                 f"{', '.join(GEOJSON_TYPES)}, not {kind!r}")
+    return data
+
+
+def _not_a_number(name: str) -> Any:
+    raise ValueError(f"{name} is not a JSON number")
 
 
 def _entries(root: Path) -> Iterator[str]:
@@ -217,14 +258,16 @@ def _entries(root: Path) -> Iterator[str]:
 
 
 def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec], *,
-          preview_png: bytes, overwrite: bool = False) -> Path:
+          preview_png: bytes, map_files: Mapping[str, bytes] | None = None, overwrite: bool = False) -> Path:
     """Writes `package` as the figure package `path` (`*.pfig`, a zip;
     `*.pfigf`, a folder); returns `path`.
 
     `recordings` has a recording for each dataset the package lists, by id:
     the held ones are written into the package, the referenced ones are only
     checked against. Everything is checked first (`pfig.check`).
-    `preview_png` is the PNG to hold, drawn by the caller. A zip holds a
+    `preview_png` is the PNG to hold, drawn by the caller. `map_files` has
+    the bytes of each GeoJSON file the map's layers draw, by its `file`
+    (`maps/<name>.geojson`), and nothing else. A zip holds a
     copy of every file the held recordings read, made by `ss.bundle`
     (verified against their checks), except `url` files, which stay remote;
     a folder's recordings name their files where they are."""
@@ -239,16 +282,24 @@ def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Ma
             raise PackageError("", f"{target}: recording {given!r} is given, and the package lists no dataset of "
                                    "that id")
     _check(package, recordings, partial=False, validated=True)  # dumps checked the format
+    map_files = dict(map_files or {})
+    drawn = {layer.file for layer in (package.figure.map.layers if package.figure.map is not None else ())}
+    for name in sorted(drawn | set(map_files)):
+        if name not in map_files:
+            raise PackageError("", f"{target}: the map draws {name}, and map_files does not give it")
+        if name not in drawn:
+            raise PackageError("", f"{target}: map_files gives {name!r}, and no layer of the map draws it")
+        check_geojson(map_files[name], f"{target}: {name}")
     held = [recordings[dataset.id] for dataset in package.datasets if isinstance(dataset, m.HeldDataset)]
     for spec in held:
         if kind == "folder" or not spec.files():  # ss.bundle requires it of the rest
             _require_checked(spec, target)
     with _replacing(target, folder=kind == "folder", overwrite=overwrite) as staged:
         if kind == "folder":
-            _write_folder(staged, target, document, preview_png, held)
+            _write_folder(staged, target, document, preview_png, held, map_files)
         else:
             with tempfile.TemporaryDirectory(prefix="pfig-") as scratch:
-                members: dict[str, Path | bytes] = {SPEC: document, PREVIEW: preview_png}
+                members: dict[str, Path | bytes] = {SPEC: document, PREVIEW: preview_png, **map_files}
                 for spec in held:
                     members.update(_bundled(spec, Path(scratch), target))
                 _write_zip(staged, members)
@@ -263,7 +314,7 @@ def _require_checked(spec: ss.RecordingSpec, target: Path) -> None:
 
 
 def _write_folder(staged: Path, target: Path, document: bytes, preview_png: bytes,
-                  held: list[ss.RecordingSpec]) -> None:
+                  held: list[ss.RecordingSpec], map_files: Mapping[str, bytes]) -> None:
     inside = os.path.abspath(target) + os.sep
     for spec in held:
         for file in spec.files():
@@ -274,6 +325,9 @@ def _write_folder(staged: Path, target: Path, document: bytes, preview_png: byte
         spec.save(staged / dataset_path(spec.id))
     (staged / SPEC).write_bytes(document)
     (staged / PREVIEW).write_bytes(preview_png)
+    for name, data in map_files.items():
+        (staged / name).parent.mkdir(exist_ok=True)
+        (staged / name).write_bytes(data)
 
 
 def _bundled(spec: ss.RecordingSpec, scratch: Path, target: Path) -> dict[str, Path | bytes]:

@@ -5,7 +5,6 @@
   "figure": {
     "forms": [],
     "id": "salinity-against-depth",
-    "maps": [],
     "panels": [
       {
         "artists": [
@@ -18,10 +17,6 @@
         "y": {"kind": "continuous", "label": "Salinity", "scale": "log", "unit": "PSU",
               "limits": {"kind": "number", "lower": 1, "upper": 100}}
       }
-    ],
-    "tables": [
-      {"caption": "The first rows of the measurements.", "columnFormats": [{"column": "salinity", "format": ".2f"}],
-       "columns": ["depth-m", "salinity", "temperature-c"], "data": "depth-measurements", "headerStyle": ["bold"], "rowLimit": 20}
     ],
     "title": "Salinity against depth"
   },

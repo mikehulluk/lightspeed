@@ -7,7 +7,6 @@
     "caption": "Force at the rig, sampled at 1 kHz, with the outside temperature on the same clock.",
     "forms": [],
     "id": "rig-day",
-    "maps": [],
     "panels": [
       {
         "artists": [
@@ -27,7 +26,6 @@
         "y": {"kind": "continuous", "label": "Temperature", "unit": "°C"}
       }
     ],
-    "tables": [],
     "title": "A day at the rig"
   },
   "kind": "figurePackage",

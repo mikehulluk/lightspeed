@@ -70,15 +70,14 @@ def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec],
         spec = found.get(artist.data)
         if spec is not None:
             _Artist(spec, panel, artist, path).check()
-    for index, table in enumerate(package.figure.tables):
-        spec = found.get(table.data)
-        if spec is not None:
-            _table(spec, table, f"figure.tables[{index}]")
-    for index, map_ in enumerate(package.figure.maps):
-        for number, points in enumerate(map_.points):
+    table = package.figure.table
+    if table is not None and table.data in found:
+        _table(found[table.data], table, "figure.table")
+    if package.figure.map is not None:
+        for number, points in enumerate(package.figure.map.points):
             spec = found.get(points.data)
             if spec is not None:
-                _points(spec, points, f"figure.maps[{index}].points[{number}]")
+                _points(spec, points, f"figure.map.points[{number}]")
 
 
 def _column(spec: ss.RecordingSpec, name: str, path: str) -> tuple[ss.Table, ss.Column]:

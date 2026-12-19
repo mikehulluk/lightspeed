@@ -62,9 +62,13 @@ def test_ids_that_follow_the_rule(value):
 # --- the figure -------------------------------------------------------------------------------
 
 
-def test_a_figure_draws_something():
-    bad(package(), "figure.panels", "at least one panel, table or map")
-    good(package(tables=[pfig.Table(data=D)], datasets=HELD))
+def test_a_figure_is_panels_a_table_or_a_map():
+    bad(package(), "figure", "panels (one or more), a table or a map, and has none of them")
+    good(package(table=pfig.Table(data=D), datasets=HELD))
+    good(package(map=pfig.Map(points=[pfig.MapPoints(data=D, longitude="lon", latitude="lat")]), datasets=HELD))
+    bad(package(panel(), table=pfig.Table(data=D), datasets=HELD), "figure", "not panels and table")
+    bad(package(table=pfig.Table(data=D), map=pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/a.geojson")]),
+                datasets=HELD), "figure", "not table and map")
 
 
 def test_a_title_is_not_empty():
@@ -414,20 +418,26 @@ def test_visible_when_on_an_integer_parameter():
     (pfig.Table(data=D, cell_styles=[pfig.CellStyle(styles=["bold"], row=-1)]), "cellStyles[0].row", "0 or more"),
 ])
 def test_table_rules(table, path, said):
-    bad(package(tables=[table], datasets=HELD), f"figure.tables[0].{path}", said)
+    bad(package(table=table, datasets=HELD), f"figure.table.{path}", said)
 
 
 def test_a_table_that_follows_the_rules():
-    good(package(tables=[pfig.Table(
+    good(package(table=pfig.Table(
         data=D, title="T", columns=["a", "b"], row_limit=5, header_style=["bold", "italic"],
         column_formats=[pfig.ColumnFormat(column="a", format=".2f", alignment="center", width=pfig.Auto()),
                         pfig.ColumnFormat(column="b", width=pfig.Millimetres(value=12))],
-        cell_styles=[pfig.CellStyle(styles=["italic"], row=0), pfig.CellStyle(styles=["bold"], column=1)])],
+        cell_styles=[pfig.CellStyle(styles=["italic"], row=0), pfig.CellStyle(styles=["bold"], column=1)]),
         datasets=HELD))
 
 
 @pytest.mark.parametrize("map_, path, said", [
-    (pfig.Map(points=[]), "points", "not empty"),
+    (pfig.Map(), "points", "at least one layer or set of points"),
+    (pfig.Map(layers=[pfig.GeoJsonLayer(file="coast.geojson")]), "layers[0].file", "maps/<name>.geojson"),
+    (pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/.geojson")]), "layers[0].file", "maps/<name>.geojson"),
+    (pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/a/b.geojson")]), "layers[0].file", "maps/<name>.geojson"),
+    (pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/a.json")]), "layers[0].file", "maps/<name>.geojson"),
+    (pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/a.geojson", fill="C0")]), "layers[0].fill", "a colour"),
+    (pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/a.geojson", alpha=2)]), "layers[0].alpha", "within 0..1"),
     (pfig.Map(points=[pfig.MapPoints(data="x", longitude="lon", latitude="lat")]), "points[0].data", "not one of"),
     (pfig.Map(points=[pfig.MapPoints(data=D, longitude="lon", latitude="lat")],
               limits=pfig.MapLimits(longitude_lower=1, longitude_upper=0, latitude_lower=0, latitude_upper=1)),
@@ -437,14 +447,18 @@ def test_a_table_that_follows_the_rules():
      "limits.latitudeLower", "greater than latitudeUpper"),
 ])
 def test_map_rules(map_, path, said):
-    bad(package(maps=[map_], datasets=HELD), f"figure.maps[0].{path}", said)
+    bad(package(map=map_, datasets=HELD), f"figure.map.{path}", said)
 
 
-def test_a_map_layer_is_not_in_the_format():
-    doc = document("03-scatter.spec.json")
-    doc["figure"]["maps"] = [{"points": [{"data": "depth-measurements", "longitude": "lon", "latitude": "lat"}],
-                              "layers": [{"path": "coast.geojson"}]}]
-    refused(doc, "figure.maps[0].layers", "is not a field")
+def test_a_map_of_layers_alone_follows_the_rules():
+    good(package(map=pfig.Map(layers=[pfig.GeoJsonLayer(file="maps/coast-2.geojson", label="Coast", fill="#eeeeee",
+                                                        stroke="grey", alpha=0.75)])))
+
+
+def test_a_map_layer_is_of_kind_geojson():
+    doc = document("07-map.spec.json")
+    doc["figure"]["map"]["layers"][0]["kind"] = "tiles"
+    refused(doc, "figure.map.layers[0].kind", "'tiles' is not one of 'geoJson'")
 
 
 # --- views ---------------------------------------------------------------------------------------

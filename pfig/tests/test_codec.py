@@ -194,7 +194,7 @@ def test_only_fields_that_were_set_are_written():
         "pfig": 3, "kind": "figurePackage", "datasets": [], "parameters": [],
         "figure": {"id": "f", "title": "T", "panels": [{"id": "p", "x": {"kind": "continuous"},
                                                        "y": {"kind": "continuous"}, "artists": []}],
-                   "tables": [], "maps": [], "forms": []},
+                   "forms": []},
         "views": [{"id": "f", "actions": []}]}
 
 

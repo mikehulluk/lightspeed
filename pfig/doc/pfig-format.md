@@ -69,9 +69,11 @@ two hold the same entries:
 | `preview.png` | yes | a PNG of the figure as its writer's renderer drew it, to look at without a renderer. Bytes the writer gives: `pfig` neither draws nor reads one (it checks only that they start as a PNG). Never read by a renderer and never carried into a project |
 | `datasets/<id>.ssrec` | one per held dataset | a seriessource recording (section 4) |
 | the files those `.ssrec`s name | as named | paths relative to the `.ssrec`. In a zip, copies under `datasets/<id>/`, made by `ss.bundle` and verified against the recording's checks when written. In a folder, wherever they are (a file outside the folder only for an array with block checks) |
+| `maps/<name>.geojson` | one per file the map's layers name (10) | a GeoJSON file (RFC 7946): UTF-8 JSON, no byte order mark, no NaN or Infinity, its top-level object's `type` one of `FeatureCollection`, `Feature`, `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, `GeometryCollection`. Checked when written and when read; `pfig.write` takes their bytes (`map_files={"maps/coast.geojson": b"..."}`) and `pfig.open` gives them (`opened.map_files`) |
 
 Any other entry is refused, as is a held dataset with no `.ssrec`, an
-`.ssrec` the document does not list, and a member path that is absolute,
+`.ssrec` the document does not list, a GeoJSON file the map names that is
+not there (or one given to `pfig.write` that it does not name), and a member path that is absolute,
 holds `\`, `:`, an empty part, `.` or `..`.
 
 - **Reading.** A zip is never read in place: it is extracted whole into a
@@ -159,7 +161,7 @@ type, unit or file.
 ```json
 {"id": "populations", "title": "Populations over time", "caption": "…",
  "size": {"width": {"kind": "percent", "value": 80}, "aspect": 0.5},
- "panels": [...], "tables": [], "maps": [], "forms": []}
+ "panels": [...], "forms": []}
 ```
 
 | Field | Type | Default | Rule |
@@ -168,12 +170,15 @@ type, unit or file.
 | `title` | text | required | non-empty |
 | `caption` | text | none | |
 | `size` | `{"width"?, "aspect"?}` | the column's width; aspect from the stacked panels | `width` is `{"kind": "mm", "value": > 0}` or `{"kind": "percent", "value": 0 < v ≤ 100}`; `aspect` (height / width) > 0 |
-| `panels` | list of panels (6) | required, may be empty | |
-| `tables` | list of tables (9) | required, may be empty | |
-| `maps` | list of maps (10) | required, may be empty | |
+| `panels` | list of panels (6) | none | one or more |
+| `table` | a table (9) | none | |
+| `map` | a map (10) | none | |
 | `forms` | list of forms (11) | required, may be empty | |
 
-At least one of `panels`, `tables` and `maps` is non-empty.
+A figure is exactly one thing: `panels` (one or more), one `table`, or one
+`map`. A figure with none of them, or with two (panels and a table, a
+table and a map...), is refused: a report shows a table or a map as a
+figure of its own.
 
 ## 6. Panels
 
@@ -396,7 +401,8 @@ Marks in data coordinates that do not change the axes' limits.
 | `rect` | `xRange`, `yRange`, `label`?, `color`? (default `#f3d36b`), `alpha`? (default 0.35) | a shaded box; neither range may have equal bounds |
 | `arrow` | `start`, `end` (each `[x, y]`, numbers), `label`?, `color`?, `labelAt`? (`"start"` default, `"middle"`), `labelOffset`? (`[dx, dy]` points, default `[8, 8]`) | an arrow; `start` equal to `end` is a labelled point. Only on a panel whose x and y are both continuous |
 
-Span and arrow `color` defaults to `#1f5f73`; `alpha` is 0..1; `lineWidth` > 0.
+Span and arrow `color` defaults to `#1f5f73`; `alpha` is 0..1; a span's
+`lineWidth` is > 0 and defaults to 1.5, as a line's.
 
 ## 9. Tables
 
@@ -415,16 +421,28 @@ A table shows a dataset's columns as rows of text.
 
 ## 10. Maps
 
-A map draws points of a dataset over a longitude/latitude extent.
+A map draws GeoJSON layers, and points of datasets over them, over a
+longitude/latitude extent.
 
 | Field | Type | Default | Rule |
 |---|---|---|---|
 | `title`, `caption` | text | none | |
-| `limits` | `{"longitudeLower", "longitudeUpper", "latitudeLower", "latitudeUpper"}` | from the points | lower ≤ upper |
-| `points` | list of `{"data", "longitude", "latitude", "label"?, "colorBy"?, "sizeBy"?}` | required | columns of one table, as artists' (8.1); longitude, latitude and sizeBy numbers |
+| `limits` | `{"longitudeLower", "longitudeUpper", "latitudeLower", "latitudeUpper"}` | from the points and layers | lower ≤ upper |
+| `layers` | list of layers | none | drawn in order, under the points |
+| `points` | list of `{"data", "longitude", "latitude", "label"?, "colorBy"?, "sizeBy"?}` | none | columns of one table, as artists' (8.1); longitude, latitude and sizeBy numbers |
 
-`points` holds at least one entry. GeoJSON layers are not in this format:
-a package cannot carry their files yet. See decision 9.
+A map has at least one layer or one set of points. A layer is of one kind:
+
+| Kind | Fields | Rule |
+|---|---|---|
+| `geoJson` | `file`, `label`?, `fill`? (default `#eeeeee`), `stroke`? (default `#888888`), `alpha`? (default 0.75) | `file` is `maps/<name>.geojson`, the name a letter or digit, then letters, digits, `.`, `_` or `-`: a GeoJSON file the package holds (section 2). `fill` and `stroke` are colours, `alpha` 0..1 (of the fill). `label` names the layer in a legend |
+
+```json
+{"layers": [{"kind": "geoJson", "file": "maps/countries.geojson", "label": "Countries",
+             "fill": "#eeeeee", "stroke": "#8a8a8a", "alpha": 0.85}],
+ "points": [{"data": "wiki-places", "longitude": "longitude", "latitude": "latitude", "colorBy": "country"}],
+ "limits": {"longitudeLower": -6, "longitudeUpper": 2, "latitudeLower": 49, "latitudeUpper": 57.5}}
+```
 
 ## 11. Parameters, forms and `visibleWhen`
 
@@ -575,7 +593,7 @@ and a view action is `{"type": "AxesAction", "fields": {"expression":
 | `TextControlParameterMatch {control_parameter, value}`, discrete only | `{"parameter", "equals"}`, discrete or integer |
 | `DropdownCtrlSpec` / `SliderCtrlSpec`, identical once rendered (the app picks the widget from the parameter) | `dropdown` / `slider`, each checked against the parameter's kind |
 | `frame` on forms, tables and maps (never read) | gone; panels keep it |
-| `table_views` (`TableViewSpec`), `map_specs` (`MapSpec`), `forms` (`FormSpec`) | `tables`, `maps`, `forms` |
+| `table_views` (`TableViewSpec`), `map_specs` (`MapSpec`), `forms` (`FormSpec`) | `table`, `map` (one, as the whole figure), `forms` |
 | table `Alignment` `"Left"`…, `FontStyle` `"Bold"`, `ColumnWidth` `"auto"` / `{"widthMm"}` / `{"widthShare"}` | `"left"`, `"bold"`, `{"kind": "auto" \| "mm" \| "share"}` |
 | `ImageWidth {millimetres_value, percent_value}` | `{"kind": "mm" \| "percent", "value"}` |
 | any colour matplotlib accepts (`is_color_like`), e.g. `"C0"` | seriessource's rule: hex or CSS name |
@@ -608,7 +626,9 @@ numbered as there.
 7. **`visibleWhen` on integer parameters**, so a slider steps through
    artists (example 04).
 8. **Arrows only between continuous axes.**
-9. **Maps stay, without GeoJSON layers**, which a package cannot carry.
+9. **Maps stay, with GeoJSON layers** (2026-12-19; at first without, as
+   a package could not carry their files): a layer names a
+   `maps/<name>.geojson` the package holds.
 10. **No transposed image**: columns across, rows up (8.3).
 11. **`ss.axis_kind`** (seriessource) tells what a table's x or an image
     axis is drawn on: the format needs no lightspeed.
@@ -654,7 +674,7 @@ wrong. Each is a test.
    it. Its colour bar may be shown.
 8. **Lists that would be ambiguous are refused**: a column formatted twice,
    a header or cell style twice, a table's column twice, a map with no
-   points, a form with no controls. A `format` is checked by formatting
+   layer and no points, a form with no controls. A `format` is checked by formatting
    `0.0` with it, as limelight did.
 9. **JSON**: a key given twice, a byte order mark, text that is not UTF-8,
    `NaN` and `Infinity`, a number too large for a float, and an integer
@@ -676,3 +696,14 @@ wrong. Each is a test.
     (`decorations`, `headerStyle`, `cellStyles`, `columnFormats`) is
     written only when it holds something, a required one always. numpy
     integers are refused (not JSON integers); numpy floats are floats.
+14. **A figure is one thing** (owner, 2026-12-19): one or more `panels`,
+    one `table`, or one `map`, never two of them; `table` and `map` are
+    single objects, not lists. A report that shows a table beside a plot
+    makes two figures.
+15. **A map's GeoJSON layers** (owner, 2026-12-19): `layers` of kind
+    `geoJson`, each naming a `maps/<name>.geojson` the package holds, with
+    limelight's `fill`, `stroke` and `alpha` and their defaults. A map may
+    be layers alone. A GeoJSON file is checked as JSON whose top-level
+    `type` is GeoJSON's; its geometry is not checked further, and `null`
+    (which GeoJSON uses) is allowed in it.
+16. **Line widths** default to 1.5 points for lines and spans alike.

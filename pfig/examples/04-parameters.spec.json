@@ -8,7 +8,6 @@
        "title": "Controls"}
     ],
     "id": "regional-temperature",
-    "maps": [],
     "panels": [
       {
         "artists": [
@@ -22,7 +21,6 @@
         "y": {"kind": "continuous", "label": "Mean temperature", "unit": "°C"}
       }
     ],
-    "tables": [],
     "title": "Temperature by region"
   },
   "kind": "figurePackage",
