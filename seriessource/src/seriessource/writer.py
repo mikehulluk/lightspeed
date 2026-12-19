@@ -34,7 +34,7 @@ from .helpers import _default_id
 from .images import Image, ImageAxis
 from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, check_id
 from .ranges import NUMBER_TYPES, SECONDS, Range, RangeX, parse_duration, resolve_range
-from .values import as_input, missing_of, normal
+from .values import as_input, normal
 
 _TEMPORARY = ".seriessource-tmp"
 HDF5_EXTENSIONS = (".h5", ".hdf5")

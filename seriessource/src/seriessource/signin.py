@@ -813,10 +813,3 @@ def store() -> TokenStore:
         if _store is None:
             _store = TokenStore()
         return _store
-
-
-def set_store(new: TokenStore | None) -> None:
-    """Replaces the process's token store (None: a new one when next asked)."""
-    global _store
-    with _store_lock:
-        _store = new

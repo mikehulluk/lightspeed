@@ -322,13 +322,3 @@ def _strings(values: np.ndarray, dtype: str, nullable: bool, column: str, where:
     _refuse_missing(missing, nullable, where, column)
     return out
 
-
-def missing_of(values: np.ndarray) -> np.ndarray:
-    """Where a normal-form array has no value."""
-    if values.dtype.kind == "f":
-        return np.isnan(values)
-    if values.dtype.kind == "M":
-        return np.isnat(values)
-    if values.dtype.kind == "O":
-        return np.array([value is None for value in values.tolist()], dtype=bool)
-    return np.zeros(len(values), dtype=bool)

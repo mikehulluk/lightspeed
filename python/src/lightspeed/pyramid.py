@@ -132,12 +132,9 @@ class LevelZeroBuilder:
         self._carry_y: np.ndarray | None = None
         self._carry_x: np.ndarray | None = None
         self._carry_bits: np.ndarray | None = None
-        self._total_samples = 0
 
     def feed(self, y_block: np.ndarray, x_block: np.ndarray | None, bits: np.ndarray) -> None:
         """Take the next samples, their coordinates (irregular) and their missing-kind bits."""
-        self._total_samples += y_block.shape[0]
-
         if self._carry_y is not None:
             y_block = np.concatenate([self._carry_y, y_block])
             bits = np.concatenate([self._carry_bits, bits])

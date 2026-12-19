@@ -258,11 +258,6 @@ _OBJECT_RULES: dict[type, Any] = {
 # --- between objects ------------------------------------------------------------------------
 
 
-def axis_kind(axis: m.Axis) -> str:
-    """"continuous", "time" or "discrete"."""
-    return axis.KIND  # type: ignore[return-value]
-
-
 def _share_key(axis: m.Axis) -> tuple[Any, ...]:
     """What every axis of one share group has the same: its kind, its kind's
     own fields, and which way it runs (axes panned together run one way)."""
@@ -334,7 +329,7 @@ class _Document:
                                              "unit, scale, calendar, categories and inverted must be equal)")
 
     def _panel(self, panel: m.Panel, path: str) -> None:
-        x, y = axis_kind(panel.x), axis_kind(panel.y)
+        x, y = panel.x.KIND, panel.y.KIND
         for name, axis in (("x", panel.x), ("y", panel.y)):
             self._limits(axis, axis.limits if not isinstance(axis, m.DiscreteAxis) else None, join(path, f"{name}.limits"))
         for index, artist in enumerate(panel.artists):
