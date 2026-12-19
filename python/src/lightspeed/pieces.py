@@ -10,21 +10,21 @@ A `PiecewiseView` follows all the pieces of a plot together and gives one
 next `joins_previous`, so they are drawn as one line or band however many
 there are::
 
-    pyramid, source, _ = pyramid_in_memory(values)
+    piece = SeriesPiece.in_memory(values, dx=0.001)
     view = PiecewiseView([
-        SeriesPiece(pyramid, source, rows=(0, 5000), x0=0.0, dx=0.001),
-        SeriesPiece(pyramid, source, rows=(90000, 95000), x0=60.0, dx=0.001),
+        dataclasses.replace(piece, rows=(0, 5000)),
+        dataclasses.replace(piece, rows=(90000, 95000), x0=60.0),
     ])
     frame = view.frame(0.0, 70.0, width_px=800)
 
-Samples at uneven x are a pyramid built with x, `pyramid_in_memory(values,
+Samples at uneven x are a pyramid built with x, `SeriesPiece.in_memory(values,
 x=x)`, whose pieces read each row's place from its `x_source`.
 """
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,7 +37,7 @@ from .pyramid import Pyramid, build_levels
 from .query import QueryResult, empty_result, query, summarise_rows
 from .status import SKIP, _StatusMap, kind_bits, masked_values, sample_kinds
 from .timing import TimingProbeLike
-from .view import DEFAULT_TARGET_BUCKETS, Frame
+from .view import DEFAULT_MISSING_STYLES, DEFAULT_TARGET_BUCKETS, MISSING_MARK_COLOR, Frame, MissingStyle
 
 
 class MemoryArraySource:
@@ -63,16 +63,8 @@ def read_samples(source: Any, status: Any, status_map: _StatusMap | None, start:
     return masked_values(y, kinds), kind_bits(kinds), kinds != SKIP
 
 
-def pyramid_in_memory(values: np.ndarray, x: np.ndarray | None = None
-                      ) -> tuple[Pyramid, MemoryArraySource, MemoryArraySource | None]:
-    """The (pyramid, source, x_source) of an array held in memory, the first
-    three fields of a `SeriesPiece` (`SeriesPiece(*pyramid_in_memory(values),
-    x0=..., dx=...)`). Writes no file.
-
-    With `x` (as long as `values`, never decreasing, no NaN), the pyramid is
-    built with x and `x_source` reads it: a piece then places row `k` at `x0
-    + x[k] * dx`. Without, `x_source` is None and row `k` of a piece goes
-    at `x0 + (k - first row) * dx`."""
+def _in_memory(values: np.ndarray, x: np.ndarray | None
+               ) -> tuple[Pyramid, MemoryArraySource, MemoryArraySource | None]:
     source = MemoryArraySource(values)
     x_source = None
     if x is not None:
@@ -87,7 +79,7 @@ def pyramid_in_memory(values: np.ndarray, x: np.ndarray | None = None
         return samples, None if x_source is None else x_source.read(start, stop), bits
 
     chunk = constants._CHUNK_SIZE
-    levels = build_levels(read, source.length, chunk, irregular=x_source is not None, where="pyramid_in_memory")
+    levels = build_levels(read, source.length, chunk, irregular=x_source is not None, where="SeriesPiece.in_memory")
     return Pyramid.of(levels, source.length, chunk), source, x_source
 
 
@@ -110,11 +102,20 @@ class SeriesPiece:
       `x0 + coordinate * dx`.
 
     With `zone` (an IANA name), that place is a local date (days since
-    1970-01-01) and is drawn at the UTC moment its day begins there.
+    1970-01-01) and is drawn at the UTC moment its day begins there. A
+    recording's datetime x is stored as int64 nanoseconds since 1970-01-01
+    UTC, which a piece places on an axis of days with
+    `dx = 1 / 86_400e9`.
 
-    `status` reads each row's status code, and `status_map` says what each
-    means; without them a NaN is the only missing sample. `joins_previous`
-    draws the piece joined to the piece before it, rather than after a break.
+    `status` reads each row's status code, and `status_codes` (a spec's
+    `ss.StatusCode`s) says what each means; without them a NaN is the only
+    missing sample. `joins_previous` draws the piece joined to the piece
+    before it, rather than after a break. `part` is the number of the part
+    it is, for a piece of a recording (`part_pieces`); else None.
+
+    `SeriesPiece.in_memory(values)` makes one of an array in memory; the
+    other fields are changed with `dataclasses.replace`, which keeps the
+    pyramid.
     """
 
     pyramid: Pyramid
@@ -124,11 +125,29 @@ class SeriesPiece:
     x0: float = 0.0
     dx: float = 1.0
     status: Any = field(default=None, repr=False)
-    status_map: _StatusMap | None = None
+    status_codes: tuple[Any, ...] | None = None
     zone: str | None = None
     joins_previous: bool = False
+    part: int | None = None
+
+    @classmethod
+    def in_memory(cls, values: np.ndarray, *, x: np.ndarray | None = None, **fields: Any) -> "SeriesPiece":
+        """A piece of an array held in memory, its pyramid built now; writes
+        no file. `fields` are the other fields (`x0`, `dx`, `rows`, ...).
+
+        With `x` (as long as `values`, never decreasing, no NaN), the pyramid
+        is built with x: row `k` goes at `x0 + x[k] * dx`. Without, row `k`
+        goes at `x0 + (k - first row) * dx`."""
+        pyramid, source, x_source = _in_memory(np.asarray(values), None if x is None else np.asarray(x))
+        return cls(pyramid, source, x_source, **fields)
+
+    @functools.cached_property
+    def _status_map(self) -> _StatusMap | None:
+        return None if self.status_codes is None else _StatusMap.of(self.status_codes)
 
     def __post_init__(self) -> None:
+        if self.status_codes is not None:
+            object.__setattr__(self, "status_codes", tuple(self.status_codes))
         length = self.pyramid.source_length
         if self.rows is None:
             object.__setattr__(self, "rows", (0, length))
@@ -144,8 +163,8 @@ class SeriesPiece:
             raise InvalidSeriesError("a piece with an x_source needs a pyramid built with x")
         if not self.dx > 0:
             raise InvalidSeriesError(f"dx must be positive, got {self.dx}")
-        if (self.status is None) != (self.status_map is None):
-            raise InvalidSeriesError("a status source and a status map come together")
+        if (self.status is None) != (self.status_codes is None):
+            raise InvalidSeriesError("a status source and status codes come together")
 
     @property
     def whole(self) -> bool:
@@ -186,7 +205,7 @@ class SeriesPiece:
 
     def read_samples(self, start: int, stop: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(values as float64, NaN where not valid; missing-kind bits; not skipped) of some rows."""
-        return read_samples(self.source, self.status, self.status_map, start, stop)
+        return read_samples(self.source, self.status, self._status_map, start, stop)
 
     def read_coords(self, start: int, stop: int) -> np.ndarray | None:
         """The rows' coordinates, over a pyramid built with x; else None."""
@@ -239,12 +258,23 @@ class PiecewiseView:
     neighbouring points further apart than it. A piece too narrow for a
     bucket of its own is widened to one, so that it can be seen.
     `target_buckets` caps the buckets across a view.
+
+    `closes` are called, once each, by `close()` (or the end of a `with`),
+    for what the pieces read from: `part_pieces`' `close`, say. After that
+    it frames nothing. Pieces with status codes all have the same ones.
     """
 
     def __init__(self, pieces: Sequence[SeriesPiece], *, target_buckets: int | None = None,
-                 timing: TimingProbeLike | None = None, gap_over: float | None = None) -> None:
+                 timing: TimingProbeLike | None = None, gap_over: float | None = None,
+                 closes: Sequence[Callable[[], None]] = ()) -> None:
         check_target_buckets(target_buckets)
         self.pieces = list(pieces)
+        self.closed = False
+        self._closes = list(closes)
+        codes = {piece.status_codes for piece in self.pieces if piece.status_codes is not None}
+        if len(codes) > 1:
+            raise InvalidSeriesError("the pieces have different status codes: a view draws pieces with one set")
+        self.status_codes: tuple[Any, ...] | None = codes.pop() if codes else None
         self.target_buckets = target_buckets
         self.timing = timing
         self.gap_over = gap_over
@@ -270,6 +300,8 @@ class PiecewiseView:
     def frame(self, x_start: float, x_end: float, width_px: float | None = None, *, force: bool = False) -> Frame | None:
         """What to draw from `x_start` to `x_end`, or None if that was drawn last (unless `force`).
         The two may come in either order (an inverted axis)."""
+        if self.closed:
+            raise ValueError("this view is closed")
         x_start, x_end = sorted((x_start, x_end))
         buckets = self.buckets_for(width_px)
         drawn = (x_start, x_end, buckets)
@@ -280,6 +312,39 @@ class PiecewiseView:
         results = [(int(index), self._query(int(index), x_start, x_end, bucket_width)) for index in visible]
         self._drawn = drawn
         return Frame.of(_joined(self.pieces, [(i, r) for i, r in results if len(r.x)], bucket_width, self.gap_over))
+
+    def missing_styles(self, overrides: dict[int, MissingStyle] | None = None) -> dict[int, MissingStyle]:
+        """How each kind of missing row is drawn, by kind (mask bit): a NaN as
+        `DEFAULT_MISSING_STYLES` has it, and each absent status code with its
+        label, marker (default a cross) and colour (default red), unless
+        `overrides`, keyed by status code, says otherwise."""
+        styles = dict(DEFAULT_MISSING_STYLES)
+        overrides = dict(overrides or {})
+        status_map = None if self.status_codes is None else _StatusMap.of(self.status_codes)
+        for code in self.status_codes or ():
+            if code.meaning != "absent":
+                continue
+            styles[status_map.kind_of(code.code)] = overrides.pop(code.code, None) or MissingStyle(
+                label=code.label, marker=code.marker or "cross", color=code.color or MISSING_MARK_COLOR)
+        if overrides:
+            raise ValueError(f"missing_styles names status codes {sorted(overrides)}, which the series does "
+                             "not list as absent")
+        return styles
+
+    def close(self) -> None:
+        """Calls each of `closes`, once; it frames nothing more."""
+        if self.closed:
+            return
+        self.closed = True
+        closes, self._closes = self._closes, []
+        for close in closes:
+            close()
+
+    def __enter__(self) -> "PiecewiseView":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     def _query(self, index: int, x_start: float, x_end: float, bucket_width: float) -> QueryResult:
         piece = self.pieces[index]

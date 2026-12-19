@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Callable
+from collections.abc import Callable, Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 import numpy as np
@@ -32,7 +33,6 @@ from .pieces import PiecewiseView, SeriesPiece, check_target_buckets, read_sampl
 from .pyramid import Pyramid
 from .status import _StatusMap
 from .timing import TimingProbeLike
-from .view import DEFAULT_MISSING_STYLES, MISSING_MARK_COLOR, Frame, MissingStyle
 
 # The column types lightspeed draws; a category is drawn as its codes.
 Y_TYPES = ("double", "integer", "natural", "boolean", "category")
@@ -110,10 +110,144 @@ def _check_types(table: ss.Table, column: str) -> None:
 # --- the view ---------------------------------------------------------------------
 
 
+def part_pieces(
+    spec: ss.RecordingSpec,
+    column: str | None = None,
+    *,
+    parts: Sequence[int] | None = None,
+    cache_folder: str | os.PathLike[str] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> tuple[dict[int, SeriesPiece], Callable[[], None]]:
+    """({part number: SeriesPiece}, close): a piece for each of `parts` (all,
+    left out) of a column of a recording, with rows; a part with none has no
+    piece. Each piece's `part` is its number.
+
+    Builds the pyramid of each of those parts that has none yet, and opens
+    every array they read (so a file missing or too short raises here); a
+    build's errors are raised here too. `progress(done, total)` counts the
+    rows of the parts being built. `close()` closes their files: hand it to
+    a `PiecewiseView` (`closes=[close]`), or call it when done.
+
+    `column` may be left out when the spec has one column that is not an x
+    column. A part number not in the column's table is a ValueError.
+    """
+    if not isinstance(spec, ss.RecordingSpec):
+        raise TypeError(f"lightspeed plots a seriessource RecordingSpec, not {type(spec).__name__}")
+    column = choose_column(spec, column)
+    table = spec.table_of(column)
+    _check_types(table, column)
+    wanted = None
+    if parts is not None:
+        wanted = set(parts)
+        bad = sorted(number for number in wanted if not (isinstance(number, int) and 0 <= number < len(table.parts)))
+        if bad:
+            raise ValueError(f"table {table.name!r} has parts 0 to {len(table.parts) - 1}, not {bad}")
+    pyramids: list[Pyramid] = []
+    recording = spec.open()
+
+    def close() -> None:
+        for pyramid in pyramids:
+            pyramid.close()
+        pyramids.clear()
+        recording.close()
+
+    try:
+        pieces = _open(spec, table, column, recording, wanted, resolve_cache_folder(cache_folder), progress, pyramids)
+    except BaseException:
+        close()
+        raise
+    return pieces, close
+
+
+def _open(spec: ss.RecordingSpec, table: ss.Table, column: str, recording: ss.Recording, wanted: set[int] | None,
+          cache_folder: Path, progress: Callable[[int, int], None] | None,
+          opened: list[Pyramid]) -> dict[int, SeriesPiece]:
+    status_map = _status_map(spec)
+    found = []  # (part reader, key, sources) for each part with rows
+    for part in recording.tables[table.name].parts():
+        if wanted is None or part.number in wanted:
+            key, obj = _key(table, part.number, column, status_map)
+            found.append((part, key, _sources(table, column, part, obj)))
+
+    pyramids: dict[str, Pyramid | None] = {}
+    for _, key, _ in found:
+        if key not in pyramids:
+            pyramids[key] = open_pyramid(cache_folder, key)
+            if pyramids[key] is not None:
+                opened.append(pyramids[key])
+    to_build = {key: (part, sources) for part, key, sources in found if pyramids[key] is None}
+    total = sum(part.row_count for part, _ in to_build.values())
+    done = 0
+
+    def counted(rows: int) -> None:
+        nonlocal done
+        done += rows
+        progress(done, total)
+
+    for key, (part, (y, x, status)) in to_build.items():
+        part_map = status_map if status is not None else None
+
+        def read(start: int, stop: int, y: Any = y, x: Any = x, status: Any = status,
+                 status_map: Any = part_map) -> Any:
+            values, bits, _ = read_samples(y, status, status_map, start, stop)
+            return values, x.read(start, stop) if x is not None else None, bits
+
+        hints = (_file_text(table.parts[part.number].arrays[column]),
+                 f"table {table.name!r}, part {part.number}, column {column!r}")
+        pyramids[key] = get_or_build(cache_folder, key, read, length=part.row_count,
+                                     chunk_size=constants._CHUNK_SIZE, dtype=y.dtype,
+                                     x_dtype=x.dtype if x is not None else None, hints=hints,
+                                     progress=counted if progress is not None else None)
+        opened.append(pyramids[key])
+    if to_build:
+        keep_within_limit(cache_folder, {pyramid.path for pyramid in opened})
+
+    pieces = {}
+    for part, key, (y, x, status) in found:
+        x0, dx, zone = axis.placement(part)
+        pieces[part.number] = SeriesPiece(
+            pyramids[key], y, x0=x0, dx=dx, x_source=x, status=status,
+            status_codes=spec.status_codes if status is not None else None, zone=zone,
+            joins_previous=part.joins_previous, part=part.number)
+    return pieces
+
+
+def _sources(table: ss.Table, column: str, part: ss.PartReader, key: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """The part's y, x and status readers, opened, each checked to have
+    the identity its key was made from."""
+    spec_part = table.parts[part.number]
+    where = f"table {table.name!r}, part {part.number}"
+
+    def opened(source: Any, array: ss.ArraySpec, identity: str, name: str) -> Any:
+        if source.identity() != identity:
+            raise ss.SourceChangedError(f"{where}, {name}: {_file_text(array)} changed while it was being "
+                                        "opened: plot it again")
+        return source
+
+    y = part.arrays[column]
+    if y.dtype == np.dtype(object):
+        raise ValueError(f"column {column!r} is text in its file; a category column is drawn as its codes, "
+                         "so give it categories")
+    y = opened(y, spec_part.arrays[column], key["y"], repr(column))
+    x = None
+    if key["xFrom"] is not None:
+        source = part.x
+        if not isinstance(source, ss.RangeSource):
+            source = opened(source, spec_part.arrays[table.x], key["x"], repr(table.x))
+        x = _StoredX(part, source)
+    status = None
+    if column in (spec_part.status or {}):
+        status = opened(part.status[column], spec_part.status[column], key["status"], f"status of {column!r}")
+    return y, x, status
+
+
+# --- the view ---------------------------------------------------------------------
+
+
 class RecordingView(PiecewiseView):
     """One column of a recording, followed through the views a plot shows
-    of it; no plotting library needed. A `PiecewiseView` of a piece per
-    part.
+    of it; no plotting library needed. A `PiecewiseView` of every piece of
+    `part_pieces(spec, column)`, which it closes.
 
     Opening it builds the pyramid of each part that has none yet, and opens
     every array it reads (so a file missing or too short raises here); a
@@ -136,144 +270,17 @@ class RecordingView(PiecewiseView):
         progress: Callable[[int, int], None] | None = None,
         timing: TimingProbeLike | None = None,
     ) -> None:
-        if not isinstance(spec, ss.RecordingSpec):
-            raise TypeError(f"lightspeed plots a seriessource RecordingSpec, not {type(spec).__name__}")
         check_target_buckets(target_buckets)
+        pieces, close = part_pieces(spec, column, cache_folder=cache_folder, progress=progress)
         self.spec = spec
         self.column = choose_column(spec, column)
         self.table = spec.table_of(self.column)
-        _check_types(self.table, self.column)
         self.axis_kind = ss.axis_kind(self.table)
-        self.status_map = _status_map(spec)
-        self.closed = False
-        self._pyramids: list[Pyramid] = []
-        self._recording = spec.open()
-        try:
-            pieces = self._open(resolve_cache_folder(cache_folder), progress)
-        except BaseException:
-            self.close()
-            raise
-        super().__init__(pieces, target_buckets=target_buckets, timing=timing, gap_over=axis.gap_over(self.table))
-
-    def _open(self, cache_folder: Path, progress: Callable[[int, int], None] | None) -> list[SeriesPiece]:
-        table, column = self.table, self.column
-        found = []  # (part reader, key, sources) for each part with rows
-        for part in self._recording.tables[table.name].parts():
-            key, obj = _key(table, part.number, column, self.status_map)
-            found.append((part, key, self._sources(part, obj)))
-
-        pyramids: dict[str, Pyramid | None] = {}
-        for _, key, _ in found:
-            if key not in pyramids:
-                pyramids[key] = open_pyramid(cache_folder, key)
-        to_build = {key: (part, sources) for part, key, sources in found if pyramids[key] is None}
-        total = sum(part.row_count for part, _ in to_build.values())
-        done = 0
-
-        def counted(rows: int) -> None:
-            nonlocal done
-            done += rows
-            progress(done, total)
-
-        for key, (part, (y, x, status)) in to_build.items():
-            status_map = self.status_map if status is not None else None
-
-            def read(start: int, stop: int, y: Any = y, x: Any = x, status: Any = status,
-                     status_map: Any = status_map) -> Any:
-                values, bits, _ = read_samples(y, status, status_map, start, stop)
-                return values, x.read(start, stop) if x is not None else None, bits
-
-            hints = (_file_text(table.parts[part.number].arrays[column]),
-                     f"table {table.name!r}, part {part.number}, column {column!r}")
-            pyramids[key] = get_or_build(cache_folder, key, read, length=part.row_count,
-                                         chunk_size=constants._CHUNK_SIZE, dtype=y.dtype,
-                                         x_dtype=x.dtype if x is not None else None, hints=hints,
-                                         progress=counted if progress is not None else None)
-        self._pyramids = list(pyramids.values())
-        if to_build:
-            keep_within_limit(cache_folder, {pyramid.path for pyramid in self._pyramids})
-
-        pieces = []
-        for part, key, (y, x, status) in found:
-            x0, dx, zone = axis.placement(part)
-            pieces.append(SeriesPiece(pyramids[key], y, x0=x0, dx=dx, x_source=x, status=status,
-                                      status_map=self.status_map if status is not None else None, zone=zone,
-                                      joins_previous=part.joins_previous))
-        return pieces
-
-    def _sources(self, part: ss.PartReader, key: dict[str, Any]) -> tuple[Any, Any, Any]:
-        """The part's y, x and status readers, opened, each checked to have
-        the identity its key was made from."""
-        table, column = self.table, self.column
-        spec_part = table.parts[part.number]
-        where = f"table {table.name!r}, part {part.number}"
-
-        def opened(source: Any, array: ss.ArraySpec, identity: str, name: str) -> Any:
-            if source.identity() != identity:
-                raise ss.SourceChangedError(f"{where}, {name}: {_file_text(array)} changed while it was being "
-                                            "opened: plot it again")
-            return source
-
-        y = part.arrays[column]
-        if y.dtype == np.dtype(object):
-            raise ValueError(f"column {column!r} is text in its file; a category column is drawn as its codes, "
-                             "so give it categories")
-        y = opened(y, spec_part.arrays[column], key["y"], repr(column))
-        x = None
-        if key["xFrom"] is not None:
-            source = part.x
-            if not isinstance(source, ss.RangeSource):
-                source = opened(source, spec_part.arrays[table.x], key["x"], repr(table.x))
-            x = _StoredX(part, source)
-        status = None
-        if column in (spec_part.status or {}):
-            status = opened(part.status[column], spec_part.status[column], key["status"], f"status of {column!r}")
-        return y, x, status
-
-    # -- drawing
-
-    def frame(self, x_start: float, x_end: float, width_px: float | None = None, *, force: bool = False) -> Frame | None:
-        """What to draw from `x_start` to `x_end` across `width_px` pixels, or
-        None if that is what was drawn last (unless `force`)."""
-        if self.closed:
-            raise ValueError("this RecordingView is closed")
-        return super().frame(x_start, x_end, width_px, force=force)
-
-    def missing_styles(self, overrides: dict[int, MissingStyle] | None = None) -> dict[int, MissingStyle]:
-        """How each kind of missing row is drawn, by kind (mask bit): a NaN as
-        `DEFAULT_MISSING_STYLES` has it, and each absent status code with its
-        label, marker (default a cross) and colour (default red), unless
-        `overrides`, keyed by status code, says otherwise."""
-        styles = dict(DEFAULT_MISSING_STYLES)
-        overrides = dict(overrides or {})
-        for code in self.spec.status_codes or ():
-            if code.meaning != "absent":
-                continue
-            kind = self.status_map.kind_of(code.code)
-            styles[kind] = overrides.pop(code.code, None) or MissingStyle(
-                label=code.label, marker=code.marker or "cross", color=code.color or MISSING_MARK_COLOR)
-        if overrides:
-            raise ValueError(f"missing_styles names status codes {sorted(overrides)}, which {self.spec.id} does "
-                             "not list as absent")
-        return styles
-
-    # -- closing
-
-    def close(self) -> None:
-        """Closes its files; it draws nothing more."""
-        if self.closed:
-            return
-        self.closed = True
-        for pyramid in self._pyramids:
-            pyramid.close()
-        self._pyramids = []
-        self._recording.close()
+        super().__init__(list(pieces.values()), target_buckets=target_buckets, timing=timing,
+                         gap_over=axis.gap_over(self.table), closes=[close])
 
     def __enter__(self) -> "RecordingView":
         return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
 
 
 # --- what to tell the user -----------------------------------------------------

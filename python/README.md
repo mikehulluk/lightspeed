@@ -75,20 +75,25 @@ the axis by itself. The pieces of one array share its pyramid, so cutting it
 up or moving a part along the axis builds nothing.
 
 ```python
-from lightspeed import SeriesPiece, pyramid_in_memory
+import dataclasses
+from lightspeed import SeriesPiece
 from lightspeed.mpl import plot_pieces
 
-pyramid, source, _ = pyramid_in_memory(values)      # or a RecordingView's pieces
+piece = SeriesPiece.in_memory(values, dx=0.001)      # its pyramid built now, in memory
 plot_pieces(ax, [
-    SeriesPiece(pyramid, source, rows=(0, 5_000_000), x0=0.0, dx=0.001),
-    SeriesPiece(pyramid, source, rows=(9_000_000, 9_200_000), x0=6000.0, dx=0.001),
+    dataclasses.replace(piece, rows=(0, 5_000_000)),
+    dataclasses.replace(piece, rows=(9_000_000, 9_200_000), x0=6000.0),
 ])
 ```
 
-Samples at uneven x are a pyramid built with x: `pyramid_in_memory(values,
-x=times)` gives its `x_source` as well, and a piece places row `k` at `x0 +
-times[k] * dx` (`SeriesPiece(*pyramid_in_memory(values, x=times))`). Without
-matplotlib, `PiecewiseView` gives the frames.
+Samples at uneven x are a pyramid built with x: `SeriesPiece.in_memory(values,
+x=times)` places row `k` at `x0 + times[k] * dx`. A recording's pieces, for
+some parts or all, are `part_pieces(spec, column, parts=[3, 4])`, which gives
+`({part number: SeriesPiece}, close)`; a `PiecewiseView(pieces,
+closes=[close])` calls `close` when it is closed. A recording's datetime x is
+stored as int64 nanoseconds since 1970 UTC. `missing_styles` is keyed by
+status code here as in `plot_series`. Without matplotlib, `PiecewiseView`
+gives the frames.
 
 ## With anything else
 
@@ -122,9 +127,9 @@ with no plotting library at all.
 
 | Module | Needs | What it does |
 |---|---|---|
-| `lightspeed.recording` | numpy, h5py, seriessource | `RecordingView`: a spec's column, its pyramids and placing; `pyramid_keys` |
+| `lightspeed.recording` | numpy, h5py, seriessource | `RecordingView` and `part_pieces`: a spec's column, its pyramids and placing; `pyramid_keys` |
 | `lightspeed.axis` | numpy, seriessource | `axis_x`: a part's rows' x, exactly as plots place them |
-| `lightspeed.pieces` | numpy, h5py | `SeriesPiece` (`query`, `summarise`) and `PiecewiseView`: parts of series, followed as one; `pyramid_in_memory` |
+| `lightspeed.pieces` | numpy, h5py | `SeriesPiece` (`query`, `summarise`) and `PiecewiseView`: parts of series, followed as one; `SeriesPiece.in_memory` |
 | `lightspeed.cache`, `lightspeed.pyramid`, `lightspeed.query` | numpy, h5py | Pyramid files (`doc/cache-format.md`, schema 7) and `Pyramid`, read by a piece's query |
 | `lightspeed.view` | numpy | `Frame`, `MissingStyle`: what to draw |
 | `lightspeed.mpl` | matplotlib (`[mpl]`) | `plot_series`, `SeriesPlot`, `plot_pieces` |

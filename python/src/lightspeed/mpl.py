@@ -141,7 +141,7 @@ def plot_envelope(
     fill_color: str | None = None,
     fill_alpha: float | None = None,
     show_missing: bool = True,
-    missing_styles: dict[int, MissingStyle] | None = None,
+    kind_styles: dict[int, MissingStyle] | None = None,
     label: str | None = None,
 ) -> tuple[Line2D, Line2D, PolyCollection, MissingMarks]:
     """Draws a min/max envelope: two edge lines and the band between them,
@@ -152,7 +152,8 @@ def plot_envelope(
     colour given at all the series takes one step of the axes' colour cycle,
     so all three artists read as a single series rather than one colour per line.
     `label` names the series in a legend: one entry, on the min line, which
-    is the one shown at every zoom.
+    is the one shown at every zoom. `kind_styles` is by kind (mask bit), as
+    a view's `missing_styles()` gives them.
     """
     if color is None:
         color = ax._get_lines.get_next_color()
@@ -163,7 +164,7 @@ def plot_envelope(
                            color=fill_color if fill_color is not None else color,
                            alpha=fill_alpha if fill_alpha is not None else DEFAULT_FILL_ALPHA)
     marks = MissingMarks(
-        ax, kinds_present=kinds_present(frame.result), styles=missing_styles, enabled=show_missing
+        ax, kinds_present=kinds_present(frame.result), styles=kind_styles, enabled=show_missing
     )
     _apply_envelope_mode(line_max, fill, marks, frame)
 
@@ -271,7 +272,8 @@ class SeriesPlot:
     `lines` the envelope's (min, max) edge lines (zoomed in to raw samples
     the min line is the data line and the max line is hidden), `fill` the
     band between them, `badge` the corner badge (a matplotlib `Text`, or
-    None) and `message` what went wrong, or None.
+    None) and `message` what went wrong, or None. `missing_styles` maps a
+    status code to a `MissingStyle` to draw it otherwise than its spec says.
 
     The Axes keeps the plot alive, so a plot not kept still follows the
     zoom. It is closed by `close()`, a `with`, or its figure closing, never
@@ -321,7 +323,7 @@ class SeriesPlot:
         frame = view.frame(*ax.get_xlim(), self._width_px(), force=True)
         self._line_min, self._line_max, self._fill, self._marks = plot_envelope(
             ax, frame, color=color, fill_color=fill_color, fill_alpha=fill_alpha, show_missing=show_missing,
-            missing_styles=missing_styles, label=label)
+            kind_styles=view.missing_styles(missing_styles), label=label)
         if indicator:
             self.badge = add_indicator(ax, self._line_min.get_color(), indicator_font)
             self.badge.set_text(frame.label)
@@ -402,9 +404,7 @@ class SeriesPlot:
         plots = getattr(self.ax, _PLOTS, [])
         if self in plots:
             plots.remove(self)
-        close = getattr(self.view, "close", None)
-        if close is not None:
-            close()
+        self.view.close()
 
     def __enter__(self) -> "SeriesPlot":
         return self
@@ -465,7 +465,7 @@ def plot_series(
     try:
         return SeriesPlot(
             ax, view, label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha,
-            show_missing=show_missing, missing_styles=view.missing_styles(missing_styles), indicator=indicator,
+            show_missing=show_missing, missing_styles=missing_styles, indicator=indicator,
             indicator_font=indicator_font, timing=timing)
     except BaseException:
         view.close()
@@ -482,8 +482,7 @@ def plot_pieces(
     **options: Any,
 ) -> SeriesPlot:
     """Plots several pieces as one series, with one set of artists and one
-    zoom handler. `missing_styles` here is by kind (mask bit); the other
-    options are `SeriesPlot`'s. An `ax` that draws large series itself (see
+    zoom handler, with `SeriesPlot`'s options. An `ax` that draws large series itself (see
     `plot_series`) takes a recording only, so it raises TypeError."""
     view = PiecewiseView(pieces, target_buckets=target_buckets, timing=timing, gap_over=gap_over)
     return SeriesPlot(ax, view, timing=timing, **options)

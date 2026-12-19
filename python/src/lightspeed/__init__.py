@@ -19,8 +19,8 @@ from .axis import axis_x
 from .cache import cache_limit
 from .constants import PLOT_SERIES_HOOK
 from .exceptions import InvalidSeriesError, LightspeedError
-from .pieces import PiecewiseView, SeriesPiece, pyramid_in_memory
-from .recording import RecordingView, pyramid_keys
+from .pieces import PiecewiseView, SeriesPiece
+from .recording import RecordingView, part_pieces, pyramid_keys
 from .view import Frame, MissingStyle
 
 __all__ = [
@@ -34,7 +34,7 @@ __all__ = [
     "SeriesPiece",
     "axis_x",
     "cache_limit",
-    "pyramid_in_memory",
+    "part_pieces",
     "pyramid_keys",
 ]
 

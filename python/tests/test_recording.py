@@ -126,6 +126,29 @@ def test_absent_codes_take_mask_bits_in_the_order_they_are_listed(tmp_path: Path
     assert set(far.rug) == {NAN_KIND, FIRST_DECLARED_KIND, FIRST_DECLARED_KIND + 1}
 
 
+def test_plot_pieces_takes_missing_styles_by_status_code(tmp_path: Path, view_of) -> None:
+    codes = [ss.StatusCode(0, "valid", label="ok"), ss.StatusCode(7, "absent", label="lost")]
+    status = np.zeros(100, np.int64)
+    status[50] = 7
+    view = view_of(npy_spec(tmp_path, np.arange(100.0), status=status, codes=codes))
+    fig, ax = plt.subplots()
+    plot = lightspeed.mpl.plot_pieces(ax, view.pieces, missing_styles={7: lightspeed.MissingStyle(label="gone")})
+    assert plot.view.missing_styles({7: lightspeed.MissingStyle(label="gone")})[FIRST_DECLARED_KIND].label == "gone"
+    with pytest.raises(ValueError, match="status codes \\[3\\]"):
+        lightspeed.mpl.plot_pieces(ax, view.pieces, missing_styles={3: lightspeed.MissingStyle()})
+    plt.close(fig)
+
+
+def test_pieces_with_different_status_codes_are_refused(tmp_path: Path, view_of) -> None:
+    status = np.zeros(100, np.int64)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    a = view_of(npy_spec(tmp_path / "a", np.arange(100.0), status=status, codes=[ss.StatusCode(0, "valid", label="ok")]))
+    b = view_of(npy_spec(tmp_path / "b", np.arange(100.0), status=status, codes=[ss.StatusCode(0, "valid", label="fine")]))
+    with pytest.raises(lightspeed.InvalidSeriesError, match="different status codes"):
+        lightspeed.PiecewiseView([a.pieces[0], b.pieces[0]])
+
+
 def test_an_undeclared_code_raises(tmp_path: Path, view_of) -> None:
     status = np.zeros(100, np.int64)
     status[50] = 9
@@ -145,6 +168,23 @@ def _parts_spec(folder: Path, parts: list[tuple[str, int, dict]]) -> ss.Recordin
         "t", columns=[ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
         parts=[ss.Part(arrays={"time": ss.Range(where.get("start", 0), "0.001", start_row=where.get("start_row", 0)),
                          "y": ss.Npy(folder / name)}) for name, _, where in parts], x="time")])
+
+
+def test_part_pieces_gives_the_parts_asked_for_by_number(tmp_path: Path) -> None:
+    spec = _parts_spec(tmp_path, [("a.npy", 10, {}), ("b.npy", 10, {"start": 1}), ("c.npy", 10, {"start": 2})])
+    pieces, close = lightspeed.part_pieces(spec, parts=[2, 0], cache_folder=tmp_path / "cache")
+    assert sorted(pieces) == [0, 2] and [pieces[n].part for n in (0, 2)] == [0, 2]
+    assert pieces[2].x_range() == (2.0, 2.009)
+    closed = []
+    with lightspeed.PiecewiseView(list(pieces.values()), closes=[close, lambda: closed.append(True)]) as view:
+        assert view.full_x_range() == (0.0, 2.009)
+    assert view.closed and closed == [True]
+    view.close()
+    assert closed == [True]  # once
+    with pytest.raises(ValueError, match="closed"):
+        view.frame(0, 1)
+    with pytest.raises(ValueError, match="parts 0 to 2, not \\[3\\]"):
+        lightspeed.part_pieces(spec, parts=[3], cache_folder=tmp_path / "cache")
 
 
 def test_parts_running_on_are_joined_and_a_pause_breaks(tmp_path: Path) -> None:
@@ -295,12 +335,15 @@ def test_calendar_x(tmp_path: Path) -> None:
 # --- readers -----------------------------------------------------------------------
 
 
-def test_at_most_64_readers_are_open(tmp_path: Path) -> None:
+def test_at_most_64_readers_are_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     parts = [(f"p{k}.npy", 10, {"start": k}) for k in range(150)]
     spec = _parts_spec(tmp_path, parts)
+    opened = []
+    open_spec = ss.RecordingSpec.open
+    monkeypatch.setattr(ss.RecordingSpec, "open", lambda self: opened.append(open_spec(self)) or opened[-1])
     fig, ax = plt.subplots()
     plot = lightspeed.mpl.plot_series(ax, spec)
-    recording = plot.view._recording
+    (recording,) = opened
     assert recording.open_readers <= ss.reading.MAX_OPEN_READERS == 64
     for k in (0, 149, 3):
         ax.set_xlim(k, k + 0.009)  # zoomed into one part: its rows are read

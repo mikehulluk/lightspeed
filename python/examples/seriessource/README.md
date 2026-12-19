@@ -21,7 +21,7 @@ uv run python examples/seriessource/01_plot_a_recording.py
 | `06_cache.py` | pyramids named by key: a moved checked file keeps its pyramid, an unchecked one is rebuilt; the cap |
 | `07_files_change.py` | a file edited under a plot: the badge; a missing file raises at once |
 | `08_lifetime_and_hook.py` | kept alive by the Axes; `close()`, `with`, the figure closing; the hook |
-| `09_without_matplotlib.py` | `RecordingView` frames; `SeriesPiece` and `pyramid_in_memory` |
+| `09_without_matplotlib.py` | `RecordingView` frames; `part_pieces`; `SeriesPiece.in_memory` |
 | `10_growing_files.py` | a growing template plotted again from `scan(since=)` |
 
 ## Decisions the doc left open
@@ -30,8 +30,8 @@ uv run python examples/seriessource/01_plot_a_recording.py
 - Mask bit 1 (schema 3's "unknown code") is left unused: an undeclared status
   code raises while building. Absent codes take bits 2 onward, in the order
   `statusCodes` lists them.
-- `missing_styles` is keyed by status code in `plot_series` and
-  `RecordingView.missing_styles`, and by mask bit (kind) in `plot_pieces`.
+- `missing_styles` is keyed by status code everywhere: `plot_series`,
+  `plot_pieces`, `SeriesPlot` and a view's `missing_styles()`.
 - `SeriesPlot.message` is the error's text, or None. On an error the badge is
   made even with `indicator=False`, and names the file by its base name.
 - A calendar period's `midpoint` is its first day plus half its length,
