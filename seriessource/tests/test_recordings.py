@@ -414,6 +414,21 @@ def test_from_hdf5(tmp_path):
         ss.from_hdf5(path, "/b/x", step="1 s", x="x")
 
 
+def test_helpers_refuse_an_array_that_is_not_1d_at_once(tmp_path):
+    path = tmp_path / "a.h5"
+    with h5py.File(path, "w") as f:
+        f["m"] = np.zeros((10, 3))
+        f["x"] = np.zeros(10)
+        f["s"] = np.zeros((10, 2), dtype=np.int8)
+    with pytest.raises(ss.SpecError, match="2-D.*column="):
+        ss.from_hdf5(path, "/m")
+    with pytest.raises(ss.SpecError, match="2-D"):
+        ss.from_hdf5(path, "/x", status={"x": "/s"})
+    np.save(tmp_path / "m.npy", np.zeros((10, 3)))
+    with pytest.raises(ss.SpecError, match="2-D"):
+        ss.from_npy(tmp_path / "m.npy")
+
+
 def test_from_csv_reads_only_the_header(tmp_path):
     path = tmp_path / "a.csv"
     path.write_text("t,x\n0,oops\n")

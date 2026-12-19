@@ -190,6 +190,10 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
                 raise SpecError(f"{path} has no dataset {dataset}")
             dtype = handle[dataset].dtype
             where = f"{path}{dataset if dataset.startswith('/') else '/' + dataset}"
+            if handle[dataset].ndim != 1:
+                raise SpecError(f"{where} is {handle[dataset].ndim}-D, and from_hdf5 makes a column of a 1-D "
+                                "dataset: for a column of a 2-D one, build the table with "
+                                f"ss.Hdf5({path!r}, {dataset!r}, column=...)")
             if h5py.check_enum_dtype(dtype) is not None:
                 raise SpecError(f"{where} is an enum, which is not read yet: store it as integers and give "
                                 "categories={...} (section 7.1)")
@@ -201,6 +205,9 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
         for column, dataset in (status or {}).items():
             if dataset not in handle or not isinstance(handle[dataset], h5py.Dataset):
                 raise SpecError(f"{path} has no dataset {dataset} (the status of {column!r})")
+            if handle[dataset].ndim != 1:
+                raise SpecError(f"{path}{dataset} is {handle[dataset].ndim}-D (the status of {column!r}); status "
+                                "codes are a 1-D dataset")
             if handle[dataset].dtype.kind not in "iu":
                 raise SpecError(f"{path}{dataset} holds {handle[dataset].dtype} values; status codes are integers")
     status_found = {column: Hdf5(path, dataset) for column, dataset in (status or {}).items()}
@@ -215,11 +222,14 @@ def from_npy(path: str | os.PathLike[str], *, step: Any = None, start: Any = Non
     with `step=` an x column of evenly spaced rows (as `from_hdf5`)."""
     path = os.path.abspath(os.fspath(path))
     try:
-        dtype = np.load(path, mmap_mode="r").dtype
+        loaded = np.load(path, mmap_mode="r")
+        dtype = loaded.dtype
     except OSError as error:
         raise _os_error(path, error, "opened") from error
     except ValueError as error:
         raise SpecError(f"{path} is not a .npy file: {error}") from None
+    if loaded.ndim != 1:
+        raise SpecError(f"{path} holds a {loaded.ndim}-D array; from_npy makes a column of a 1-D one")
     name = os.path.splitext(os.path.basename(path))[0]
     return _build(path, [(name, Npy(path), _numpy_type(dtype, path))], {}, id=id, x=None, step=step, start=start,
                   origin=None, time_zone=time_zone, types=types, units=units, categories=categories, codes=None)
