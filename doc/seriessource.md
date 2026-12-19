@@ -262,8 +262,11 @@ name is asked for. A record with fewer fields than the header raises.
 Decided 2026-12-18 by the owner: seriessource fetches every `url` file, and
 limelight keeps only its windows. The rest (decided 2026-12-18, after the cross-project review):
 
-- **One folder.** `$SERIESSOURCE_DOWNLOADS`, else the user's cache folder
-  `seriessource/downloads/`, as `<sha256>` (no extension), with
+- **One folder.** `$SERIESSOURCE_DOWNLOADS`, else
+  `seriessource/downloads/` in the user's cache folder, `ss.user_cache_folder()`
+  (`%LOCALAPPDATA%` on Windows, `~/Library/Caches` on macOS,
+  `$XDG_CACHE_HOME` or `~/.cache` elsewhere; lightspeed's pyramids go in its
+  `lightspeed/`), as `<sha256>` (no extension), with
   `<sha256>.part` and `<sha256>.lock` while one is in progress, shared by
   every tool on the computer. `ss.delete_downloads()` empties it of what
   seriessource put there.

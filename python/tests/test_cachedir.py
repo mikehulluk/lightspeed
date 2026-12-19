@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import seriessource as ss
 
 from lightspeed.cachedir import resolve_cache_dir
 
@@ -24,10 +25,10 @@ def test_explicit_arg_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert result.is_dir()
 
 
-def test_env_var_wins_over_platform_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_env_var_wins_over_the_users_cache_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env_dir = tmp_path / "env-dir"
     monkeypatch.setenv("LIGHTSPEED_CACHE_DIR", str(env_dir))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-app-data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
 
     result = resolve_cache_dir()
 
@@ -35,27 +36,21 @@ def test_env_var_wins_over_platform_defaults(tmp_path: Path, monkeypatch: pytest
     assert result.is_dir()
 
 
-def test_local_app_data_used_on_windows_style(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    local_app_data = tmp_path / "local-app-data"
-    monkeypatch.setenv("LOCALAPPDATA", str(local_app_data))
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_the_users_cache_folder_is_seriessources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
+    monkeypatch.setattr("seriessource.fetching.sys.platform", platform)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local-app-data"))
+    root = {"linux": tmp_path / "xdg-cache", "darwin": tmp_path / "home" / "Library" / "Caches",
+            "win32": tmp_path / "local-app-data"}[platform]
 
-    result = resolve_cache_dir()
-
-    assert result == (local_app_data / "Lightspeed" / "Cache").resolve()
-    assert result.is_dir()
-
-
-def test_xdg_cache_home_used_when_no_local_app_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    xdg_cache_home = tmp_path / "xdg-cache"
-    monkeypatch.setenv("XDG_CACHE_HOME", str(xdg_cache_home))
-
-    result = resolve_cache_dir()
-
-    assert result == (xdg_cache_home / "lightspeed").resolve()
-    assert result.is_dir()
+    assert ss.user_cache_folder() == root
+    assert resolve_cache_dir() == (root / "lightspeed").resolve()
+    monkeypatch.delenv("SERIESSOURCE_DOWNLOADS", raising=False)
+    assert ss.download_folder() == root / "seriessource" / "downloads"
 
 
 def test_home_fallback_when_nothing_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    result = resolve_cache_dir()
-
-    assert result == (Path.home() / ".cache" / "lightspeed").resolve()
+    monkeypatch.setattr("seriessource.fetching.sys.platform", "linux")
+    assert ss.user_cache_folder() == Path.home() / ".cache"

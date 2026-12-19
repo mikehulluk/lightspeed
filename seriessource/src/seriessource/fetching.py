@@ -66,19 +66,25 @@ _confirmed: set[tuple[str, int, int, int, int]] = set()
 # ---------------------------------------------------------------- folders
 
 
+def user_cache_folder() -> pathlib.Path:
+    """The user's cache folder, where seriessource's downloads and
+    lightspeed's pyramids go by default: `%LOCALAPPDATA%` on Windows
+    (`~/AppData/Local` without it), `~/Library/Caches` on macOS, and
+    `$XDG_CACHE_HOME` (`~/.cache` without it) elsewhere."""
+    if sys.platform == "win32":
+        return pathlib.Path(os.environ.get("LOCALAPPDATA") or pathlib.Path.home() / "AppData" / "Local")
+    if sys.platform == "darwin":
+        return pathlib.Path.home() / "Library" / "Caches"
+    return pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache")
+
+
 def download_folder() -> pathlib.Path:
-    """`$SERIESSOURCE_DOWNLOADS`, else the user's cache folder's
-    `seriessource/downloads`."""
+    """Where downloaded files are kept, by their SHA-256:
+    `$SERIESSOURCE_DOWNLOADS`, else `user_cache_folder()/seriessource/downloads`."""
     env = os.environ.get("SERIESSOURCE_DOWNLOADS")
     if env:
         return pathlib.Path(env)
-    if sys.platform == "win32":
-        root = pathlib.Path(os.environ.get("LOCALAPPDATA") or pathlib.Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        root = pathlib.Path.home() / "Library" / "Caches"
-    else:
-        root = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or pathlib.Path.home() / ".cache")
-    return root / "seriessource" / "downloads"
+    return user_cache_folder() / "seriessource" / "downloads"
 
 
 def hosts_file() -> pathlib.Path:
