@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 from conftest import document, loads, package, panel, refused
@@ -520,3 +522,16 @@ def test_validate_checks_any_object_of_the_model_by_itself():
                                  artists=[pfig.Line(data="readings", y="a", color="C1")]))
     with pytest.raises(TypeError, match="not dict"):
         pfig.validate({"kind": "line"})
+
+
+@pytest.mark.parametrize("artist", [
+    pfig.Line(y="v"), pfig.Scatter(y="v"), pfig.Stem(y="v"), pfig.TimeSeries(y="v"), pfig.Image(image="frame"),
+])
+def test_an_artist_is_made_without_its_data_and_bound_later_but_a_document_needs_it(artist):
+    assert artist.data is None
+    bad(package(panel(artist)), f"{A0}.data", "is missing: it is required")
+    with pytest.raises(pfig.FormatError, match="data: is missing"):
+        pfig.validate(artist)
+    bound = dataclasses.replace(artist, data=D)
+    assert bound.data == D
+    pfig.validate(bound)

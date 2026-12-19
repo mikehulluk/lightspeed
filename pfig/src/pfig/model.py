@@ -116,6 +116,14 @@ def required_list() -> Any:
     return dataclasses.field(default=(), metadata={"required": True})
 
 
+def bound_later() -> Any:
+    """A field the format requires that may be left unset while the object
+    is built: an artist's `data`, which whoever puts the artist in a panel
+    binds (a builder, or capture, to the dataset its columns went into).
+    Unset in a document, it is refused as missing."""
+    return dataclasses.field(default=None, metadata={"required": True})
+
+
 def optional_list() -> Any:
     """A list the format may leave out, written only when it holds something."""
     return dataclasses.field(default=())
@@ -292,7 +300,7 @@ class Line(Model):
     """A line through (x, y) in row order; at most 1,000,000 rows."""
 
     KIND = "line"
-    data: Id
+    data: Id = bound_later()
     y: ColumnName
     x: ColumnName | None = None
     label: Text | None = None
@@ -312,7 +320,7 @@ class Scatter(Model):
     """A marker at each (x, y), optionally coloured and sized by columns."""
 
     KIND = "scatter"
-    data: Id
+    data: Id = bound_later()
     y: ColumnName
     x: ColumnName | None = None
     label: Text | None = None
@@ -332,7 +340,7 @@ class Scatter(Model):
 @_model
 class Stem(Model):
     KIND = "stem"
-    data: Id
+    data: Id = bound_later()
     y: ColumnName
     x: ColumnName | None = None
     label: Text | None = None
@@ -346,7 +354,7 @@ class TimeSeries(Model):
     """A min/max envelope of `y` over the table's x column, of any size."""
 
     KIND = "timeSeries"
-    data: Id
+    data: Id = bound_later()
     y: ColumnName
     label: Text | None = None
     visible_when: VisibleWhen | None = None
@@ -363,7 +371,7 @@ class Image(Model):
     its columns across the panel's x, its rows up its y."""
 
     KIND = "image"
-    data: Id
+    data: Id = bound_later()
     image: ColumnName
     label: Text | None = None
     visible_when: VisibleWhen | None = None
