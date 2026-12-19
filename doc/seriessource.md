@@ -2563,368 +2563,278 @@ fewer lines in `src`). Corrections to section 15:
 2. **N-dimensional data** (raised 2026-12-19, deferred): images, a
    spectrogram as one matrix, 3-D volumes. A column is one value per row, so
    these are not covered; a multichannel dataset gives one column per
-   channel. An `ArrayND` (an array of shape per row, or one N-D array with
-   named axes and coordinates) may be added later, for input and plotting
-   (lightspeed and limelight). Designed in section 18 (proposed
-   2026-12-19); not built.
+   channel. Designed in section 18 (2026-12-19) for two dimensions only:
+   an `Array2D` and a recording's `images`, apart from tables; not built.
+   Frame stacks, volumes and long spectrograms remain open (18.7).
 
-## 18. N-dimensional arrays (design, 2026-12-19)
+## 18. Two-dimensional arrays (`Array2D`, design, 2026-12-19)
 
-Status: **proposed**, not built. Everything in this section is a proposal
-for the owner (decisions in 18.9); nothing here changes sections 1 to 17
-until it is accepted. Open question 2 (section 17) asked for it: images, a
-spectrogram as one matrix, volumes, and a stack of frames over time, read
-in place and plotted by limelight.
+Status: **accepted in outline** (2026-12-19), not built; what is still open
+is in 18.8. Open question 2 (section 17) asked for images and spectrograms,
+read in place and plotted by limelight.
+
+**Set aside: one N-D design.** A first draft (2026-12-19) made every
+level-1 array N-dimensional (a `rowShape`) and let level-2 columns hold an
+array per row, so an image was a table of one row and a spectrogram a table
+whose column held a spectrum per row. It was set aside the same day as too
+complex: an image would go through parts, joins, templates, following and a
+one-row rule, every saved check would change, and a 2-D image is not a
+concatenated recording. A 2-D array is its own small thing instead, and
+**tables do not change at all**. Frame stacks and long or live spectrograms
+(18.7) may bring that design back.
 
 The examples written first, as the interface to build to (marked PROPOSAL;
 they print one line and run nothing else until built):
 
-- `seriessource/examples/l1/08_nd_arrays.py`: level 1, N-D from HDF5,
-  `.npy` and raw; a region read; checks.
-- `seriessource/examples/l2/10_grids.py`: level 2, a spectrogram lined up
-  with a table on one time axis; a frame stack; a single image.
-- 18.6 below: limelight, a captured `imshow` and `pcolormesh`, and a built
-  figure with an image artist and a frame slider.
-
-### 18.1 The idea
-
-There is **no separate `ArrayND`** (proposed). A level-1 spec already
-selects an array from a file; it becomes an **N-dimensional** array whose
-first axis is its **rows** and whose other axes are the **shape of a row**
-(`rowShape`). A 1-D array is the case `rowShape = []`, unchanged. At level
-2, a **column may hold an array per row**: it names its **cell axes**, each
-with a size, a name, a unit and coordinates. A spectrogram is a table whose
-x is time and whose `power` column holds 1,025 values per row along a
-`frequency` axis; a frame stack is a table whose x is time and whose
-`frame` column holds a 480 × 640 image per row; a single image is a table
-of one row. So everything a table already does, its x column, parts, gaps
-and joins, templates, following, rollover, `after()`, status, identity and
-bundling, works for N-D data with no second mechanism, and a spectrogram
-lines up with other tables on a time axis because its rows *are* a table's
-rows. limelight gains one artist, `image`.
+- `seriessource/examples/l1/08_two_d_arrays.py`: level 1, 2-D arrays from
+  `.npy`, HDF5 and raw; checks; reading a region.
+- `seriessource/examples/l2/10_images.py`: level 2, an image from an `.npy`,
+  a spectrogram from HDF5 (time across, frequency edges up), an image
+  written with the writer and read back.
 
 | Want | Is |
 |---|---|
-| a 2-D image | a table with no x and one row; a column with cell axes `y`, `x` |
-| a spectrogram | a table with x `time`; a column with one cell axis `frequency` |
-| a stack of frames over time | a table with x `time`; a column with cell axes `y`, `x` |
-| a 3-D volume | a table with no x and one row, cell axes `z`, `y`, `x`; or rows along `z` (x `z`, a range in mm), cell axes `y`, `x` |
-| a multichannel recording | as now: one column per channel (`select`), or one column with a cell axis `channel` (not drawn as lines: 18.6) |
+| a 2-D image, a map, a matrix | an `image` of the recording, axes positions or ranges |
+| a spectrogram of a recording | an `image`: rows frequency (centres or edges), columns time (a `datetime` range), so it shares a time axis with the recording's tables in a plot |
+| a stack of frames, a volume, a spectrogram of days or one still growing | not covered (18.7) |
+| a multichannel recording | as now: one column per channel |
 
-### 18.2 Level 1: every array has a row shape
+### 18.1 Level 1: `Array2D`
 
-**Kinds** (proposed). The binary kinds read N-D arrays; CSV stays 1-D.
+An **`Array2D`** is a level-1 spec of one 2-D array in one file: the whole
+array, never part of it, never growing. It is a separate spec from
+`ArraySpec`: an `ArraySource` stays 1-D, and nothing taking one takes an
+`Array2D`.
 
-| Kind | N-D | How the shape is known |
+| Kind | Python | Fields (optional in *italics*) |
 |---|---|---|
-| `hdf5` | any rank; numbers and booleans, or a numeric `field` of a compound dataset | the dataset |
-| `npy` | any rank, C order; numbers and booleans | the header; a Fortran-order `.npy` raises (below) |
-| `raw` | any rank, C order within a row | `rowShape`, given (default `[]`) |
-| `csv` | 1-D only | a CSV column is one value per record |
-
-- **Rows are the first axis.** `rows: [start, end]`, extents, growth and
-  `rowCount` keep their meaning: rows along axis 0. A raw file's `stride`
-  is the bytes from one row's start to the next (default: a row packed,
-  `itemsize × cells`), so a header before each frame is `stride` larger
-  than the frame. A raw file holds `(size − offset + stride − rowBytes) //
-  stride` rows.
-- **`select`** replaces `column` (proposed): it picks part of each row,
-  for any binary kind, as a list of objects, one per axis it narrows, in
-  axis order, each with `axis` (1 to rank − 1) and exactly one of
-  `index` (a whole number: the axis is dropped) or `range` (`[start, end]`:
-  the axis is kept, narrowed). Axes not listed are kept whole. Axis 0 is
-  never in `select`: it is `rows`. Steps are not offered (a strided read is
-  a full read; 18.9).
-
-  ```json
-  {"kind": "hdf5", "file": {"kind": "path", "path": "run.h5"}, "dataset": "/data",
-   "select": [{"axis": 1, "index": 3}]}
-  ```
-
-  is today's `"column": 3`; `[{"axis": 1, "range": [100, 300]}, {"axis": 2,
-  "range": [0, 640]}]` crops each frame. A `field` of a compound dataset
-  may be selected as well. An index or range outside the file's shape
-  raises `SourceChangedError` when opened. Python: `ss.Hdf5(path, "/data",
-  select={1: 3})`, `select={1: (100, 300)}`.
-- **Types.** An N-D array (after `select`, `rowShape` not empty) holds
-  numbers or booleans: `f2`... `f8`, `i1`... `i8`, `u1`... `u8`, `b1`.
-  Strings are 1-D only (a `StringSource`); an N-D string or enum dataset
-  raises when opened.
-- **Fortran order** (proposed): not a field. An `.npy` written in Fortran
-  order raises, saying to save `np.ascontiguousarray(a)` or describe the
-  file as `raw` with its shape reversed; a raw file written in Fortran order
-  *is* the C-order array of the reversed shape, so it is described as that,
-  and level 2 names its axes in that order (the plot does not care which
-  axis is first, 18.6). One layout, no `order` to get wrong.
-- **Image files** (PNG, TIFF, JPEG) are **not a kind** (proposed): each
-  needs a decoder (a dependency, against requirement 9), most are
-  compressed so a region cannot be read in place, and TIFF has many
-  layouts. An uncompressed single-strip TIFF or a FITS image is a `raw`
-  array with an `offset`. A `tiff` kind over `tifffile`, as an extra, can
-  come later if a use appears (18.9).
-- **`ss.Hdf5(column=)`** goes; nothing else in the JSON forms changes for
-  1-D arrays apart from the check's field name (18.3).
-
-**The spec's JSON**: a frame stack in HDF5, and a raw file of frames with a
-512-byte header at its start and another before each frame:
+| `hdf5` | `ss.Array2D.hdf5(file, "/image")` | `file`, `dataset` (exactly 2-D); *`shape`*, *`check`* |
+| `npy` | `ss.Array2D.npy(file)` | `file` (exactly 2-D, C order); *`shape`*, *`check`* |
+| `raw` | `ss.Array2D.raw(file, dtype="<u2", shape=(480, 640), offset=512)` | `file`, `dtype` (with its byte order), `shape`; *`offset`* (bytes before the first value, default 0), *`check`* |
 
 ```json
-{"kind": "hdf5", "file": {"kind": "path", "path": "camera.h5"}, "dataset": "/frames",
- "rows": [0, 1200],
- "check": {"kind": "blocks", "dtype": "u2", "rowShape": [480, 640], "firstBlock": 0,
-           "blocks": [{"values": 65536, "sha256": "9e1f…"}, ...]}}
+{"kind": "npy", "file": {"kind": "path", "path": "map.npy"}, "shape": [300, 400],
+ "check": {"kind": "blocks", "dtype": "f8",
+           "blocks": [{"values": 65536, "sha256": "9e1f…"}, {"values": 54464, "sha256": "c07b…"}]}}
 
-{"kind": "raw", "file": {"kind": "path", "path": "frames.bin"}, "dtype": "<u2",
- "rowShape": [480, 640], "offset": 1024, "stride": 614912}
+{"kind": "raw", "file": {"kind": "path", "path": "frame.bin"}, "dtype": "<u2",
+ "shape": [480, 640], "offset": 512}
 ```
 
-### 18.3 Checks and extents over N-D values
+- **`shape`** is `[rows, columns]`: the file's, in C order (row by row,
+  each row's values together). An HDF5 or `.npy` file says it, and a given
+  `shape` that differs raises when opened (`SourceChangedError`), as a
+  changed `dtype` does; `checked()` always writes it. A raw file needs it.
+  A shape with a zero, or of 2^53 values or more, is a `SpecError`.
+- **Types**: numbers and booleans, stored as `f4`, `f8`, `i1`... `i8`,
+  `u1`... `u8`, `b1`. Strings, enums, compound datasets and other ranks
+  raise when opened, the last saying the rank found (a 1-D dataset is a
+  column: `ss.Hdf5`).
+- **Fortran order** is not a field. An `.npy` written in Fortran order
+  raises, saying to save `np.ascontiguousarray(a)`, or to describe the file
+  as `raw` with its shape reversed: a raw file written in Fortran order *is*
+  the C-order array of the reversed shape (its transpose), and is described
+  as that. One layout, no `order` to get wrong.
+- **Raw**: the values are packed, row after row, from `offset`; there is no
+  `stride`. A file shorter than `offset + rows × columns × itemsize` raises;
+  bytes after the array are not part of it (a FITS file's padding).
+- **No image-file kinds** (PNG, TIFF, JPEG): each needs a decoder (a
+  dependency, against requirement 9) and most are compressed. An
+  uncompressed single-strip TIFF or a FITS image is `raw` with an `offset`.
+- **Files** (5.1) are as for any spec: `path`, `url` or `self`, and
+  `files()`, `relocated()`, `ss.bundle`, confinement and signing cover an
+  `Array2D` as they cover an `ArraySpec`.
 
-**Blocks are 65,536 values in C order** (proposed). The rule of 6.1 is
-kept, counting **values** rather than rows: block k holds values
-`65536·k` to `65536·(k+1)` of the array the spec selects, laid out in C
-order (row by row, the last axis fastest), counted from the first value of
-the file's row 0. A 1-D array's blocks are exactly today's. A frame of
-480 × 640 is 4.7 blocks; a 4,096 × 4,096 image, one row, is 256 blocks.
+**Checks** are 6.1's, counting **values** instead of rows: block k holds
+values `65536·k` to `65536·(k+1)` of the array in C order, the last block
+shorter. Each value is hashed as little-endian bytes of its type, booleans
+one byte, so compression, chunking and byte order never change a check, and
+an image's blocks are exactly those of its values flattened into a 1-D
+array. The check has no `firstBlock` (it is always 0: the array is whole)
+and its blocks say `values`, not `rows`. A 4,096 × 4,096 image is 256
+blocks, about 25 kB of check. A file that has changed shape raises when
+opened, before any block is read.
 
-| Alternative | Why not (for now) |
-|---|---|
-| blocks of 65,536 **rows** | a row may be a whole image or volume: one block of gigabytes |
-| blocks of whole rows, as many as fit in 65,536 values | a row larger than that is still one block; a single image is one row |
-| blocks on the HDF5 file's chunks | a check would depend on how the file is stored, against 6.1 (compression, chunking and byte order never change a check); `.npy` and raw files have no chunks |
-| N-D tiles (fixed hyper-rectangles) | reads of a plane across the last axis get cheaper, but the rule, extents and growth get harder; can be added as a second check kind if a measured need appears (18.9) |
-
-- **Fields.** A binary check's blocks say `values` (was `rows`); a CSV
-  check's blocks still say `rows` (records). The check gains `rowShape`
-  (the selected row's shape, left out when `[]`); a file whose row shape
-  now differs raises, as a changed `dtype` does. `firstBlock` is the block
-  holding the extent's first value, `(start × cells) // 65536`, where
-  `cells` is the product of `rowShape` (1 for 1-D). A row shape with a
-  zero, or more than 2^53 − 1 values in the extent, is a `SpecError`.
-- **The last block ends with the extent** (always at a row boundary), so
-  the same rows give the same check, whatever follows; a block may end in
-  the middle of a row, which changes nothing.
-- **Growth** is 6.3's, along axis 0: frames appended to a raw file keep
-  every earlier block, and the last block is re-hashed as rows arrive, so a
-  template with `updates: "append"` follows a growing frame file as it does
-  a growing column. HDF5 files still may not grow (open question 1); a
-  `.npy` cannot (its header holds the shape).
-- **What a block hashes** (6.1, unchanged in principle): the selected
-  values, each as little-endian bytes of its type, booleans one byte, in C
-  order of the selection. So a crop, a transposed copy (another shape) and
-  the same values with another row shape are three different arrays, and
-  the same values stored chunked, compressed, big-endian or in another
-  container are one.
-- **Cost.** About 100 bytes of check per 65,536 values, as for columns:
-  1.6 MB of JSON for a 4 GB `float32` volume. Reading verifies every block
-  any value of the read touches, so a region costs the blocks its rows'
-  span covers: a 256 × 256 tile of a 4,096-wide image reads 16 blocks, a
-  million values, for its 65,536 (16 times the tile), and a plane across the *last* axis of
-  a volume reads the whole volume. Put the axis you slice along first (a
-  stack's frames, a volume's z), which the writer does (18.5).
-
-**Identity** (7.5) needs nothing new: an array's identity already holds
-its kind, selection (now with `select` and a raw file's `rowShape`), its
-extent and its check (now with `rowShape`, and blocks of values), so
-`dataSha256` covers N-D values in one canonical order, C order of the
-selection, little-endian. Unchecked arrays are their stat, as now.
-
-### 18.4 Reading N-D arrays
-
-`ArraySource` stays lightspeed's 1-D protocol. A reader gains three
-members, which a 1-D reader has too (`row_shape == ()`):
+**Reading**:
 
 ```python
-with ss.Hdf5("camera.h5", "/frames").checked().open() as frames:   # an ArrayReader
-    frames.length          # 1200: rows, as now
-    frames.row_shape       # (480, 640)
-    frames.shape           # (1200, 480, 640)
-    frames.read_range(10, 12)                     # shape (2, 480, 640)
-    frames.read_region(np.s_[10, 100:300, :])     # shape (200, 640): frame 10, cropped
-    for slab in frames.iter_blocks(16):           # (16, 480, 640) at a time, in order
-        ...
-    with ss.Hdf5("camera.h5", "/frames").open("double") as d:   # column types, as 7.1
-        d.read_range(0, 1).dtype                  # float64
+spec = ss.Array2D.npy("map.npy").checked()
+with spec.open() as image:                         # an Array2DReader
+    image.shape                                    # (300, 400)
+    image.dtype                                    # float64: as stored
+    image.read()                                   # the whole array
+    image.read(rows=slice(100, 200), columns=slice(0, 50))    # shape (100, 50)
+with spec.open("double") as image:                 # a column type (7.1), cell by cell
+    ...
 ```
 
-- **`read_region(key)`**: a tuple of whole numbers and slices of step 1,
-  one per axis from the first (axes left off are whole), as numpy's basic
-  indexing gives them; a step, a list, a mask or `...` is a `TypeError`,
-  and anything outside the array an `IndexError` (never clipped, unlike
-  numpy). Negative numbers count from the end, as in numpy.
-- **Column types** (7.1) apply cell by cell: `double`, `integer`,
-  `natural`, `boolean` and `category` (codes) open N-D arrays; `text`,
-  `date`, `datetime` and `calendarPeriod` raise for one. `unit` and
-  `origin` (datetimes stored as numbers) are 1-D only.
-- **Memory**: a reader keeps verified blocks within 32 MB (6.2), as now.
-- lightspeed's protocols do not change: anything taking an `ArraySource`
-  takes only 1-D readers, and a reader of an N-D array raises when given to
-  one (18.7).
+- **`read(rows=, columns=)`** takes slices of step 1 (or `None`, all);
+  negative numbers count from the end, as in numpy; a step, or a slice past
+  the array's edge, raises (`TypeError`, `IndexError`): never clipped.
+- **What is verified**: every block a read touches. `rows` are cheap; a
+  narrow `columns` slice still reads whole rows (a column of a 4,096-wide
+  image reads every block). Verified blocks are kept within 32 MB (6.2).
+- **`open(dtype)`** converts as 7.1's table does, for `double`, `integer`,
+  `natural`, `boolean` and `category`; other types raise.
+- **Identity** (7.5): its kind, file selection (dataset), `shape`, `dtype`
+  and blocks, as for a 1-D array; unchecked, its stat.
 
-### 18.5 Level 2: columns with cell axes
+### 18.2 Level 2: a recording's `images`
 
-A column may hold an array per row (proposed). It lists its **cell
-axes**, in order (the order of the array's axes after the first):
+A recording gains **`images`** beside `tables` (proposed): each is one
+`Array2D` with what its values and axes mean. A recording has at least one
+table or image; `tables` may be empty.
 
 ```json
-{"name": "spectrogram", "x": "time",
- "columns": [{"name": "time", "dtype": "datetime"},
-             {"name": "power", "dtype": "double", "unit": "dB", "label": "Power",
-              "axes": [{"name": "frequency", "size": 1025, "unit": "Hz", "label": "Frequency",
-                        "coords": {"kind": "range", "start": "0", "step": "24.4140625"}}]}],
- "parts": [{"arrays": {"time": {"kind": "range", "start": "2026-12-18T09:00:00.02048Z", "step": "20.48 ms"},
-                       "power": {"kind": "hdf5", "file": {"kind": "path", "path": "spec.h5"},
-                                 "dataset": "/spectrogram/power", "rows": [0, 175781], "check": {...}}}}]}
+{"seriessource": 1, "kind": "recording", "id": "sound",
+ "tables": [...],
+ "images": [
+   {"name": "spectrogram", "dtype": "double", "unit": "dB", "label": "Power",
+    "values": {"kind": "hdf5", "file": {"kind": "path", "path": "sound.h5"}, "dataset": "/power",
+               "shape": [1025, 2928], "check": {...}},
+    "rowAxis": {"name": "frequency", "unit": "Hz", "label": "Frequency",
+                "edges": {"kind": "hdf5", "file": {"kind": "path", "path": "sound.h5"},
+                          "dataset": "/frequency_edges", "check": {...}}},
+    "columnAxis": {"name": "time", "dtype": "datetime",
+                   "centres": {"kind": "range", "start": "2026-12-18T09:00:00.02048Z", "step": "20.48 ms"}}}]}
 ```
 
-An hour of sound at 50,000 Hz, in windows of 2,048 samples every 1,024
-(20.48 ms): 1,025 frequencies 24.4140625 Hz apart, each row at its
-window's centre.
-Python: `ss.Column("power", "double", unit="dB", axes=[ss.Axis("frequency",
-1025, coords=ss.Range(0, "24.4140625"), unit="Hz")])`.
+A minute of sound at 50,000 Hz, in windows of 2,048 samples every 1,024
+(20.48 ms), each at its window's centre, 1,025 frequency bins between
+stored edges. Python:
 
-**An axis** has `name`, `size`, and optional `unit`, `label`,
-`description`, and **coordinates**, one of:
+```python
+ss.Image("spectrogram", ss.Array2D.hdf5("sound.h5", "/power"), unit="dB", label="Power",
+         row_axis=ss.ImageAxis("frequency", unit="Hz", edges=ss.Hdf5("sound.h5", "/frequency_edges")),
+         column_axis=ss.ImageAxis("time", centres=ss.Range("2026-12-18T09:00:00.02048Z", "20.48 ms")))
+```
+
+**An image**: `name`, `values` (an `Array2D`), `dtype` (default `double`),
+and optional `unit`, `label`, `description`, `categories`, `rowAxis`,
+`columnAxis`.
+
+- **Names**: an image's name follows the column-name rule and is unique
+  among the recording's column, table and image names, so limelight's
+  `id['name']` names a column or an image, never both.
+- **Types**: `double` (float64; NaN is a missing value), `integer`,
+  `natural`, `boolean`, and `category` with `categories` (codes, as 7.1:
+  a code not listed raises when read). Other types, `nullable`, and
+  `category` without `categories` are a `SpecError`. No status (7.6).
+- **No parts, joins, templates or following**: an image is one array in one
+  file. Templates (section 8) make tables only; `after()` (section 10)
+  keeps images that are unchanged and raises for one that is not, since an
+  image never grows.
+
+**An axis** (`rowAxis`: down the array's rows, its first index;
+`columnAxis`: along each row, its second) has optional `name`, `unit`,
+`label`, `description`, `dtype` (`double`, the default, or `datetime`), and
+at most one of:
 
 | Field | Holds | Rules |
 |---|---|---|
-| none | positions 0 to size − 1 | |
-| `coords`: a range | `{"kind": "range", "start", "step"}`, exact numbers (7.2's number range) | `step` ≠ 0: it may be **negative** (an image's rows from the top down); no `startRow` |
-| `coords`: a file array | a level-1 1-D array of `size` numbers, the value at each index | finite, strictly increasing or strictly decreasing, or `SourceChangedError` when read |
-| `edges`: a file array | `size + 1` numbers, where each cell begins and ends (a `pcolormesh` grid of uneven bins) | as `coords`; a range is never `edges` (it is a range of centres, half a step in) |
+| none | positions 0 to n − 1 | `dtype` `double` |
+| `centres`: a range | `{"kind": "range", "start", "step"}`, exact, as 7.2's; cell i's centre is `start + i × step` | a number range may **step down** (an image's rows from the top); a `datetime` range steps up; `step` ≠ 0; no `startRow` |
+| `centres`: an array | a level-1 1-D array (`ss.Hdf5`, `ss.Npy`, `ss.Raw`) of n values | strictly increasing or strictly decreasing, finite |
+| `edges`: an array | n + 1 values: where each cell begins and ends (uneven bins) | the same |
 
-- **Coordinates belong to the column**, the same in every part (proposed):
-  a spectrogram's frequencies, an image's pixel positions. Data whose grid
-  changes from file to file is two columns, or two tables. A coordinate
-  array is read and checked as any array is (`files()`, `relocated()`,
-  `bundle`, confinement and signing cover it).
-- **Cell axes are numbers.** A unit is a label, as for columns; a time unit
-  makes an elapsed-time axis (7.2's table of axes). Time as a *cell* axis
-  is rare: time goes in rows, where it has the x column's moments, ranges,
-  parts and gaps.
-- **Names**: an axis's name matches the column-name rule and is unique
-  within its column, and is not the name of the table's x column, so a plot
-  can name any axis of the data, rows included (18.6). The row axis is
-  named by the table's x column, or `"row"` in a table with no x (so no cell
-  axis is called `"row"`).
-- **The part's array** for such a column has rank `1 + len(axes)`, its
-  first axis the rows, and its other axes exactly the sizes the column
-  gives (after `select`), or **rank `len(axes)`: then it is one row**
-  (proposed), `rowCount` 1: a single image stored as an ordinary 2-D
-  dataset needs no axis of size 1. The rank decides, never the values; any
-  other rank or size raises when the array is opened (`SourceChangedError`;
-  a `SpecError` when the spec already shows it, as for a raw `rowShape`).
-- **Types**: `double`, `integer`, `natural`, `boolean`, and `category`
-  with `categories` (a segmentation mask, a land-use map). An N-D column of
-  any other type, or a `nullable` integer N-D column, is a `SpecError`
-  (proposed: NaN is a double's missing value; 18.9). The x column is never
-  N-D.
-- **Status** (7.6) is per row, as now: a 1-D array of codes, one per row
-  (a dropped frame, a spectrum taken while saturated). Missing *cells* are
-  NaN in a `double` column; status per cell is deferred (18.9).
-- **Identity** (7.5): a column's identity gains `axes`, each `{"name",
-  "size", "coords" | "edges": <a range's exact identity, or the array's
-  identity>}`, so changing the grid makes caches stale and relabelling an
-  axis does not. Units, labels and descriptions stay out, as for columns.
-- **Reading**: `part.arrays["power"]` is an N-D reader of the column's
-  type (18.4), `shape (rows, 1025)`. A column's coordinates are read
-  through the recording: `recording.axis_values("power", "frequency")` gives
-  float64 centres, `recording.axis_edges(...)` float64 edges (`size + 1`:
-  a range's exact centres ± half a step; stored centres' midpoints, the
-  ends half a neighbour's step out; stored edges as they are), and both
-  raise for a decreasing or uneven stored array as 7.2 does for x.
-- **Helpers** (7.7) take `axes=`: `ss.from_hdf5("camera.h5", "/frames",
-  step="33 ms", start=..., axes=["y", "x"])`, `ss.from_npy("image.npy",
-  axes=["y", "x"])` (one row: the rank equals the axes), each name or an
-  `ss.Axis`. A dataset of rank 2 or more without `axes=` raises, saying to
-  give them, rather than guess (today it raises "name a column").
-- **Templates** (section 8) and the writer's rollover take N-D columns
-  unchanged: their files' arrays are N-D, and the column's axes must match
-  between files (`partsFromFiles`, 12.5).
+- **n** is the image's rows for `rowAxis` and its columns for `columnAxis`.
+  A stored array of another length raises when opened
+  (`SourceChangedError`; a `SpecError` when its `rows` already show it).
+  A range is never `edges`: a range of edges is the range of centres half
+  a step in, so there is one way to say it.
+- **Coordinates are numbers or moments.** A `double` axis's values are
+  float64 (stored as `f4` or `f8`), with a unit that is a label, and a time
+  unit (`ns`... `day`) makes it elapsed time, as for an x column (7.2's
+  table of axes). A `datetime` axis's values are moments: a range's start
+  a moment ending `Z` and its step a duration, or a stored array of int64
+  nanoseconds since 1970 (7.1); so a spectrogram's time lines up with a
+  table's `datetime` x on one UTC axis. A range whose start disagrees with
+  the axis's `dtype` is a `SpecError`. Dates, calendar periods and text
+  coordinates are refused (`SpecError`), as is a `datetime` axis whose
+  coordinates step down.
+- **Identity** (7.5): `dataSha256` gains each image's name, `dtype`,
+  category codes and labels, its array's identity, and each axis's `dtype`
+  and coordinates (a range's exact start and step; an array's identity),
+  noting `centres` or `edges`. Names of axes, units, labels and descriptions
+  stay out, as for columns.
 
-**Lining up with tables.** The rows of an N-D column are a table's rows,
-so their places on x are 7.2's: a spectrogram's x is the time of each
-window's centre (a range, `start` the first centre and `step` the hop), a
-camera's x each frame's timestamp (stored, often a CSV column beside the
-frames), and both sit on the same `utc` (or elapsed) axis as any other
-table's x, by `lightspeed.axis_kind` and `lightspeed.axis_x` (13.2). A row
-is drawn from halfway to the row before to halfway to the row after
-(half its own step at a part's ends; at most half of `gapOver` either side
-when it is given), and parts that do not join (7.3) leave a gap.
-
-**Writing** (proposed: in the first step, since limelight's capture writes
-what it captures). `RecordingWriter` writes N-D columns to HDF5:
+**Reading** an image:
 
 ```python
-with ss.RecordingWriter("spec.h5") as out:
-    out.table("spectrogram", x=ss.Range("2026-12-18T09:00:00.02048Z", "20.48 ms"),
-              columns=[ss.Column("power", "double", unit="dB",
-                                 axes=[ss.Axis("frequency", 1025, coords=ss.Range(0, "24.4140625"), unit="Hz")])])
-    for block in stft_blocks():                     # each shape (n, 1025)
-        out.write("spectrogram", {"power": block})
+with spec.open() as recording:
+    image = recording.images["spectrogram"]        # an ImageReader, opening its files when first read
+    image.shape                                    # (1025, 2928)
+    image.read()                                   # float64, as the image's dtype says (7.1)
+    image.read(rows=slice(0, 100), columns=slice(1000, 2000))
+    image.row_axis.edges()                         # float64, 1,026 edges
+    image.row_axis.centres()                       # float64, 1,025 midpoints of the edges
+    image.column_axis.centres()                    # datetime64[ns], 2,928 window centres
+    image.column_axis.range                        # exact start and step (Fractions, as a RangeSource), or None
+    spec.images["spectrogram"].column_axis         # the ss.ImageAxis, with its unit and label
 ```
 
-- One dataset `/<table>/<column>` of shape `(rows, *sizes)`, growing along
-  rows; a stored axis is written as `/<table>/<column>.<axis>` (once, from
-  `ss.Axis(..., coords=np.array(...))`). A single image is written as one
-  row (`out.write("image", {"z": img[np.newaxis]})`).
-- Chunks are whole rows, as many as fit in 65,536 values (at least one),
-  split along the cell axes only if a row is larger than 64 MB: how it is
-  stored, which no check depends on (6.1).
-- CSV refuses an N-D column (`ValueError`, saying to use HDF5).
+- **`centres()`** and **`edges()`** always give both: stored centres as
+  they are, their edges the midpoints between them, the ends half a
+  neighbour's step out; stored edges as they are, their centres the
+  midpoints; a range's exact values, rounded once (7.4); positions 0 to
+  n − 1 and edges −0.5 to n − 0.5. An axis of one cell with stored centres
+  has no edges (`ValueError`, saying to store edges).
 
-**Deferred** at level 2: status per cell; coordinates per part; 2-D
-(curvilinear) coordinates; time as a cell axis; N-D `text` or dates.
+### 18.3 Writing images
 
-### 18.6 limelight: the `.pfig` and an `image` artist
+The writer (section 12) writes an image in one call (proposed), to HDF5:
 
-**Packages: no new format** (proposed). A figure package (`.pfig`,
-`.pfigf`) holds each dataset as `datasets/<id>.ssrec` with its files, every
-array checked, confined and bundled through `ss.bundle` (15.2, 16.13), and
-an N-D column is just a column of such a recording: its HDF5 dataset,
-`.npy` or raw file is bundled like any other (`ss.bundle` copies an N-D
-dataset's first rows with all its cells, a stored axis array whole), the
-manifest gives each dataset's `dataSha256`, and a referenced dataset is
-checked by it. Captured images are written with `RecordingWriter` to HDF5,
-as large series are (15.3): one dataset per captured image. Only the
-artists are new.
+```python
+with ss.RecordingWriter("results/map.h5") as out:
+    out.image("height", heights, unit="m", label="Height",                       # heights: (300, 400) float64
+              row_axis=ss.ImageAxis("north", unit="m", centres=ss.Range("29.95", "-0.1")),
+              column_axis=ss.ImageAxis("east", unit="m", edges=east_edges))      # a numpy array of 401
+spec = out.spec                                       # checked, with spec.images["height"]
+```
 
-**The artist** (proposed): one `image` artist draws two axes of an N-D
-column across and up a panel, coloured by value, every other axis fixed at
-an index or by a slider. `imshow` (an even grid) and `pcolormesh` (any
-grid) are one artist: whether the data's coordinates are ranges or arrays
-decides how it is drawn. In the language reference
-(`limelight-v1-05-figure-12-figurespec-plotartists.dhall`):
+- **`out.image(name, values, *, dtype="double", unit=None, label=None,
+  description=None, categories=None, row_axis=None, column_axis=None)`**:
+  `values` a 2-D numpy array, written whole as the dataset `/<name>/values`;
+  an axis's `centres=` or `edges=` may be a numpy array, written as
+  `/<name>/rowAxis` or `/<name>/columnAxis`, or an `ss.Range`. Each name
+  is written once; a second `image()` of one name raises.
+- **Types** are 12.1's for columns: a double image is stored as given
+  (float32 only if given float32), and an integer or boolean array given
+  without `dtype=` raises, saying to give it, rather than guess. A masked
+  array raises, saying to fill it with NaN.
+- **Storage** is the writer's: chunked, compressed only with
+  `ss.Hdf5Options` (12.2), neither of which changes a check.
+- **A CSV writer** and a writer with `rollover` raise `ValueError` on
+  `image()` ("an image is written to one HDF5 file").
+
+### 18.4 limelight: the `.pfig` and an `image` artist
+
+**Packages: no new format.** A dataset is `datasets/<id>.ssrec` with its
+files (15.2); its images are bundled and checked as its columns are
+(`ss.bundle` copies an image's array and stored axes whole), and captured
+images are written with `out.image` (15.3).
+
+**The artist** (proposed): one `image` artist draws an image, each cell
+coloured by its value. `imshow` (an even grid) and `pcolormesh` (any grid)
+are one artist: how it is drawn follows from the coordinates (18.5). In the
+language reference (`limelight-v1-05-figure-12-figurespec-plotartists.dhall`):
 
 ```dhall
--- An image artist draws a column whose rows hold arrays (doc/seriessource.md,
--- section 18): two of its axes across and up the panel, each cell coloured by
--- its value. `z` is `dataset['column']`. `horizontal` and `vertical` name the
--- axes drawn: a cell axis, or the rows (the table's x column, or "row" in a
--- table without one); left out, a column with one cell axis draws its rows
--- across and that axis up (a spectrogram), and one with two cell axes in a
--- table of one row draws the second across and the first up (an image, as
--- `imshow` does). Every other axis is held at `at`'s index, or at
--- `atParameter`'s integer control parameter (a frame slider). Missing cells
--- (NaN, rows whose status is not valid, a log scale's values <= 0) are drawn
--- in `missingColor`, transparent when unset.
+-- An image artist draws an image of a dataset (doc/seriessource.md, section
+-- 18): its columns across the panel and its rows up it, or with `transpose`
+-- its rows across and its columns up. `image` is `dataset['image']`. Missing
+-- cells (NaN; a log scale's values <= 0) are drawn in `missingColor`,
+-- transparent when unset.
 let ImageScale = < linear | log >
 
 let ImageInterpolation = < nearest | auto >
 
 let ImageAspect = < auto | equal >
 
-let AxisIndex = { axis : Text, index : Natural }
-
-let AxisParameter = { axis : Text, controlParameter : Core.ControlParameterId }
-
 let ImageArtist =
       { id : Core.Id
-      , z : Text
-      , horizontal : Optional Text
-      , vertical : Optional Text
-      , at : List AxisIndex
-      , atParameter : Optional AxisParameter
+      , image : Text
+      , transpose : Optional Bool
       , label : Optional Core.DisplayText
       , colormap : Optional Text
       , vmin : Optional Double
@@ -2944,52 +2854,56 @@ let PlotArtist =
       | stem : StemArtist | image : ImageArtist >
 ```
 
-`refs.artist_kind` tells it by `z` (always written), checked before the
-others, until language-v2's tags. `AxisSpec` gains `inverted : Optional
-Bool` (an axis drawn from high to low: `imshow`'s default puts row 0 at the
-top). Python: `writer.ImageArtist(array, horizontal=, vertical=, at=,
-at_parameter=, colormap=, vmin=, vmax=, scale=, colorbar=, color_label=,
-interpolation=, aspect=, alpha=, missing_color=, ...)` and `Panel(images=[...])`.
+`refs.artist_kind` tells it by `image` (always written), checked before
+the others, until language-v2's tags. `AxisSpec` gains **`inverted :
+Optional Bool`**: an axis drawn from high to low (`imshow` without
+`extent` puts row 0 at the top by inverting y). Python:
+`writer.ImageArtist("sound['spectrogram']", transpose=, colormap=, vmin=,
+vmax=, scale=, colorbar=, color_label=, interpolation=, aspect=, alpha=,
+missing_color=, ...)` and `Panel(images=[...])`.
 
 | Field | Default | Rule |
 |---|---|---|
-| `colormap` | `viridis` | one of a fixed list that every renderer draws the same: `viridis`, `plasma`, `inferno`, `magma`, `cividis`, `gray`, `Greys`, `RdBu`, `coolwarm`, `PuOr`, `BrBG`, `twilight`, each also with `_r`; anything else fails `verify`. A `category` column uses `tab10`/`tab20` by code order, or each category's colour, and has no `vmin`, `vmax` or `scale` |
-| `vmin`, `vmax` | the finite minimum and maximum of what is drawn | `vmin < vmax`; required with `atParameter`, so frames compare (a slider that rescales each frame would mislead) |
+| `transpose` | false | false: columns across, rows up, as `imshow` and `pcolormesh` draw an array. True for data stored with time down its rows |
+| `colormap` | `viridis` | one of a fixed list every renderer draws the same (18.8): `viridis`, `plasma`, `inferno`, `magma`, `cividis`, `gray`, `Greys`, `RdBu`, `coolwarm`, `PuOr`, `BrBG`, `twilight`, each also with `_r`; anything else fails `verify`. A `category` image uses `tab10` (`tab20` above 10 categories, refused above 20) by the categories' order, and has no `vmin`, `vmax` or `scale` |
+| `vmin`, `vmax` | the finite minimum and maximum of the image | `vmin < vmax` |
 | `scale` | `linear` | `log` needs `vmin > 0` |
-| `colorbar` | true | labelled `colorLabel`, else the column's label and unit |
+| `colorbar` | true | labelled `colorLabel`, else the image's label and unit |
 | `interpolation` | `nearest` | `auto` is matplotlib's antialiasing when there are more cells than pixels; nothing else is offered |
-| `aspect` | `auto` | `equal` needs both drawn axes in one unit |
+| `aspect` | `auto` | `equal` needs both axes `double` in one unit |
+| `alpha` | 1 | 0 to 1 |
 | `missingColor` | transparent | a colour, as `color` fields are |
+| `visibleWhen` | always | as for other artists |
 
-**`semantic.py`** (`verify`) refuses, when the package opens:
-an image artist on a column with no cell axes ("draw it with a line or
-timeSeries"), and a line, scatter, stem or timeSeries on one with them
-("draw it with an image"); `horizontal`, `vertical`, `at` and
-`atParameter` naming an axis the column does not have, the same axis twice,
-an axis left neither drawn nor held, an index past the axis's size, or a
-parameter that is not an integer one whose range is within the axis; a
-drawn axis whose kind does not match the panel's axis (the rows on a `utc`
-or `dates` x need a `timeSeries` axis, any number axis a `continuous` one);
-a discrete panel axis; and the rules of the table above. **A drawn slice
-of more than 16,777,216 cells (4,096²)** is refused, with "crop it with
-`rows` or `select`, or wait for image pyramids" (18.7): the viewer reads a
-slice whole.
+**`semantic.py`** (`verify`) refuses, when the package opens: an `image`
+naming a column, or a line, scatter, stem or timeSeries naming an image; a
+drawn axis whose kind does not match the panel's (a `datetime` axis needs a
+`timeSeries` panel axis; any `double` axis a `continuous` one, elapsed time
+included; a discrete panel axis is refused); the rules of the table above;
+and **an image of more than 16,777,216 cells** (4,096²): "crop or
+downsample it before writing it; images this large wait for tiles (18.7)".
+The viewer reads an image whole, so there is no pyramid and no frame
+slider.
 
-**Capture** (`mpl_capture.CapturingAxes`), each call drawn in the preview
-as matplotlib draws it and recorded as a dataset and an `image` artist;
-anything the figure cannot hold warns with `MplCaptureWarning`, as now:
+**Capture** (`mpl_capture.CapturingAxes`): each call drawn in the preview
+as matplotlib draws it and recorded as an image and an `image` artist;
+anything a figure cannot hold warns with `MplCaptureWarning`, as now.
 
 | Call | Recorded as |
 |---|---|
-| `imshow(A, extent=, origin=, cmap=, vmin=, vmax=, norm=, aspect=, interpolation=, alpha=)`, `A` 2-D numbers or a masked array | a one-row table, column `z` (or `name=`), axes `y` (rows) and `x`; coordinates ranges from `extent` and `origin` (pixel centres, half a pixel in, stepping down where matplotlib draws row 0 at the larger y; without `extent`, positions); the panel's y axis `inverted` whenever matplotlib's is (as `imshow` leaves it by default); masked cells NaN; `aspect` `equal` (imshow's default) or `auto`; `interpolation` `nearest`, else `auto` with a warning if it was another |
-| `pcolormesh(C)`, `(X, Y, C)` with `X`, `Y` 1-D or a separable mesh, `shading` `flat`, `nearest` or `auto` | the same, with `coords` (centres) or `edges` (`flat`): ranges when evenly spaced, else stored. When `X` is dates, the rows are `X`: a table with x `time` (a range when every step is equal, else stored, as 15.3), the column holding `C` transposed, so the image lines up with the panel's other series |
-| `fig.colorbar(im)`, `plt.colorbar(im)` | `colorbar` true, its label as `colorLabel`, as for scatters (`_with_colorbar`) |
+| `imshow(A, extent=, origin=, cmap=, vmin=, vmax=, norm=, aspect=, interpolation=, alpha=)`, `A` 2-D numbers or a masked array | an image (`name=`, else `image`, numbered), its axes ranges of pixel centres from `extent` and `origin` (half a pixel in; stepping down where matplotlib draws row 0 at the larger y; without `extent`, positions); the panel's y `inverted` whenever matplotlib's is; masked cells NaN; `aspect` `equal` (imshow's default) or `auto`; `interpolation` `nearest`, else `auto`, with a warning if it was neither |
+| `pcolormesh(C)`, `(X, Y, C)`, `X` and `Y` 1-D (or a mesh whose rows, or columns, repeat), `shading` `flat`, `nearest` or `auto` | an image of `C`, its axes `centres` or `edges` (`flat`) from `X` and `Y`: ranges when evenly spaced (exactly, as 15.3 finds a range x), else stored; `X` of `datetime64` makes a `datetime` axis |
+| `fig.colorbar(im)`, `plt.colorbar(im)` | `colorbar` true, its label as `colorLabel` |
 | `norm=LogNorm(...)`, `Normalize(...)` | `scale`, `vmin`, `vmax` |
 | `vmin`, `vmax` not given | the values matplotlib chose, written, so the figure matches the preview |
-| an RGB(A) image, `gouraud` shading, a curvilinear mesh, a colormap not in the list, `contour`, `contourf`, `matshow`, `specgram`, `hist2d`, `hexbin` | drawn in the preview only, with a warning naming the call |
+| an RGB(A) image, `gouraud` shading, a curvilinear mesh, a colormap not in the list, an image over the cap, `contour`, `contourf`, `matshow`, `specgram`, `hist2d`, `hexbin` | drawn in the preview only, with a warning naming the call |
 
-**Captured**, a figure script (a spectrogram under its signal on one time
-axis, and a camera image beside it):
+**Today** (found while designing) `imshow`, `pcolormesh` and `contour`
+pass through `CapturingAxes.__getattr__` to the real Axes with no warning,
+so a captured figure silently lacks them: step N0 makes them warn now.
+
+**Captured**, a figure script (a spectrogram under its signal, on one time
+axis):
 
 ```python
 import numpy as np
@@ -2998,187 +2912,99 @@ from limelight import mpl_capture
 
 fs = 50_000
 start = np.datetime64("2026-12-18T09:00:00", "ns")
-sound = np.load("sound.npy")                                   # 3 minutes, float32
+sound = np.load("sound.npy")                                   # a minute, float32
 times = start + np.arange(len(sound)) * np.timedelta64(20_000, "ns")
-f, t, sxx = signal.spectrogram(sound, fs, nperseg=2048, noverlap=1024)   # t: window centres, 20.48 ms apart
+f, t, sxx = signal.spectrogram(sound, fs, nperseg=2048, noverlap=1024)   # sxx: (1025, 2928)
 
-fig, (top, bottom) = mpl_capture.subplots(2, 1, sharex=True)   # one time axis
-top.plot(times, sound, name="sound")                           # 9 M points: a large series (15.3)
+fig, (top, bottom) = mpl_capture.subplots(2, 1, sharex=True)
+top.plot(times, sound, name="sound")                           # 3 M points: a large series (15.3)
 mesh = bottom.pcolormesh(start + np.round(t * 1e9).astype("timedelta64[ns]"), f, 10 * np.log10(sxx),
                          shading="nearest", cmap="magma", vmin=-120, vmax=-20, name="spectrogram")
 fig.colorbar(mesh, ax=bottom, label="Power (dB)")
 fig.write_pfig("_build/figures/sound.pfig")
-
-fig, ax = mpl_capture.subplots()
-image = np.load("frame.npy")                                   # 480 x 640 uint16
-im = ax.imshow(image, extent=(0, 6.4, 4.8, 0), cmap="gray", vmin=0, vmax=4095, name="camera")
-fig.colorbar(im, ax=ax, label="Counts")
-fig.write_pfig("_build/figures/camera-frame.pfig")
 ```
 
-`sound.pfig` holds two datasets (`sound`, `spectrogram`) and
-`camera-frame.pfig` one (`camera`), each `datasets/<id>.ssrec` beside an
-HDF5 file written by `RecordingWriter`. `spectrogram` is a table with x
-`time` (a range, `"2026-12-18T09:00:00.02048Z"` every `"20.48 ms"`, since
-every step of `t` is equal) and a column `z` with an axis `frequency`
-(1,025, a range from 0 by 24.4140625), its values `sxx` transposed so rows
-are times; `camera` is one row, its column `z` with axes `y` (480, a range
-from 0.005 by 0.01: `extent`'s top is 0, so row 0 is at the top, and the
-panel's y axis is `inverted`, as matplotlib's is) and `x` (640, the same). Their `spec.json` panels carry:
+`sound.pfig`'s dataset holds the table `sound` and the image `spectrogram`:
+its `columnAxis` a `datetime` range (`"2026-12-18T09:00:00.02048Z"` every
+`"20.48 ms"`, since every step of `t` is equal), its `rowAxis` a range of
+centres from 0 by 24.4140625 Hz. Its panel carries
+`ImageArtist("sound['spectrogram']", colormap="magma", vmin=-120.0,
+vmax=-20.0, color_label="Power (dB)")` on a `timeSeries` x axis shared with
+the panel above. A built figure uses the same artist on a dataset a data
+step wrote, and `ax.image(dataset, "spectrogram", ...)` plots one in a
+captured script, as `ax.series` does for large series.
 
-```python
-Panel(images=[ImageArtist("z", data="spectrogram", horizontal="time", vertical="frequency",
-                          colormap="magma", vmin=-120.0, vmax=-20.0, color_label="Power (dB)",
-                          interpolation="auto")],
-      x_axis=AxisDataType.time_series(share_group="share-x-1"), ...)
-Panel(images=[ImageArtist("z", data="camera", horizontal="x", vertical="y", colormap="gray",
-                          vmin=0.0, vmax=4095.0, color_label="Counts", aspect="equal",
-                          interpolation="auto")], ...)
-```
+### 18.5 Drawing
 
-**Built**, a figure written with the builders from a dataset a data step
-shared (a camera's frames over time, read in place), with a frame slider:
+- **The viewer** (`qt_app`) reads the image whole (`read()`, within the
+  cap), and draws it with `imshow` when both drawn axes are ranges or
+  positions (its `extent` from the exact edges: a `datetime` axis as
+  matplotlib dates, a stepping-down range by flipping), and with
+  `pcolormesh` from `edges()` otherwise. Hover gives the cell's
+  coordinates and value (a category's label).
+- **PDF export** draws through the same code. An image is already raster:
+  `rasterize_large_artists` leaves it alone, and matplotlib embeds it at
+  the data's resolution (`nearest`) or the page's (`auto`).
+- **lightspeed** draws tables only and is not changed; limelight places a
+  `datetime` image axis on the same UTC axis as `lightspeed.axis_kind`'s
+  `utc` tables, and an elapsed one with elapsed tables.
 
-```python
-from limelight import ControlParameter, Figure, FormSpec, ImageArtist, Panel, AxisDataType, read_dataset
-
-frames = read_dataset("_build/data/camera.ssrec")      # table "frames": x "time"; column "frame", axes y, x
-frame = ControlParameter.integer(id="frame", label="Frame", default=0, min=0, max=frames.row_count("frame") - 1)
-fig = Figure(
-    id="camera", title="Camera, 18 December", datasets=[frames],
-    panels=[Panel(data=frames.id,
-                  images=[ImageArtist("frame", horizontal="x", vertical="y", at_parameter=("time", frame),
-                                      colormap="gray", vmin=0, vmax=4095, aspect="equal")],
-                  x_axis=AxisDataType.continuous(label="x", unit="mm"),
-                  y_axis=AxisDataType.continuous(label="y", unit="mm", inverted=True))],
-    forms=[FormSpec(controls=[frame.slider()])])
-fig.write_pfig("_build/figures/camera.pfig")          # refers to the dataset by id and dataSha256
-```
-
-`ax.image(dataset, column, ...)` plots a dataset the script made or read,
-as `ax.series` does for large series, through the drawing code the app
-uses. **Today** (found while designing) `imshow`, `pcolormesh` and
-`contour` pass through `CapturingAxes.__getattr__` to the real Axes with no
-warning, so a captured figure silently lacks them: step N0 below makes
-them warn now.
-
-**The viewer** (`qt_app`): reads the drawn slice with `read_region` (the
-rows in view only, for rows along x), and draws it with `imshow` when both
-drawn axes are ranges or positions (its `extent` from the exact
-coordinates) and `pcolormesh` (from `axis_edges`) otherwise; rows along
-x are placed by `lightspeed.axis_x` per part, each part drawn on its own,
-so gaps show. Hover gives the cell's coordinates and value. A slider
-(`ControlParameter.integer(...).slider()`, already in the language) bound by
-`atParameter` redraws the image for each value, reading one slice (kept
-blocks make neighbouring frames cheap). **PDF export** draws through the
-same code, so a slider's image is its parameter's default; an image is
-already raster, so `rasterize_large_artists` leaves it alone, and matplotlib
-embeds it at the data's resolution (`nearest`) or the page's (`auto`).
-
-### 18.7 lightspeed, and large images
-
-- **lightspeed** draws 1-D columns only: `plot_series`/`RecordingView` on
-  an N-D column raise `ValueError` ("`power` holds 1,025 values per row:
-  draw it with an image"), and `axis_kind`/`axis_x` work for any table, N-D
-  columns or not, which is all limelight needs to line images up.
-- **No image pyramid now** (proposed). Every case in this section's first
-  step fits 16 M cells per drawn slice: an image up to 4,096², any frame of
-  a stack, a spectrogram's rows in view. What does not: a long
-  spectrogram's overview (an hour at a 10 ms hop is 360,000 rows ×
-  1,025), a gigapixel slide, a volume's side view. These are refused by
-  `verify` until built, in this order:
-  1. **row pyramids**, for spectrograms and stacks over time: lightspeed's
-     existing pyramids along rows, kept per cell (mean, minimum and maximum
-     of each bucket of rows, for every cell), keyed by the array's identity
-     like any series (13.2). The overview of a day's spectrogram is then a
-     few hundred kB;
-  2. **2-D tiles** (256 × 256, halving per level, mean and maximum), for
-     very large images, keyed the same way.
-
-  Both are lightspeed's, not seriessource's (section 2: no pyramids).
-
-### 18.8 Steps
+### 18.6 Steps
 
 | Step | Builds | Shows it |
 |---|---|---|
-| **N0** (small, now) | limelight's capture warns on `imshow`, `pcolormesh`, `contour`, `contourf`, `matshow`, `specgram`, `hist2d`, `hexbin`, which it now passes through silently | a test |
-| **N1. Level 1** | `rowShape`, `select` (and `column` gone), blocks of values, the check's `rowShape`, N-D `hdf5`/`npy`/`raw`, `read_region`, `row_shape`, `shape`, column types per cell, Fortran-order `.npy` refused; `ss.bundle` of N-D files; growth of raw frame files | `examples/l1/08_nd_arrays.py` runs; tests against numpy reading each file whole, random shapes, selections and regions, and blocks across row ends |
-| **N2. Level 2 and writing** | `ss.Axis`, columns with `axes`, the one-row rule, coordinates and edges, identity, `axis_values`/`axis_edges`, helpers' `axes=`, `RecordingWriter` to HDF5; lightspeed refuses N-D columns | `examples/l2/10_grids.py` runs |
-| **N3. limelight** | the `image` artist (Dhall, writer, `semantic.py`), `AxisSpec.inverted`, capture of `imshow`/`pcolormesh`/colour bars, `ax.image`, the viewer with hover and slider, PDF; a new example (a spectrogram under a line on one time axis, an image, a frame slider) whose PDF joins the baseline (15.5) | the new example builds, compares and opens |
-| deferred | row pyramids, then 2-D tiles (18.7); `contour` artist; RGB images; status per cell; coordinates per part; N-D tile checks; image-file kinds; growing HDF5 (17.1) | |
+| **N0** (small, now) | limelight's capture warns on `imshow`, `pcolormesh`, `contour`, `contourf`, `matshow`, `specgram`, `hist2d`, `hexbin`, which it passes through silently today | a test |
+| **A1. Level 1** | `ss.Array2D` (`hdf5`, `npy`, `raw`), `shape`, checks of 65,536 values, `Array2DReader.read(rows=, columns=)`, `open(dtype)`, Fortran-order `.npy` refused, JSON, identity, `files()`/`relocated()`/`ss.bundle` | `examples/l1/08_two_d_arrays.py` runs; tests against numpy reading each file whole, random shapes and regions, blocks across row ends |
+| **A2. Level 2 and writing** | `images`, `ss.Image`, `ss.ImageAxis` (positions, ranges, centres, edges, `datetime`), `recording.images`, `centres()`/`edges()`, identity, `after()`'s rule, `out.image` | `examples/l2/10_images.py` runs |
+| **A3. limelight** | the `image` artist (Dhall, writer, `semantic.py`), `AxisSpec.inverted`, capture of `imshow`/`pcolormesh`/colour bars, `ax.image`, the viewer with hover, PDF; a new example (a spectrogram under its signal on one time axis, and an image) whose PDF joins the baseline (15.5) | the new example builds, compares and opens |
 
-**Risks.**
+**Risks.** Matching matplotlib pixel for pixel (`imshow`'s `origin`,
+`extent` and half-pixel edges are easy to get subtly wrong; the new
+example's baseline PDF is the test). The cap: a long spectrogram is the
+likeliest first request and is refused until 18.7.
 
-- **Every saved spec changes**: binary blocks say `values`, and `column`
-  becomes `select`. No compatibility is kept (decided 2026-12-18), but
-  every test fixture, limelight package and example bundle is rebuilt in
-  N1, and limelight must move with seriessource in one step.
-- **Reads across the last axis** of a large volume read it whole (18.3).
-  Fine for the first uses (frames, spectrograms, images); a volume viewer
-  would want tile checks.
-- **Spectrograms longer than the cap** are the likeliest first request
-  and are refused until row pyramids are built; a user may hit that first.
-- **The one-row rule** is a special case at level 2 (rank decides); its
-  error messages must say which rank was expected.
-- **Matching matplotlib** pixel for pixel: `imshow`'s default
-  interpolation and `origin` are easy to get subtly wrong; the new
-  example's baseline PDF is the test.
-- **Checks of very large arrays** are large JSON (1.6 MB per 4 GB of
-  `float32`), loaded with every `.ssrec`.
+### 18.7 Later
 
-### 18.9 Decisions for the owner
+Not designed; each may revisit the set-aside N-D design (above), whose
+answers (rows along a table's x, blocks of values, row pyramids) are
+recorded in this document's history (commit 4e9b28a):
 
-Each with the recommendation first.
+- **Frame stacks and volumes** (3-D): a camera's frames over time, with a
+  frame slider; a volume's slices.
+- **Long or live spectrograms**: more than the cap, or growing as sound
+  arrives, which need rows along a time axis, following, and pyramids.
+- **Large images**: 2-D tiles (256 × 256, halving per level) in lightspeed,
+  lifting the cap.
+- `contour` and `contourf`; RGB images; image-file kinds (a `tiff` kind
+  over `tifffile`, as an extra); a mask or status per cell; a plane of a
+  larger HDF5 dataset (18.8, 3).
 
-1. **One concept, not a separate `ArrayND`.** Every level-1 array has a
-   `rowShape` (1-D: `[]`); level 2 columns may have cell axes.
-   *Alternative:* a separate `ArrayND` kind and a `grids` list beside
-   `tables` in a recording, with its own axes, coordinates and parts:
-   more general, but it repeats x, parts, joins, templates, following and
-   identity, and a spectrogram would need a rule to line it up with a
-   table, which here is free.
-2. **Blocks of 65,536 values in C order**, the 1-D rule counting values.
-   *Alternatives:* row blocks, whole-row blocks, chunk-aligned, N-D tiles
-   (18.3's table).
-3. **Rename a binary block's `rows` to `values`**, and add `rowShape` to
-   the check. *Alternative:* keep `rows` and say it counts values for N-D:
-   no churn, but a field whose name is wrong.
-4. **`select` replaces `Hdf5(column=)`**, for every binary kind, indexes
-   and ranges, no steps. *Alternative:* keep `column` as well (two ways to
-   say one thing), or offer steps (strided reads read everything anyway).
-5. **No Fortran order**: an F-order `.npy` raises; an F-order raw file is
-   described with its shape reversed. *Alternative:* `"order": "F"`, read
-   by transposing.
-6. **No image-file kinds now** (PNG, TIFF, JPEG); uncompressed images as
-   `raw` with an offset. *Alternative:* a `tiff` kind over `tifffile`, as
-   an extra.
-7. **Coordinates belong to the column**, the same in every part; ranges
-   may step down; stored arrays as centres or edges. *Alternatives:* per
-   part (a grid per file); centres only (loses `pcolormesh`'s uneven bins).
-8. **The one-row rule**: an array whose rank equals the column's axes is
-   one row. *Alternative:* a single image must be stored with a leading
-   axis of size 1 (simpler rule, but existing 2-D datasets and `.npy`
-   images could not be read in place, against requirement 1).
-9. **N-D column types**: `double`, `integer`, `natural`, `boolean`,
-   `category` with codes; no nullable integers (NaN in `double`); status
-   per row only. *Alternative:* status per cell now (a second N-D array per
-   column: masks are common in imaging, but nothing needs it yet).
-10. **The writer writes N-D columns to HDF5 in step N2**, since capture
-    needs it; CSV refuses. *Alternative:* defer writing, and capture only
-    datasets a script already wrote (`ax.image`), not `imshow` of arrays.
-11. **One `image` artist** for `imshow` and `pcolormesh`, the drawing
-    chosen by the coordinates; `contour` deferred and warned about.
-    *Alternative:* three artists mirroring matplotlib.
-12. **A frame slider is an integer control parameter** bound by
-    `atParameter`, with `vmin`/`vmax` required. *Alternatives:* a time
-    parameter picking the nearest row (nicer for stacks over time; can
-    follow); a slider built into the image (a second mechanism).
-13. **A fixed colormap list**, checked by `verify`. *Alternative:* any
-    matplotlib name (a package would then draw only where matplotlib has
-    it, and differently across versions).
-14. **No pyramid now**: a cap of 16 M cells per drawn slice, refused by
-    `verify`; then row pyramids, then 2-D tiles, both in lightspeed.
-    *Alternative:* build row pyramids in N3, so long spectrograms work
-    from the start (about the size of step 5's series work again).
-15. **Step N0 now**: capture warns on the image calls it passes through
-    silently today.
+### 18.8 Decisions for the owner
+
+Most of the N-D draft's 15 decisions no longer arise. Each with the
+recommendation first.
+
+1. **Axes named by storage: `rowAxis` and `columnAxis`**, with the
+   artist's `transpose` saying which is drawn across. The array's axes are
+   then named for what they unambiguously are, and data stored with time
+   down its rows (an STFT written window by window) is drawn in place with
+   time across. *Alternative:* `vertical` and `horizontal`, named by how
+   they are drawn: clearer in the plot, but it ties storage to drawing, so
+   such data would have to be rewritten transposed.
+2. **`datetime` coordinates allowed**, by 7.2's rule for x columns, so a
+   spectrogram shares a UTC time axis with a recording's series.
+   *Alternative:* numbers only (elapsed seconds), which cannot line up with
+   a `datetime` x.
+3. **An HDF5 dataset must be exactly 2-D**: no `select` of one plane of a
+   3-D dataset, nor of a rectangle. *Alternative:* `index` for the leading
+   axes (one frame of a camera's stack read in place), at the cost of a
+   selection in every check and identity.
+4. **The colormap list**: `viridis`, `plasma`, `inferno`, `magma`,
+   `cividis`, `gray`, `Greys`, `RdBu`, `coolwarm`, `PuOr`, `BrBG`,
+   `twilight`, each with `_r`; `tab10`/`tab20` for categories.
+   *Alternatives:* a shorter list (the first six and `RdBu`), or any
+   matplotlib name (drawn differently across versions, and only where
+   matplotlib has it).
+5. **A cap of 16,777,216 cells**, refused by `verify`, with no pyramid.
+   *Alternative:* a larger cap (64 M cells is 512 MB of float64 in the
+   viewer), or tiles now.
