@@ -32,8 +32,9 @@ from .colors import is_color
 from .canonical import canonical, digest
 from .csvarrays import DATA_TYPES, CsvBlock, CsvCheck, Csv, CsvFormat
 from . import signin
-from .fetching import delete_downloads, download_folder, downloads, fetch
+from .fetching import MAX_TRIES, delete_downloads, download_folder, downloads, fetch
 from .errors import (
+    format_size,
     DownloadCancelled,
     DownloadRefused,
     Error,
@@ -76,5 +77,5 @@ __all__ = [
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "ValueBlock", "ValueCheck", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
-    "axis_kind", "is_color",
+    "axis_kind", "is_color", "format_size", "MAX_TRIES",
 ]
