@@ -135,11 +135,11 @@ def _extract(archive_path: Path, root: Path) -> None:
     seen: set[str] = set()
     with zipfile.ZipFile(archive_path) as archive:
         for info in archive.infolist():
-            name = check_member_name(info.filename, str(archive_path))
-            mode = info.external_attr >> 16
-            if info.is_dir() or stat.S_ISLNK(mode):
-                raise PackageError("", f"{archive_path}: {name!r} is a {'folder' if info.is_dir() else 'link'} "
+            folder = info.filename.endswith("/")
+            if folder or stat.S_ISLNK(info.external_attr >> 16):
+                raise PackageError("", f"{archive_path}: {info.filename!r} is a {'folder' if folder else 'link'} "
                                        "entry, which a figure package does not hold")
+            name = check_member_name(info.filename, str(archive_path))
             if name in seen:
                 raise PackageError("", f"{archive_path}: {name!r} is in the zip twice")
             seen.add(name)
