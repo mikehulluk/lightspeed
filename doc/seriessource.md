@@ -1485,17 +1485,17 @@ left until a measurement shows the need (review, 2026-12-18).
 
 ### 13.1 timeseries.basis
 
-- `Recording.open(spec)` (a `RecordingSpec`, or its JSON file) makes one
+- `Recording.open(spec)` (a `RecordingSpec`, or a file holding one) makes one
   channel per column; each part is a segment, its `TimeBase` from the part's
-  x: a range of `datetime`s gives a `RegularGrid` on a `TimeAnchor` at the
-  range's start; stored `datetime`s an `IrregularGrid`. Other x (calendars,
-  numbers that are not time, no x) raise, saying timeseries.basis analyses
-  time. Elapsed time (numbers in a time unit) needs an anchor from the
-  caller.
-- **Where timeseries.basis holds less than the spec, it raises rather than
-  rounds:** its anchors are whole microseconds (`TimeAnchor` is a `datetime`,
-  saved as `utc_us`), so a `start` with a part of a microsecond raises; its
-  `IrregularGrid` needs strictly increasing times, so equal times raise.
+  x: a range of `datetime`s gives a `RegularGrid`, stored `datetime`s an
+  `IrregularGrid`. Other x (calendars, numbers that are not time, no x)
+  raise, saying timeseries.basis analyses time, and pointing at
+  `open_dataset()`, which takes the times from the caller.
+- **One anchor per recording** (step 8, 16.14, replacing an anchor at each
+  range's start, which would have given a recording's segments different
+  anchors, so that an elapsed-time plot of them raised): its first moment, to
+  the microsecond below, named by the spec's id. A part's times are offsets
+  from it, so a `start` with a part of a microsecond is held, in the offset.
   Steps are read to the float its `RegularGrid` holds, and a range's
   `startRow × step` becomes the grid's start offset.
 - `save()` writes a float `dt` as the shortest decimal that reads back to the
@@ -1509,8 +1509,8 @@ left until a measurement shows the need (review, 2026-12-18).
   row is valid. Invalid rows stay in the segment as values, marked, so
   operations can see, count or exclude them; how each operation treats them
   is timeseries.basis' own design, to be settled when it is built.
-- Its own HDF5 files still open: reading one makes a `RecordingSpec` of `hdf5`
-  arrays. `open_dataset()` is replaced by a one-part spec.
+- Its own earlier HDF5 files do not open (step 8: no interface stays
+  compatible). `open_dataset()` reads a one-part spec of one dataset.
 - It reads rows in any order (`sosfiltfilt` reads the end first;
   `resample_to` reads scattered rows); blocks make that cheap for CSV too.
   Irregular coordinates are read whole into memory, as `IrregularGrid` holds
@@ -1519,7 +1519,7 @@ left until a measurement shows the need (review, 2026-12-18).
   change when a checked file is moved.
 - `large_plots.py` passes the spec on to lightspeed in place of HDF5 datasets.
 - `save()` writes through `RecordingWriter` (section 12): one HDF5 file with its
-  spec inside. Its present files still open (above).
+  spec inside.
 
 ### 13.2 lightspeed
 
@@ -2599,6 +2599,24 @@ Built on the branches `step8` of lightspeed and timeseries.basis.
 - **The writer writes several parts of a table** into one HDF5 file
   (`out.part`, 12.1), as timeseries.basis needs for a channel of several
   segments; until now only rollover made parts, one per file.
+- **timeseries.basis saves and opens specs** (its design note, "Recording
+  file format"). Neighbouring channels with the same sample times are one
+  table, so channels keep their order; each segment is a part, its x a
+  range (regular) or a stored `datetime` column (irregular), to the nearest
+  nanosecond. Segments that overlap cannot be saved, since parts may not.
+  An opened recording has one anchor (13.1). Categories without labels hold
+  integer labels; integer columns are read as floats up to 2^53. Workspace
+  results are recordings of one column with no x, their times kept in
+  memory; their last use is a `.used` file beside each, since touching the
+  result would change what seriessource checks.
+- **timeseries.basis plots through `RecordingView`.** A segment of a
+  recording is its part's `RecordingView` piece with the segment's rows; any
+  other a `pyramid_in_memory` piece. Placement is its own: a regular piece
+  from the segment's first moment and step; a stored-`datetime` piece at
+  `x0 + ns * dx`, `dx` a nanosecond in axis units, which float64 holds to
+  about half a microsecond. Building and placing are separate
+  (`LargePlot.build`, then `pieces(placement)`), so its window builds each
+  line once.
 
 ## 17. Open questions
 
