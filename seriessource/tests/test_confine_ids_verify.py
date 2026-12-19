@@ -119,14 +119,14 @@ def _template_doc(glob, pattern=None):
 def test_confined_template(tmp_path):
     (tmp_path / "logs").mkdir()
     (tmp_path / "logs" / "run-1.csv").write_text("x\n1\n")
-    template = ss.load(_write(tmp_path / "t.sstemplate", _template_doc("logs/run-*.csv")), confine=True)
+    template = ss.load_template(_write(tmp_path / "t.sstemplate", _template_doc("logs/run-*.csv")), confine=True)
     assert _read(template.scan()).tolist() == [1.0]
     for glob in ("/tmp/run-*.csv", "../run-*.csv"):
         with pytest.raises(ss.SpecError):
-            ss.load(_write(tmp_path / "t.sstemplate", _template_doc(glob)), confine=True)
+            ss.load_template(_write(tmp_path / "t.sstemplate", _template_doc(glob)), confine=True)
     # A pattern that leads out is refused when its file is read.
     (tmp_path.parent / f"{tmp_path.name}-x.csv").write_text("x\n1\n")
-    leaving = ss.load(_write(tmp_path / "t.sstemplate", _template_doc("logs/run-*.csv",
+    leaving = ss.load_template(_write(tmp_path / "t.sstemplate", _template_doc("logs/run-*.csv",
                                                                       f"{{dir}}/../../{tmp_path.name}-x.csv")),
                       confine=True)
     with pytest.raises(ss.SpecError, match="outside"):

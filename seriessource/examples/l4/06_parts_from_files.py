@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as folder:
     trial(folder, 3, "2026-12-18T09:10:00Z")
     (folder / "trial-1.h5").unlink()                  # the oldest is deleted
     later = template.scan(since=first)
-    print(later == ss.load(folder / "trials.sstemplate").scan(since=first))    # True
+    print(later == ss.load_template(folder / "trials.sstemplate").scan(since=first))    # True
     print(later.tables[0].first_position, len(later.tables[0].parts))         # 3 2
     with later.after(first).open() as recording:
         print([p.positions for p in recording.table_of("force").parts()])    # [(6, 9)]: only trial 3

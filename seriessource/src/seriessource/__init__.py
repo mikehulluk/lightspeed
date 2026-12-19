@@ -60,7 +60,7 @@ from .helpers import from_csv, from_hdf5, from_npy, from_raw
 from .images import Image, ImageAxis, ImageAxisReader, ImageReader
 from .ranges import Range
 from .reading import ColumnReader, ColumnSource, PartReader, RangeSource, Recording, TableReader
-from .recordings import VALID_INVALID, Column, Columns, Images, Part, Tables, RecordingSpec, StatusCode, Table, is_id, load
+from .recordings import VALID_INVALID, Column, Columns, Images, Part, Tables, RecordingSpec, StatusCode, Table, is_id, load, load_template
 from .templates import Follow, Glob, RecordingSpecTemplate, TableTemplate
 from .writer import CsvOptions, Every, EveryRows, Hdf5Options, RecordingWriter
 
@@ -73,7 +73,7 @@ __all__ = [
     "SignInDenied", "SignInError", "SignInExpired", "SignInRefused", "delete_downloads", "fetch", "signin",
     "Column", "ColumnReader", "ColumnSource", "Columns", "Images", "Tables", "Part", "PartReader", "Range", "RangeSource", "Recording", "RecordingSpec",
     "StatusCode", "Table", "TableReader", "VALID_INVALID", "from_csv", "from_hdf5", "from_npy",
-    "from_raw", "load",
+    "from_raw", "load", "load_template",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",

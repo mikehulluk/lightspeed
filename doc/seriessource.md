@@ -166,8 +166,12 @@ system can link each kind to a tool:
 One extension, not `.ssrec.json`: systems choose a file's program by its last
 extension. Inside a limelight package each recording is an `.ssrec` beside
 its files: packages add no format for data (section 15.2). `save` refuses any other name, `follow` a state path not ending in
-`.ssfollow`, and `ss.load` a name that is not one of these, or a document
-whose `kind` is not the one its name says. Level 1 has no saved document of
+`.ssfollow`, and loading refuses a name that is not one of these, or a
+document whose `kind` is not the one its name says. `ss.load(path, *,
+confine=False)` gives a `RecordingSpec`, from an `.ssrec`, an `.ssfollow` (its
+spec) or an `.h5`; `ss.load_template(path, *, confine=False)` gives a
+`RecordingSpecTemplate` from an `.sstemplate`. Each refuses the other's
+files with a `SpecError` that names the right one. Level 1 has no saved document of
 its own yet: an `ArraySpec` is saved within a recording.
 
 ## 5. Level 1: `ArraySpec`
@@ -980,7 +984,7 @@ One function per kind of file, each giving an ordinary `RecordingSpec`
 `ss.Hdf5`, `ss.Npy`, `ss.Raw`, decided after review):
 
 ```python
-spec = ss.load("trial-07.ssrec")      # a saved spec (or template: whichever the file holds)
+spec = ss.load("trial-07.ssrec")      # a saved spec; ss.load_template("rig.sstemplate") a template
 spec = ss.load("run.h5")                       # a file holding its own spec (RecordingWriter output)
 
 spec = ss.from_hdf5("big.h5", "/y", step="1 ms")

@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
     t = template("N")
     t.save(folder / "rig.sstemplate")
     print((folder / "rig.sstemplate").read_text()[:300])
-    loaded = ss.load(folder / "rig.sstemplate")       # a template or a spec: whichever the file holds
+    loaded = ss.load_template(folder / "rig.sstemplate")   # ss.load gives a spec; a template is loaded so
     print(type(loaded).__name__)                         # RecordingSpecTemplate
 
     print(template("N").template_sha256() == template("kN").template_sha256())               # True: units are labels

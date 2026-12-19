@@ -187,8 +187,6 @@ def _read(package_path: Path, root: Path, *, confine: bool | str,
                                                      f"lists {dataset.id!r} as held")
         try:
             spec = ss.load(root / relative, confine=confine)
-            if not isinstance(spec, ss.RecordingSpec):
-                raise PackageError(f"datasets[{index}]", f"{where} holds a {type(spec).__name__}, not a recording")
             spec.require_checked("a package's recordings have block checks on every array")
             files = spec.files()
         except ss.Error as error:

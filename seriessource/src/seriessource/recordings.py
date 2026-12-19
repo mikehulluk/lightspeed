@@ -14,7 +14,7 @@ import os
 import re
 from collections import Counter
 from dataclasses import KW_ONLY, dataclass, replace
-from typing import Any, Callable, Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Mapping
 
 from .arrays import (
     DATA_TYPES,
@@ -46,6 +46,9 @@ from .ranges import (
     period_kind,
     resolve_range,
 )
+
+if TYPE_CHECKING:
+    from .templates import RecordingSpecTemplate
 
 VERSION = 1
 # What a signature over a spec signs begins with this (signing_digest).
@@ -1121,11 +1124,12 @@ def _count_of(arrays: Mapping[tuple[str, str], ArraySpec], where: str) -> int:
     return next(iter(counts.values())) if counts else 0
 
 
-def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
-    """A saved spec or template, paths taken from its folder; a follower's
-    state file, whose spec it gives (section 11.1); or an HDF5 file
-    (`.h5`, `.hdf5`) holding its own spec, written by `RecordingWriter`
-    (section 12.1).
+def load(path: str | os.PathLike[str], *, confine: bool | str = False) -> "RecordingSpec":
+    """The `RecordingSpec` a file holds, paths taken from its folder: a saved
+    spec (`.ssrec`); a follower's state file (`.ssfollow`), whose spec it
+    gives (section 11.1); or an HDF5 file (`.h5`, `.hdf5`) holding its own
+    spec, written by `RecordingWriter` (section 12.1). A template is loaded
+    with `load_template`.
 
     `confine=True`, for a document from someone else, keeps every file it
     names within its folder: an absolute path, a network path, a scheme
@@ -1138,6 +1142,31 @@ def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
     path = os.path.abspath(os.fspath(path))
     if os.path.splitext(path)[1].lower() in (".h5", ".hdf5"):
         return _load_hdf5(path, confine)
+    kind, obj = _document(path)
+    if kind == "template":
+        raise SpecError(f"{path} is a template: load it with ss.load_template")
+    if kind == "followerState":
+        from .templates import _state_spec
+
+        return _state_spec(obj, path, confine)
+    return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine)
+
+
+def load_template(path: str | os.PathLike[str], *, confine: bool | str = False) -> "RecordingSpecTemplate":
+    """The template a `.sstemplate` file holds, paths taken from its folder;
+    `confine` as `load`'s."""
+    from .templates import RecordingSpecTemplate
+
+    check_confine(confine)
+    path = os.path.abspath(os.fspath(path))
+    kind, obj = _document(path)
+    if kind != "template":
+        raise SpecError(f"{path} is not a template ({EXTENSIONS['template']}): load it with ss.load")
+    return RecordingSpecTemplate.from_json(obj, base=os.path.dirname(path), confine=confine)
+
+
+def _document(path: str) -> tuple[str, Any]:
+    """A seriessource document's kind and JSON, which must agree with its name."""
     named = document_kind(path)  # before opening: a name that is not ours explodes at once
     try:
         with open(path, "rb") as handle:
@@ -1151,15 +1180,7 @@ def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
     if kind != named:
         raise SpecError(f"{path} is named as a {named} ({EXTENSIONS[named]}) but holds "
                         + (f"a {kind}" if isinstance(kind, str) else "no seriessource document"))
-    if kind == "template":
-        from .templates import RecordingSpecTemplate
-
-        return RecordingSpecTemplate.from_json(obj, base=os.path.dirname(path), confine=confine)
-    if kind == "followerState":
-        from .templates import _state_spec
-
-        return _state_spec(obj, path, confine)
-    return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine)
+    return kind, obj
 
 
 def _load_hdf5(path: str, confine: bool | str) -> "RecordingSpec":

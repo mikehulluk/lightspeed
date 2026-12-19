@@ -496,7 +496,7 @@ def test_parts_from_files_json_round_trip_and_identity(tmp_path):
     saved = json.loads((tmp_path / "t.sstemplate").read_text())
     assert saved["partsFromFiles"] is True
     assert "part" not in saved["tables"][0]
-    assert ss.load(tmp_path / "t.sstemplate") == template
+    assert ss.load_template(tmp_path / "t.sstemplate") == template
     assert template.template_sha256() != replace(template, parts_from_files=False, tables=[
         ss.TableTemplate("t", x="time", columns=template.tables[0].columns,
                          part=ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
@@ -592,7 +592,7 @@ def test_parts_from_files_over_ssrec_files_loaded_confined(tmp_path):
         files=ss.Glob(tmp_path / "f-*.ssrec"), parts_from_files=True, id="files",
         tables=[ss.TableTemplate("t", x="t", columns=[ss.Column("t", "datetime"), ss.Column("v", "double")])])
     template.save(tmp_path / "files.sstemplate")
-    loaded = ss.load(tmp_path / "files.sstemplate", confine=True)
+    loaded = ss.load_template(tmp_path / "files.sstemplate", confine=True)
     assert column(loaded.scan(), "v").tolist() == [0.0, 1.0]
 
 

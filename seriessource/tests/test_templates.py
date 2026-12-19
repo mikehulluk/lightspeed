@@ -304,7 +304,7 @@ def test_template_identity(tmp_path):
 def test_template_save_load(tmp_path):
     template = _csv_template(tmp_path)
     template.save(tmp_path / "rig.sstemplate")
-    loaded = ss.load(tmp_path / "rig.sstemplate")
+    loaded = ss.load_template(tmp_path / "rig.sstemplate")
     assert loaded.template_sha256() == template.template_sha256()
     assert json.loads((tmp_path / "rig.sstemplate").read_text())["files"] == {"kind": "glob", "glob": "run-*.csv"}
 
@@ -326,6 +326,12 @@ def test_extensions(tmp_path):
         ss.load(tmp_path / "a.sstemplate")
     with pytest.raises(ss.SpecError, match="not a seriessource document"):
         ss.load(tmp_path / "a.json")
+    template.save(tmp_path / "b.sstemplate")
+    with pytest.raises(ss.SpecError, match="load_template"):
+        ss.load(tmp_path / "b.sstemplate")
+    spec.save(tmp_path / "c.ssrec")
+    with pytest.raises(ss.SpecError, match="not a template"):
+        ss.load_template(tmp_path / "c.ssrec")
 
 
 # --- from the step-4 code review ----------------------------------------------------
