@@ -99,6 +99,13 @@ is a `TypeError`, so a value cannot land in the wrong field.
   ±(2^53 − 1) and a string holding a lone surrogate, as an `ss.JsonError` (a
   `SpecError`) naming the place in the document (`error.place`, such as
   `tables[0].name`).
+- **One writer.** Every document is written by `ss.write_json(value)`, which
+  writes pfig's `spec.json` too: keys sorted, a two-space indent, UTF-8 not
+  escaped, a final newline; a float in the shortest form that reads back
+  exactly, a whole one (within ±(2^53 − 1)) as an integer. It refuses what
+  `read_json` would (ValueError; TypeError for what is not JSON), so what it
+  writes reads back as the same value, and one value is always the same
+  bytes.
 - **Paths** are relative to the folder of the document the spec is in, always
   (a `.ssrec` inside a package included: there is no package-root rule), or
   absolute, written with `/` on every system. A spec stored inside a data
