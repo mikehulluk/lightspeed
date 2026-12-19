@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
@@ -247,11 +248,19 @@ class Columns(tuple):
 
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, str):
-            for column in self:
-                if column.name == key:
-                    return column
-            raise KeyError(key)
+            return self._by_name()[key]
         return super().__getitem__(key)
+
+    def _by_name(self) -> dict[str, Any]:
+        """Each name's first column, made once (the tuple is immutable)."""
+        try:
+            return self.__dict__["_index"]
+        except KeyError:
+            by_name: dict[str, Any] = {}
+            for column in self:
+                by_name.setdefault(column.name, column)
+            self.__dict__["_index"] = by_name
+            return by_name
 
     def names(self) -> list[str]:
         return [column.name for column in self]
@@ -658,14 +667,14 @@ class RecordingSpec:
         if len(set(names)) != len(names):
             raise SpecError("two tables have one name")
         columns = [c.name for t in tables for c in t.columns]
-        repeated = sorted({n for n in columns if columns.count(n) > 1})
+        repeated = sorted(n for n, count in Counter(columns).items() if count > 1)
         if repeated:
             raise SpecError(f"column names are unique across a recording: {', '.join(map(repr, repeated))} is in two "
                             "tables")
         taken = set(names) | set(columns)
-        image_names = images.names()
-        for name in image_names:
-            if name in taken or image_names.count(name) > 1:
+        image_counts = Counter(images.names())
+        for name, count in image_counts.items():
+            if name in taken or count > 1:
                 raise SpecError(f"image {name!r}: an image's name is unique among the recording's table, column and "
                                 "image names")
         for image in images:
@@ -720,10 +729,12 @@ class RecordingSpec:
 
     def table_of(self, column: str) -> Table:
         """The table holding `column` (column names are unique)."""
-        for table in self.tables:
-            if column in table.columns.names():
-                return table
-        raise KeyError(column)
+        try:
+            tables = self.__dict__["_table_of"]
+        except KeyError:
+            tables = {c.name: table for table in self.tables for c in table.columns}
+            self.__dict__["_table_of"] = tables  # made once: the spec is frozen
+        return tables[column]
 
     def column(self, name: str) -> Column:
         return self.table_of(name).columns[name]

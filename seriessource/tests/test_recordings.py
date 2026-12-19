@@ -4,6 +4,7 @@ import dataclasses
 import json
 import os
 import shutil
+import time
 from fractions import Fraction
 
 import h5py
@@ -611,3 +612,29 @@ def test_checked_refuses_a_stored_type_its_column_cannot_take(tmp_path):
                                                        [ss.Part(arrays={"v": ss.Hdf5(path, "i")})])])
     with pytest.raises(ss.SourceChangedError, match="text column"):
         integers_as_text.checked()
+
+
+# --- wide recordings ------------------------------------------------------------------
+
+
+def test_a_recording_of_5000_columns_is_made_and_searched_in_linear_time(tmp_path):
+    # Quadratic checks took 0.2 s to make a spec of 5,000 columns, as long
+    # again to replace it, and 1 s to look each column up: over 2 s in all
+    # here. Linear ones take a few ms; the bound is generous, so a slow
+    # machine does not fail it.
+    np.save(tmp_path / "v.npy", np.arange(3.0))
+    names = [f"c{i}" for i in range(5000)]
+    table = ss.Table("t", [ss.Column(n, "double") for n in names], [ss.Part({n: ss.Npy(tmp_path / "v.npy")
+                                                                            for n in names})])
+    began = time.perf_counter()
+    spec = ss.RecordingSpec("r", [table, ss.Table("u", [ss.Column("other", "double")],
+                                                 [ss.Part({"other": ss.Npy(tmp_path / "v.npy")})])])
+    spec = dataclasses.replace(spec, title="wide")
+    assert all(spec.column(n).name == n and spec.table_of(n) is spec.tables[0] for n in names)
+    assert spec.table_of("other").name == "u" and spec.tables[0].columns[names[-1]].name == names[-1]
+    assert time.perf_counter() - began < 0.5
+    with pytest.raises(KeyError):
+        spec.column("nothing")
+    with pytest.raises(ss.SpecError, match="'c7' is in two tables"):
+        ss.RecordingSpec("r", [table, ss.Table("u", [ss.Column("c7", "double")],
+                                               [ss.Part({"c7": ss.Npy(tmp_path / "v.npy")})])])
