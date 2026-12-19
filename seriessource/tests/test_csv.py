@@ -23,8 +23,8 @@ def _write(path, text, encoding="utf-8"):
 def _read(spec, dtype=None, **kwargs):
     with spec.open(dtype, **kwargs) as array:
         if dtype is None or dtype in ("text", "category", "calendarPeriod"):
-            return list(array.read_strings(0, array.length))
-        return array.read_range(0, array.length)
+            return list(array.read(0, array.length))
+        return array.read(0, array.length)
 
 
 @pytest.fixture(scope="module")
@@ -60,8 +60,8 @@ def test_checked_reads_match_and_seek_by_block(big):
     assert spec.byte_range == (len("Time (s),x,count\n"), os.path.getsize(big))
     with spec.open("double") as array:
         assert array.length == 200_000
-        np.testing.assert_array_equal(array.read_range(B, 2 * B + 3), expected[B:2 * B + 3])
-        np.testing.assert_array_equal(array.read_range(199_990, 200_000), expected[-10:])
+        np.testing.assert_array_equal(array.read(B, 2 * B + 3), expected[B:2 * B + 3])
+        np.testing.assert_array_equal(array.read(199_990, 200_000), expected[-10:])
         assert sorted(array._core._kept) == [1, 2, 3]  # block 0 was not needed
 
 
@@ -267,9 +267,9 @@ def test_a_changed_byte_raises(big, tmp_path):
     data[at] = ord("9") if data[at] != ord("9") else ord("8")
     path.write_bytes(data)
     with spec.open("double") as array:
-        array.read_range(0, 10)  # block 0 is not where the change is
+        array.read(0, 10)  # block 0 is not where the change is
         with pytest.raises(ss.SourceChangedError, match="not what its check says"):
-            array.read_range(0, array.length)
+            array.read(0, array.length)
 
 
 def test_a_changed_header_raises_at_open(tmp_path):
@@ -288,9 +288,9 @@ def test_growth_with_and_without_an_extent(tmp_path):
         with open(path, "a") as handle:
             handle.write("3\n")
         os.utime(path, ns=(1, 1))
-        np.testing.assert_array_equal(fixed.read_range(0, 2), [1, 2])
+        np.testing.assert_array_equal(fixed.read(0, 2), [1, 2])
         with pytest.raises(ss.SourceChangedError, match="changed after"):
-            whole.read_range(0, 2)
+            whole.read(0, 2)
     assert ss.Csv(path, "x").checked().check.blocks[0].rows == 3
 
 
@@ -361,7 +361,7 @@ def test_append_after_a_record_without_its_line_end_raises(tmp_path):
             handle.write("5\n3\n")  # the "2" was half of "25"
         os.utime(path, ns=(1, 1))
         with pytest.raises(ss.SourceChangedError, match="half-written"):
-            reader.read_range(0, 2)
+            reader.read(0, 2)
     for spec in (checked, ranged):  # unchecked, the scan finds the range ends inside a record
         with pytest.raises(ss.SourceChangedError, match="half-written|inside a record"):
             spec.open()
@@ -519,7 +519,7 @@ def test_columns_sharing_a_file_read_it_once(tmp_path, monkeypatch):
         for reader in readers:
             for _ in reader.iter_blocks(50_000):
                 pass
-        assert readers[1].read_range(199_999, 200_000).tolist() == [399_998]
+        assert readers[1].read(199_999, 200_000).tolist() == [399_998]
         assert sorted(calls) == [0, 1, 2, 3] and len(scans) == (0 if checked else 1)
         for reader in readers:
             reader.close()
@@ -533,6 +533,6 @@ def test_a_bad_cell_in_a_column_not_read_never_raises(tmp_path):
     share = module.CsvShare()
     with ss.Csv(path, "a").open("integer", share=share) as a, \
             ss.Csv(path, "b").open("integer", share=share) as b:
-        assert a.read_range(0, 2).tolist() == [1, 2]
+        assert a.read(0, 2).tolist() == [1, 2]
         with pytest.raises(ss.SourceChangedError, match="line 2, column 'b'"):
-            b.read_range(0, 2)
+            b.read(0, 2)

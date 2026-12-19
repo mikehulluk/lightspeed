@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as folder:
     y = ss.Npy(folder / "y.npy")
     with y.open() as array:
         print("npy:", array.length, "rows of", array.dtype)
-        print("  rows 0-4:", array.read_range(0, 5))
+        print("  rows 0-4:", array.read(0, 5))
 
     # A raw file of interleaved records: (time i4, x f4, y f4), little-endian.
     records = np.zeros(500, dtype=[("t", "<i4"), ("x", "<f4"), ("y", "<f4")])
@@ -28,12 +28,12 @@ with tempfile.TemporaryDirectory() as folder:
     # Each column is a raw array: its type, where it starts and the bytes between values.
     x = ss.Raw(folder / "dump.bin", "<f4", offset=4, stride=12)
     with x.open() as array:
-        print("raw x:", array.length, "rows; rows 0-4:", array.read_range(0, 5))
+        print("raw x:", array.length, "rows; rows 0-4:", array.read(0, 5))
 
     # Big-endian data comes back in this machine's byte order.
     (folder / "be.bin").write_bytes(np.arange(4, dtype=">i2").tobytes())
     with ss.Raw(folder / "be.bin", ">i2").open() as array:
-        print("big-endian:", array.read_range(0, 4), array.dtype)
+        print("big-endian:", array.read(0, 4), array.dtype)
 
     # Only some rows: rows=(start, end).
     with ss.Npy(folder / "y.npy", rows=(100, 110)).open() as array:

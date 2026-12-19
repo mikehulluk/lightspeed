@@ -25,21 +25,21 @@ def run(tmp_path):
 def test_1d(run):
     with ss.Hdf5(run, "/x").open() as array:
         assert array.length == 100_000 and array.dtype == np.float32
-        np.testing.assert_array_equal(array.read_range(B - 1, B + 1), [B - 1, B])
+        np.testing.assert_array_equal(array.read(B - 1, B + 1), [B - 1, B])
 
 
 def test_column_and_field(run):
     with ss.Hdf5(run, "/wide", column=1).open() as array:
-        np.testing.assert_array_equal(array.read_range(0, 3), [1, 4, 7])
+        np.testing.assert_array_equal(array.read(0, 3), [1, 4, 7])
     with ss.Hdf5(run, "/c", field="force").open() as array:
         assert array.dtype == np.float32
-        np.testing.assert_array_equal(array.read_range(0, 5), [1, 2, 3, 4, 5])
+        np.testing.assert_array_equal(array.read(0, 5), [1, 2, 3, 4, 5])
 
 
 def test_strings(run):
     with ss.Hdf5(run, "/names").open() as names:
-        assert isinstance(names, ss.StringSource)
-        assert list(names.read_strings(0, 3)) == ["idle", "run", "ünïcode"]
+        assert names.dtype == object
+        assert list(names.read(0, 3)) == ["idle", "run", "ünïcode"]
     assert ss.Hdf5(run, "/names").checked().check.dtype == "str"
 
 
@@ -56,7 +56,7 @@ def test_booleans(run):
     spec = ss.Hdf5(run, "/flags").checked()
     assert spec.check.dtype == "b1"
     with spec.open() as flags:
-        np.testing.assert_array_equal(flags.read_range(0, 3), [True, False, True])
+        np.testing.assert_array_equal(flags.read(0, 3), [True, False, True])
 
 
 def test_a_value_changed_in_place_raises(run):
@@ -64,9 +64,9 @@ def test_a_value_changed_in_place_raises(run):
     with h5py.File(run, "r+") as f:
         f["x"][B + 3] = -1
     with spec.open() as array:
-        array.read_range(0, 10)
+        array.read(0, 10)
         with pytest.raises(ss.SourceChangedError, match="block 1"):
-            array.read_range(B, B + 1)
+            array.read(B, B + 1)
 
 
 def test_compression_does_not_change_a_check(tmp_path):

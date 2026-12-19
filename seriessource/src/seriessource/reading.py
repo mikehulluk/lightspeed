@@ -49,7 +49,7 @@ def _marked(array: Any) -> Iterator[None]:
 
 
 class ColumnSource:
-    """An `ArraySource` (or `StringSource`) of a column of one part: values
+    """An `ArraySource` of a column of one part: values
     of the column's type, checked as they are read. Its reader may be closed
     while it is not in use (`MAX_OPEN_READERS`) and is opened again when it
     is next read. `array` is its level-1 spec: every `ss.Error` raised
@@ -63,9 +63,8 @@ class ColumnSource:
         self._inner: Any = inner
         self._where = where
         self._checks = checks
-        self.strings = not hasattr(inner, "read_range")
         self._length = inner.length
-        self._dtype = np.dtype(object) if self.strings else inner.dtype
+        self._dtype = inner.dtype
         self._identity = inner.identity()  # what it must still be when opened again
         self._closed = False
 
@@ -80,20 +79,18 @@ class ColumnSource:
     def _raw(self, start: int, end: int) -> np.ndarray:
         with self._recording._lock, _marked(self.array):
             inner = self._recording._use(self)
-            return inner.read_strings(start, end) if self.strings else inner.read_range(start, end)
+            return inner.read(start, end)
 
-    def read_range(self, start: int, end: int) -> np.ndarray:
-        values = self._raw(start, end)
+    def read(self, start: int, stop: int) -> np.ndarray:
+        values = self._raw(start, stop)
         with _marked(self.array):
             for check in self._checks:
                 check(values, start)
         return values
 
-    read_strings = read_range
-
     def iter_blocks(self, block_size: int) -> Iterator[np.ndarray]:
         for start in range(0, self.length, block_size):
-            yield self.read_range(start, min(start + block_size, self.length))
+            yield self.read(start, min(start + block_size, self.length))
 
     def identity(self) -> str:
         with self._recording._lock, _marked(self.array):
@@ -158,25 +155,22 @@ class RangeSource:
         self._where = f"table {table.name!r}, part {number}, arrays[{name!r}]"
         self.start = str(resolved.first) if resolved.kind == "period" else resolved.first
         self.step = resolved.step
-        self.strings = resolved.dtype == "calendarPeriod"
         self.length = count
-        self.dtype = np.dtype(object) if self.strings else resolved.values(0, 0).dtype
+        self.dtype = np.dtype(object) if resolved.dtype == "calendarPeriod" else resolved.values(0, 0).dtype
         self._ordered = False  # whether row 0 was checked against the part before
 
-    def read_range(self, start: int, end: int) -> np.ndarray:
-        if not (_plain_int(start) and _plain_int(end) and 0 <= start <= end <= self.length):
-            raise IndexError(f"rows {start} to {end} are not within the array's {self.length}")
-        if start == 0 and end > 0 and not self._ordered:
+    def read(self, start: int, stop: int) -> np.ndarray:
+        if not (_plain_int(start) and _plain_int(stop) and 0 <= start <= stop <= self.length):
+            raise IndexError(f"rows {start} to {stop} are not within the array's {self.length}")
+        if start == 0 and stop > 0 and not self._ordered:
             with self._table._lock:
                 self._table._range_after_stored(self._number, self._where)
             self._ordered = True
-        return self._resolved.values(int(start), int(end))
-
-    read_strings = read_range
+        return self._resolved.values(int(start), int(stop))
 
     def iter_blocks(self, block_size: int) -> Iterator[np.ndarray]:
         for start in range(0, self.length, block_size):
-            yield self.read_range(start, min(start + block_size, self.length))
+            yield self.read(start, min(start + block_size, self.length))
 
     def identity(self) -> str:
         return digest(self._resolved.identity_json(self.length))

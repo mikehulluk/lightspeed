@@ -37,5 +37,5 @@ with tempfile.TemporaryDirectory() as folder:
     print(Path(part.arrays["force"].file.path).name, Path(part.status["force"].file.path).name)
     # run-1.h5 run-1.status.csv
     with spec.open() as recording:
-        print([p.status["force"].read_range(0, 4).tolist() for p in recording.table_of("force").parts()])
+        print([p.status["force"].read(0, 4).tolist() for p in recording.table_of("force").parts()])
     # A data file without its status file raises when scanned, naming both.

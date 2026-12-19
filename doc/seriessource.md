@@ -243,7 +243,7 @@ In binary files, each type is stored as the table in section 7.1 says
 An `ArraySource` gives numbers: a category column with `categories` gives
 its codes, and the column (not the reader) holds their labels (section 7.1).
 Text, calendar-period, and category columns held as text are read as strings
-(`read_strings(i, j)`), never as codes, since codes numbered by first
+(an object dtype), never as codes, since codes numbered by first
 appearance would differ with what was read first.
 
 ### 5.4 CSV format
@@ -424,7 +424,7 @@ a signed spec must (section 7.5).
 
 ### 6.4 The blocks are also the CSV row index
 
-A block's `end` says where its rows end in the file, so `read_range(i, j)` on
+A block's `end` says where its rows end in the file, so `read(i, j)` on
 a checked CSV seeks to the block holding row `i` and parses at most 65,535
 rows it does not return. No first pass is needed to find rows, in any
 process. An unchecked CSV builds the same index in memory on its first pass.
@@ -435,21 +435,21 @@ process. An unchecked CSV builds the same index in memory on its first pass.
 force = ss.Csv("trial-07.csv", "Force (N)")
 with force.open("double") as array:  # an ArraySource
     array.length
-    array.read_range(0, 1000)
+    array.read(0, 1000)
     array.iter_blocks(65536)
-with force.open() as text:           # a StringSource: the cells as written
-    text.read_strings(0, 10)
+with force.open() as text:           # an object dtype: the cells as written
+    text.read(0, 10)
 ```
 
 An array opens as what its file holds (a CSV column as strings), or, given
 a column type, `spec.open(dtype, nullable=)`, as section 7.1's "Column
 types" says a column of that type gives it; level 2 opens each array so.
 
-`ArraySource` (`length`, `dtype`, `read_range`, `iter_blocks`, `close`) is
+`ArraySource` (`length`, `dtype`, `read(start, stop)`, `iter_blocks`, `close`) is
 defined here as lightspeed defines it, so either protocol accepts the other's
 readers; lightspeed re-exports seriessource's when it takes specs (step 5).
 seriessource imports h5py only to read HDF5 (an extra). A column of strings
-is a `StringSource` (`length`, `read_strings`, `close`). `StatusMap` stays
+is an `ArraySource` of object dtype. `StatusMap` stays
 lightspeed's, since it is how lightspeed's pyramids record missing kinds;
 lightspeed builds it from a spec's `statusCodes`, and from step 5 raises on a
 code not declared, where today it draws it as `UNKNOWN_KIND` (section 7.6). A reader's `identity()` is its array's identity as hex (section 7.5), and a
@@ -796,7 +796,7 @@ gave it closes it.
 **`part.x`** (decided 2026-12-19) is the reader of the table's x column in
 this part, `part.arrays[table.x]`, or None for a table with no x. A stored x
 is an ordinary `ArraySource`. A range is a **`RangeSource`**, which reads as
-any other (`read_range(start, stop)`, `iter_blocks`, `dtype`, `length`,
+any other (`read(start, stop)`, `iter_blocks`, `dtype`, `length`,
 `identity()`; outside the part's rows, `IndexError`) and says exactly where
 the part's rows are: `start`, the exact place of the part's row 0 (its
 `startRow` folded in), and `step`: `Fraction`s of a second since
@@ -2160,8 +2160,8 @@ kept alongside a new one.
   or a string that is not valid Unicode raises.
 - **Python names.** `ss.ArraySpec` is the base of the level-1 kinds, each
   registered for `array_from_json`, so CSV adds itself the same way. Readers
-  are `ArrayReader` (an `ArraySource` and `IdentifiedArray`) and
-  `StringReader`.
+  are `ArrayReader` (an `ArraySource` and `IdentifiedArray`), for numbers and
+  strings alike.
 - **Packaging.** `lightspeed/seriessource/` is its own distribution (`pyproject`,
   `src/seriessource/`, tests). `lightspeed-series` depends on it from step 5,
   when it is published or the two share a uv workspace.

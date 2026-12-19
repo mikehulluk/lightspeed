@@ -423,7 +423,7 @@ class ImageAxisReader:
                 self._image._recording._check_open()
                 with array.open(self.dtype) as reader:
                     check_length(self.axis, reader.length, self.count, where, SourceChangedError)
-                    values = reader.read_range(0, reader.length)
+                    values = reader.read(0, reader.length)
                 try:
                     check_coordinates(values, self.dtype, where)
                 except SpecError as error:

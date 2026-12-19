@@ -24,13 +24,13 @@ with tempfile.TemporaryDirectory() as folder:
     with open(path, "a") as handle:
         handle.write("100,50.0\n")
     with spec.open("double") as x:
-        print("after an append:", x.length, "rows; last", x.read_range(99, 100))
+        print("after an append:", x.length, "rows; last", x.read(99, 100))
 
     # Someone edits a value in place: reading raises rather than give it out.
     path.write_text(path.read_text().replace("3,1.5", "3,9.5"))
     try:
         with spec.open("double") as x:
-            x.read_range(0, 10)
+            x.read(0, 10)
     except ss.SourceChangedError as error:
         print("after an edit:", error)
 
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as folder:
     y = ss.Npy(npy).checked()
     np.save(npy, np.arange(10.0) * 2)
     try:
-        y.open().read_range(0, 1)
+        y.open().read(0, 1)
     except ss.SourceChangedError as error:
         print("binary edit:", error)
 

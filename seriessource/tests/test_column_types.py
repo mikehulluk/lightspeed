@@ -14,7 +14,7 @@ def _npy(tmp_path, values, name="a.npy"):
 
 def _read(spec, dtype, nullable=False):
     with spec.open(dtype, nullable=nullable) as array:
-        return array.read_range(0, array.length)
+        return array.read(0, array.length)
 
 
 def test_double_widens_floats_and_refuses_integers(tmp_path):
@@ -68,11 +68,11 @@ def test_text_and_periods_from_hdf5(tmp_path):
         f["t"] = np.array(["a", ""], dtype=h5py.string_dtype())
         f["p"] = np.array(["2024-01", "2024-13"], dtype=h5py.string_dtype())
     with ss.Hdf5(path, "/t").open("text") as text:
-        assert list(text.read_strings(0, 2)) == ["a", ""]
+        assert list(text.read(0, 2)) == ["a", ""]
     with ss.Hdf5(path, "/t").open("text", nullable=True) as text:
-        assert list(text.read_strings(0, 2)) == ["a", None]
+        assert list(text.read(0, 2)) == ["a", None]
     with ss.Hdf5(path, "/p").open("calendarPeriod") as periods, pytest.raises(ss.SourceChangedError, match="row 1"):
-        periods.read_strings(0, 2)
+        periods.read(0, 2)
     with pytest.raises(ss.SourceChangedError, match="cannot be read from"):
         ss.Hdf5(path, "/t").open("double")
 

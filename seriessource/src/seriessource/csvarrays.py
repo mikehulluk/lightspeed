@@ -7,7 +7,7 @@ quote characters. Fixed blocks of 65,536 records are hashed over their
 bytes, and a check's block ends double as the row index, so reading rows
 seeks to their block and parses only it.
 
-Opened on its own, a column gives its text (`read_strings`); given a type
+Opened on its own, a column gives its text (an object dtype); given a type
 (`open(dtype="double")`), it parses each cell as that type and raises on any
 cell that does not parse, naming the file, line and column.
 """
@@ -33,7 +33,6 @@ from .arrays import (
     DATA_TYPES,
     ArrayReader,
     ArraySpec,
-    StringReader,
     _Core,
     _plain_int,
     _pread_into,
@@ -321,7 +320,7 @@ class Csv(ArraySpec):
         return super()._read_as("text" if dtype in (None, "category") else dtype, nullable)
 
     def open(self, dtype: str | None = None, *, nullable: bool = False,
-             share: "CsvShare | None" = None) -> ArrayReader | StringReader:
+             share: "CsvShare | None" = None) -> ArrayReader:
         """A reader of the column: its text, or with `dtype` (one of
         `DATA_TYPES`) each cell parsed as that type (section 5.3). `nullable`
         allows empty cells where the type otherwise raises. Readers given
@@ -329,7 +328,7 @@ class Csv(ArraySpec):
         columns of one file, format, byte range and check."""
         _check_type(dtype, nullable)
         core = _CsvCore(self, self._local_path(), self._counted_type(dtype), nullable, share)
-        return StringReader(core) if core.strings else ArrayReader(core)
+        return ArrayReader(core)
 
 
 def _csv_from_json(obj: dict[str, Any], file: File) -> Csv:

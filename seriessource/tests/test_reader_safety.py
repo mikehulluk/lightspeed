@@ -124,7 +124,7 @@ def test_bad_strings_in_hdf5_are_seriessource_errors(tmp_path):
     with h5py.File(path, "w") as f:
         f.create_dataset("a", data=np.array([b"caf\xe9"]), dtype=h5py.string_dtype("ascii", 4))
     with ss.Hdf5(path, "/a").open() as names, pytest.raises(ss.SourceChangedError, match="could not be read"):
-        names.read_strings(0, 1)
+        names.read(0, 1)
     with pytest.raises(ss.SourceChangedError):
         ss.Hdf5(path, "/a").checked()
 
@@ -140,10 +140,10 @@ def test_bad_file_arguments(make):
 def test_read_after_close_raises(ramp, checked):
     spec = ss.Npy(ramp)
     reader = (spec.checked() if checked else spec).open()
-    reader.read_range(0, 5)
+    reader.read(0, 5)
     reader.close()
     with pytest.raises(ss.Error, match="closed"):
-        reader.read_range(0, 5)
+        reader.read(0, 5)
 
 
 def test_threads_reading_one_checked_reader(ramp):
@@ -155,7 +155,7 @@ def test_threads_reading_one_checked_reader(ramp):
             for _ in range(200):
                 start = int(rng.integers(0, 199_000))
                 try:
-                    np.testing.assert_array_equal(array.read_range(start, start + 1000), np.arange(start, start + 1000))
+                    np.testing.assert_array_equal(array.read(start, start + 1000), np.arange(start, start + 1000))
                 except Exception as error:  # noqa: BLE001
                     errors.append(error)
 
@@ -170,8 +170,8 @@ def test_threads_reading_one_checked_reader(ramp):
 def test_evicted_block_that_changed_raises(ramp, monkeypatch):
     monkeypatch.setattr(ss.arrays, "_KEPT_BYTES", 1)  # keep one block
     with ss.Npy(ramp).checked().open() as array:
-        array.read_range(0, 1)
-        array.read_range(B, B + 1)  # block 0 is dropped
+        array.read(0, 1)
+        array.read(B, B + 1)  # block 0 is dropped
         data = np.load(ramp)
         stat = os.stat(ramp)
         data[0] = -1
@@ -181,14 +181,14 @@ def test_evicted_block_that_changed_raises(ramp, monkeypatch):
         os.utime(ramp, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         array._core._stat = ss.arrays._stat(str(ramp))  # as if ctime had not moved
         with pytest.raises(ss.SourceChangedError, match="block 0"):
-            array.read_range(0, 1)
+            array.read(0, 1)
 
 
 def test_kept_blocks_are_bounded_by_size(ramp, monkeypatch):
     monkeypatch.setattr(ss.arrays, "_KEPT_BYTES", B * 8 * 2)
     with ss.Npy(ramp).checked().open() as array:
         for number in range(4):
-            array.read_range(number * B, number * B + 1)
+            array.read(number * B, number * B + 1)
         assert list(array._core._kept) == [2, 3]
 
 
@@ -202,7 +202,7 @@ def test_strided_unchecked_read_stays_near_the_result_size(tmp_path, monkeypatch
     path.write_bytes(record.tobytes())
     with ss.Raw(path, "<f4", stride=stride).open() as array:
         tracemalloc.start()
-        values = array.read_range(0, rows)
+        values = array.read(0, rows)
         peak = tracemalloc.get_traced_memory()[1]
         tracemalloc.stop()
     np.testing.assert_array_equal(values, np.arange(rows))
@@ -213,7 +213,7 @@ def test_big_endian_raw_reads_native(tmp_path):
     path = tmp_path / "a.bin"
     path.write_bytes(np.arange(5, dtype=">i8").tobytes())
     with ss.Raw(path, ">i8").open() as array:
-        out = array.read_range(1, 4)
+        out = array.read(1, 4)
         assert out.dtype == np.dtype("int64") and out.dtype.isnative
         np.testing.assert_array_equal(out, [1, 2, 3])
 
@@ -234,7 +234,7 @@ def test_iter_blocks_over_an_unaligned_checked_extent(ramp):
 def test_empty_checked_extent_at_a_block_boundary(ramp):
     with ss.Npy(ramp, rows=(B, B)).checked().open() as array:
         assert array.length == 0
-        assert array.read_range(0, 0).dtype == np.float64
+        assert array.read(0, 0).dtype == np.float64
 
 
 def test_kinds_are_registered():

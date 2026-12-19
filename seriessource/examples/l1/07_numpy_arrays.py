@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as folder:
     np.save(folder / "force.npy", force)
     spec = ss.Npy(folder / "force.npy").checked()
     with spec.open() as array:
-        assert np.array_equal(array.read_range(0, array.length), force)
+        assert np.array_equal(array.read(0, array.length), force)
         print("npy:", array.length, "rows of", array.dtype, "- same values back")
 
     # 2. Several arrays in one file: a structured array written with tofile,
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as folder:
                for name in records.dtype.names}
     for name, column in columns.items():
         with column.open() as array:
-            assert np.array_equal(array.read_range(0, array.length), records[name])
+            assert np.array_equal(array.read(0, array.length), records[name])
     print("raw:", ", ".join(f"{name} {spec.dtype} at byte {spec.offset or 0}" for name, spec in columns.items()))
 
     # 3. A memory map: a large array written as it is computed, then read.
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     big.flush()
     del big
     with ss.Npy(folder / "big.npy").checked().open() as array:
-        print("memmap:", array.length, "rows; row 999,999 is", array.read_range(999_999, 1_000_000)[0])
+        print("memmap:", array.length, "rows; row 999,999 is", array.read(999_999, 1_000_000)[0])
 
     # 4. Without writing a file there is no spec: a spec in memory would not
     #    say where its values are, so nothing else could read it or check it.

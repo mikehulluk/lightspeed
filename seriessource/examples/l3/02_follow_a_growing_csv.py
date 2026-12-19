@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as folder:
                 total = 0.0
             with new.spec.open() as recording:
                 for part in recording.table_of("force").parts():
-                    total += part.arrays["force"].read_range(0, part.row_count).sum()
+                    total += part.arrays["force"].read(0, part.row_count).sum()
                     print(f"run {run}: rows {part.positions}, reason {new.reason}")
         print(f"   total so far {total}")
     # run 0: rows (0, 3), reason first

@@ -29,7 +29,7 @@ def _csv_template(folder, glob="run-*.csv", updates="append", drop=None, x="rang
 
 def _rows(spec):
     with spec.open() as recording:
-        return np.concatenate([p.arrays["v"].read_range(0, p.row_count) for p in recording.table("t").parts()]
+        return np.concatenate([p.arrays["v"].read(0, p.row_count) for p in recording.table("t").parts()]
                               or [np.zeros(0)])
 
 

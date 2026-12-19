@@ -46,4 +46,4 @@ with tempfile.TemporaryDirectory() as folder:
     # The scanned spec is an ordinary level-2 spec: checked, saved, read.
     with spec.open() as recording:
         for part in recording.table_of("force").parts():
-            print(part.positions, part.arrays["force"].read_range(0, 1))
+            print(part.positions, part.arrays["force"].read(0, 1))

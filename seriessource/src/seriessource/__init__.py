@@ -21,8 +21,6 @@ from .arrays import (
     IdentifiedArray,
     Npy,
     Raw,
-    StringReader,
-    StringSource,
     array_from_json,
 )
 from .arrays2d import Array2D, Array2DReader
@@ -69,7 +67,7 @@ from .writer import CsvOptions, Every, EveryRows, Hdf5Options, RecordingWriter
 __all__ = [
     "ArrayReader", "ArraySource", "ArraySpec", "CsvBlock", "CsvCheck", "Csv", "CsvFormat", "DATA_TYPES", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5", "IdentifiedArray",
     "Npy", "Path", "Raw", "RowsLostError", "SELF", "SelfFile", "SourceChangedError", "SourceMissingError",
-    "SourceRewrittenError", "SpecError", "StringReader", "StringSource", "Url", "array_from_json", "canonical",
+    "SourceRewrittenError", "SpecError", "Url", "array_from_json", "canonical",
     "digest", "download_folder", "downloads",
     "DownloadCancelled", "DownloadRefused", "NeedsSignIn", "NoAccess", "NotDownloaded", "RetryLater", "SignInCancelled",
     "SignInDenied", "SignInError", "SignInExpired", "SignInRefused", "delete_downloads", "fetch", "signin",

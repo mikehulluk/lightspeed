@@ -44,8 +44,8 @@ with tempfile.TemporaryDirectory() as folder:
         f["force"][70_000] = -1
     with moved.open() as recording:
         force = next(recording.table_of("force").parts()).arrays["force"]
-        print(force.read_range(0, 10))                  # block 0 is fine
+        print(force.read(0, 10))                  # block 0 is fine
         try:
-            force.read_range(70_000, 70_010)
+            force.read(70_000, 70_010)
         except ss.SourceChangedError as error:
             print("raised:", error)                     # ... block 1 does not match its check

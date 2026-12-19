@@ -22,7 +22,7 @@ SETTINGS = settings(max_examples=60, deadline=None, suppress_health_check=[Healt
 
 def column(spec, name):
     with spec.open() as recording:
-        parts = [p.arrays[name].read_range(0, p.row_count) for p in recording.table_of(name).parts()]
+        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
     return np.concatenate(parts) if parts else np.empty(0)
 
 
@@ -233,7 +233,7 @@ def test_writes_are_checked(tmp_path):
             out.write("t", {"t": [2.0], "v": [1.0]})   # against the write before
         out.write("t", {"t": [3.0], "v": [1.0]}, status={"v": [1]})
     with out.spec.open() as recording:
-        assert next(recording.table_of("v").parts()).status["v"].read_range(0, 2).tolist() == [0, 1]
+        assert next(recording.table_of("v").parts()).status["v"].read(0, 2).tolist() == [0, 1]
 
 
 # --- the spec it gives ------------------------------------------------------------------
@@ -723,8 +723,8 @@ def test_parts_each_with_their_own_x(tmp_path):
     with spec.open() as recording:
         readers = list(recording.table("t").parts())
         assert [p.joins_previous for p in readers] == [False, True, False]
-        assert readers[1].status["v"].read_range(0, 3).tolist() == [0, 1, 0]
-        assert readers[2].status["v"].read_range(0, 2).tolist() == [0, 0]
+        assert readers[1].status["v"].read(0, 3).tolist() == [0, 1, 0]
+        assert readers[2].status["v"].read(0, 2).tolist() == [0, 0]
 
 
 def test_parts_are_refused_where_they_cannot_be_written(tmp_path):

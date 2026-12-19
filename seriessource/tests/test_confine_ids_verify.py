@@ -30,7 +30,7 @@ def _doc(file, check=None):
 def _read(spec):
     with spec.open() as recording:
         part = next(recording.table("t").parts())
-        return part.arrays["x"].read_range(0, part.row_count)
+        return part.arrays["x"].read(0, part.row_count)
 
 
 # --- C1: path confinement ---------------------------------------------------------

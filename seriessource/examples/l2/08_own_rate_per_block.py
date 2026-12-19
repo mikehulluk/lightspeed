@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     with spec.open() as recording:
         for part in recording.table_of("accel").parts():
-            print(part.x.read_range(0, 2), part.joins_previous)
+            print(part.x.read(0, 2), part.joins_previous)
         # ['...T09:00:00.000000000' '...T09:00:00.002503100']  False  (first part)
         # ['...T09:00:30.006600000' '...T09:00:30.009102900']  True   (30.0066 s − last row 30.0047 s < 3.75 ms)
         # ['...T09:01:30.020100000' '...T09:01:30.022603000']  False  (a block is missing: a gap)

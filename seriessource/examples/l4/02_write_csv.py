@@ -21,7 +21,7 @@ import seriessource as ss
 def column(spec, name):
     """Every value of a column, through all its parts."""
     with spec.open() as recording:
-        parts = [p.arrays[name].read_range(0, p.row_count) for p in recording.table_of(name).parts()]
+        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
     return np.concatenate(parts)
 
 

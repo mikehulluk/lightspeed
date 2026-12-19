@@ -24,16 +24,16 @@ def test_in_place_rewrite_with_the_same_times_is_never_given_out(tmp_path, monke
     path.write_bytes(np.arange(10, dtype="<f8").tobytes())
     spec = ss.Raw(path, "<f8").checked()
     with spec.open() as array:
-        np.testing.assert_array_equal(array.read_range(0, 3), [0, 1, 2])
+        np.testing.assert_array_equal(array.read(0, 3), [0, 1, 2])
         before = os.stat(path)
         with open(path, "r+b") as handle:
             handle.write(np.array([999.0], dtype="<f8").tobytes())
         _same_times(path, before)
         core = array._core
         monkeypatch.setattr(core, "_stat", ss.arrays._stat(str(path)))  # as if ctime had not moved either
-        np.testing.assert_array_equal(array.read_range(0, 3), [0, 1, 2])
+        np.testing.assert_array_equal(array.read(0, 3), [0, 1, 2])
     with spec.open() as array, pytest.raises(ss.SourceChangedError, match="block 0"):
-        array.read_range(0, 1)
+        array.read(0, 1)
 
 
 def test_scattered_reads_hash_each_block_once(ramp, monkeypatch):
@@ -43,7 +43,7 @@ def test_scattered_reads_hash_each_block_once(ramp, monkeypatch):
     monkeypatch.setattr(ss.arrays, "hash_values", lambda v: (calls.append(len(v)), original(v))[1])
     with spec.open() as array:
         for row in range(0, 200_000, 997):
-            array.read_range(row, row + 1)
+            array.read(row, row + 1)
     assert len(calls) == 4
 
 
@@ -56,7 +56,7 @@ def test_short_read_raises_without_a_check(tmp_path):
             handle.truncate(20)
         core._stat = ss.arrays._stat(str(path))  # as if the truncation slipped past the stat
         with pytest.raises(ss.SourceChangedError, match="gave 5"):
-            array.read_range(0, 10)
+            array.read(0, 10)
 
 
 def test_checked_of_a_checked_spec_verifies_rather_than_rechecks(ramp):
@@ -92,7 +92,7 @@ def test_hdf5_change_after_open_raises(tmp_path):
     with ss.Hdf5(path, "/x", rows=(0, 10)).open() as array:
         os.utime(path, ns=(1, 1))  # h5py would not see a growth, so any change raises
         with pytest.raises(ss.SourceChangedError, match="changed after"):
-            array.read_range(0, 1)
+            array.read(0, 1)
 
 
 def test_not_an_hdf5_file(tmp_path):
@@ -110,7 +110,7 @@ def test_npy_versions_and_big_endian(tmp_path, version):
         np.lib.format.write_array(handle, values, version=version)
     with ss.Npy(path).open() as array:
         assert array.dtype == np.dtype("float32")
-        out = array.read_range(0, 5)
+        out = array.read(0, 5)
         assert out.dtype == array.dtype
         np.testing.assert_array_equal(out, [0, 1, 2, 3, 4])
 
@@ -133,9 +133,9 @@ def test_booleans_are_uint8_and_only_0_or_1(tmp_path):
     bad.write_bytes(b"\x02\x00\x01")
     with ss.Raw(good, "|b1").open() as array:
         assert array.dtype == np.uint8
-        np.testing.assert_array_equal(array.read_range(0, 3), [1, 0, 1])
+        np.testing.assert_array_equal(array.read(0, 3), [1, 0, 1])
     with ss.Raw(bad, "|b1").open() as array, pytest.raises(ss.SourceChangedError, match="neither 0 nor 1"):
-        array.read_range(0, 3)
+        array.read(0, 3)
 
 
 def test_string_field_and_column(tmp_path):
@@ -146,9 +146,9 @@ def test_string_field_and_column(tmp_path):
         f["c"] = compound
         f["grid"] = np.array([["a", "b"], ["c", "d"]], dtype=h5py.string_dtype())
     with ss.Hdf5(path, "/c", field="name").open() as names:
-        assert list(names.read_strings(0, 2)) == ["ab", "cde"]
+        assert list(names.read(0, 2)) == ["ab", "cde"]
     with ss.Hdf5(path, "/grid", column=1).open() as grid:
-        assert list(grid.read_strings(0, 2)) == ["b", "d"]
+        assert list(grid.read(0, 2)) == ["b", "d"]
 
 
 @pytest.mark.parametrize("dtype", ["f4", "float32", "?", "<U3", "<f16"])
@@ -177,7 +177,7 @@ def test_extents_at_block_boundaries(ramp):
     for rows in [(B, 2 * B), (B, B), (2 * B - 1, 2 * B + 1), (200_000, 200_000), (3 * B, 200_000)]:
         spec = ss.Npy(ramp, rows=rows).checked()
         with spec.open() as array:
-            np.testing.assert_array_equal(array.read_range(0, array.length), np.arange(*rows))
+            np.testing.assert_array_equal(array.read(0, array.length), np.arange(*rows))
         assert ss.array_from_json(spec.to_json()) == spec
 
 
@@ -186,7 +186,7 @@ def test_iter_blocks_size(ramp):
         with pytest.raises(ValueError):
             list(array.iter_blocks(0))
         with pytest.raises(IndexError):
-            array.read_range(True, 3)
+            array.read(True, 3)
 
 
 def test_unknown_file_fields():

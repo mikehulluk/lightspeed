@@ -20,7 +20,7 @@ import seriessource as ss
 def column(spec, name):
     """Every value of a column, through all its parts."""
     with spec.open() as recording:
-        parts = [p.arrays[name].read_range(0, p.row_count) for p in recording.table_of(name).parts()]
+        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
     return np.concatenate(parts)
 
 
@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     with out.spec.open() as recording:
         part = next(recording.table_of("force").parts())
-        print(part.status["force"].read_range(0, 4).tolist())    # [0, 0, 9, 0]
+        print(part.status["force"].read(0, 4).tolist())    # [0, 0, 9, 0]
     print(column(out.spec, "state").tolist())                   # [0, 3, 3, 0]: codes; labels are the column's
     print(out.spec.column("state").categories)                  # {0: 'idle', 3: 'running'}
 

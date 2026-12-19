@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as folder:
         print(part.positions)                         # (100000, 150000): positions carry on
         print(part.x.start)                           # 100 (seconds, elapsed): 100,000 × 1 ms after 0, as in today
         print(new.tables[0].parts[0].arrays["time"])  # Range(start='0', step='0.001', start_row=100000)
-        print(part.arrays["log"].read_range(0, 3))    # [100000. 100001. 100002.]
+        print(part.arrays["log"].read(0, 3))    # [100000. 100001. 100002.]
 
     # If earlier rows were rewritten, after() says so rather than skip them.
     data = np.arange(150_000, dtype=np.float64)

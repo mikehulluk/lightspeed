@@ -17,14 +17,14 @@ def test_npy_reads(ramp):
         assert isinstance(array, ss.ArraySource)
         assert array.length == 200_000
         assert array.dtype == np.float64
-        np.testing.assert_array_equal(array.read_range(5, 10), [5, 6, 7, 8, 9])
+        np.testing.assert_array_equal(array.read(5, 10), [5, 6, 7, 8, 9])
         assert sum(len(block) for block in array.iter_blocks(70_000)) == 200_000
 
 
 def test_rows_select(ramp):
     with ss.Npy(ramp, rows=(100, 110)).open() as array:
         assert array.length == 10
-        np.testing.assert_array_equal(array.read_range(0, 3), [100, 101, 102])
+        np.testing.assert_array_equal(array.read(0, 3), [100, 101, 102])
 
 
 def test_rows_past_the_end_raise(ramp):
@@ -34,7 +34,7 @@ def test_rows_past_the_end_raise(ramp):
 
 def test_read_outside_the_array_raises(ramp):
     with ss.Npy(ramp).open() as array, pytest.raises(IndexError):
-        array.read_range(0, 200_001)
+        array.read(0, 200_001)
 
 
 def test_missing_file(tmp_path):
@@ -60,7 +60,7 @@ def test_blocks_of_a_range_are_the_files_blocks(ramp):
 
 def test_checked_values_read(ramp):
     with ss.Npy(ramp).checked().open() as array:
-        np.testing.assert_array_equal(array.read_range(B - 2, B + 2), [B - 2, B - 1, B, B + 1])
+        np.testing.assert_array_equal(array.read(B - 2, B + 2), [B - 2, B - 1, B, B + 1])
 
 
 def _poke(path, row, value, dtype=np.float64):
@@ -75,18 +75,18 @@ def test_a_changed_block_raises_when_read_not_before(ramp):
     spec = ss.Npy(ramp).checked()
     _poke(ramp, 2 * B + 5, -1.0)
     with spec.open() as array:
-        np.testing.assert_array_equal(array.read_range(0, 3), [0, 1, 2])  # block 0 is fine
+        np.testing.assert_array_equal(array.read(0, 3), [0, 1, 2])  # block 0 is fine
         with pytest.raises(ss.SourceChangedError, match="block 2"):
-            array.read_range(2 * B, 2 * B + 1)
+            array.read(2 * B, 2 * B + 1)
 
 
 def test_a_change_after_opening_raises(ramp):
     with ss.Npy(ramp).open() as array:
-        array.read_range(0, 1)
+        array.read(0, 1)
         _poke(ramp, 0, -1.0)
         os.utime(ramp)  # now the time moves
         with pytest.raises(ss.SourceChangedError):
-            array.read_range(0, 1)
+            array.read(0, 1)
 
 
 def test_type_change_raises(tmp_path):
@@ -144,8 +144,8 @@ def test_raw_interleaved(tmp_path):
     y = ss.Raw(path, "<f4", offset=4, stride=8)
     with x.open() as xs, y.open() as ys:
         assert xs.length == 100 and ys.length == 100
-        np.testing.assert_array_equal(xs.read_range(0, 3), [0, 1, 2])
-        np.testing.assert_array_equal(ys.read_range(97, 100), [-97, -98, -99])
+        np.testing.assert_array_equal(xs.read(0, 3), [0, 1, 2])
+        np.testing.assert_array_equal(ys.read(97, 100), [-97, -98, -99])
     assert x.checked().check.blocks[0].sha256 != y.checked().check.blocks[0].sha256
 
 
@@ -166,11 +166,11 @@ def test_raw_extent_may_grow_but_not_shrink(tmp_path):
     with spec.open() as array:
         with open(path, "ab") as handle:
             handle.write(np.arange(10, 20, dtype="<i4").tobytes())
-        np.testing.assert_array_equal(array.read_range(8, 10), [8, 9])  # grew: fine
+        np.testing.assert_array_equal(array.read(8, 10), [8, 9])  # grew: fine
         with open(path, "r+b") as handle:
             handle.truncate(20)
         with pytest.raises(ss.SourceChangedError, match="no longer holds"):
-            array.read_range(0, 1)
+            array.read(0, 1)
 
 
 def test_raw_without_extent_raises_on_growth(tmp_path):
@@ -180,7 +180,7 @@ def test_raw_without_extent_raises_on_growth(tmp_path):
         with open(path, "ab") as handle:
             handle.write(b"\x00" * 4)
         with pytest.raises(ss.SourceChangedError, match="changed after"):
-            array.read_range(0, 1)
+            array.read(0, 1)
 
 
 def test_replaced_file_raises(tmp_path):
@@ -191,7 +191,7 @@ def test_replaced_file_raises(tmp_path):
         replacement.write_bytes(np.arange(20, dtype="<i4").tobytes())
         os.replace(replacement, path)
         with pytest.raises(ss.SourceChangedError, match="replaced"):
-            array.read_range(0, 1)
+            array.read(0, 1)
 
 
 # --- spec rules -------------------------------------------------------------

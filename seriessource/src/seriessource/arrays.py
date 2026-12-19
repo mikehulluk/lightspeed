@@ -1,8 +1,8 @@
 """Level 1: how to pull one 1-D array out of a file (doc/seriessource.md, sections 5 and 6).
 
 Kinds built so far: `Hdf5`, `Npy` and `Raw`. Each is a value: made once,
-never changed. `open()` gives a reader (an `ArraySource`, or a
-`StringSource` for strings); `checked()` gives the same spec with block
+never changed. `open()` gives a reader (an `ArraySource`; strings are an
+object dtype); `checked()` gives the same spec with block
 checks and an extent; `to_json()` and `array_from_json()` are its one JSON
 form; `identity()` names what it holds.
 """
@@ -31,7 +31,8 @@ from .jsontext import _all_safe, _expect_object, _optional, _required
 
 @runtime_checkable
 class ArraySource(Protocol):
-    """Disk-backed, random-seek 1-D numeric array data (as lightspeed's)."""
+    """Disk-backed, random-seek 1-D array data (as lightspeed's): numbers,
+    or strings as an object dtype."""
 
     @property
     def length(self) -> int: ...
@@ -39,23 +40,11 @@ class ArraySource(Protocol):
     @property
     def dtype(self) -> np.dtype: ...
 
-    def read_range(self, start: int, end: int) -> np.ndarray: ...
+    def read(self, start: int, stop: int) -> np.ndarray: ...
 
     def iter_blocks(self, block_size: int) -> Iterator[np.ndarray]:
         """Sequential streaming pass over the whole array, in order."""
         ...
-
-    def close(self) -> None: ...
-
-
-@runtime_checkable
-class StringSource(Protocol):
-    """Disk-backed 1-D array of strings."""
-
-    @property
-    def length(self) -> int: ...
-
-    def read_strings(self, start: int, end: int) -> np.ndarray: ...
 
     def close(self) -> None: ...
 
@@ -403,14 +392,14 @@ class ArraySpec(_FileSpec):
         assert self.rows is not None
         return self.rows[1]
 
-    def open(self, dtype: str | None = None, *, nullable: bool = False) -> "ArrayReader | StringReader":
+    def open(self, dtype: str | None = None, *, nullable: bool = False) -> "ArrayReader":
         """A reader of the array: its values as the file holds them, or, with
         `dtype` (one of `DATA_TYPES`), as a column of that type gives them
         (section 7.1, "Column types"). Checks are verified as blocks are
         read."""
         _check_type(dtype, nullable)
         core = self._open_core(self._counted_type(dtype), nullable)
-        return StringReader(core) if core.strings else ArrayReader(core)
+        return ArrayReader(core)
 
     def identity(self, dtype: str | None = None, *, nullable: bool = False) -> str:
         """What the array holds, read as `dtype` (a column type, or None for
@@ -1279,13 +1268,23 @@ class IdentifiedArray(Protocol):
     def identity(self) -> str: ...
 
 
-class _Reader:
+class ArrayReader:
+    """An `ArraySource` over a level-1 spec: numbers in native byte order,
+    booleans as uint8 0 and 1, strings as an object dtype."""
+
     def __init__(self, core: _Core) -> None:
         self._core = core
 
     @property
     def length(self) -> int:
         return self._core.length
+
+    @property
+    def dtype(self) -> np.dtype:
+        return np.dtype(object) if self._core.strings else self._core.dtype
+
+    def read(self, start: int, stop: int) -> np.ndarray:
+        return self._core.read(start, stop)
 
     def iter_blocks(self, block_size: int) -> Iterator[np.ndarray]:
         return self._core.iter_read(0, self.length, block_size)
@@ -1302,22 +1301,3 @@ class _Reader:
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
-
-
-class ArrayReader(_Reader):
-    """An `ArraySource` over a level-1 spec's numbers: native byte order,
-    booleans as uint8 0 and 1."""
-
-    @property
-    def dtype(self) -> np.dtype:
-        return self._core.dtype
-
-    def read_range(self, start: int, end: int) -> np.ndarray:
-        return self._core.read(start, end)
-
-
-class StringReader(_Reader):
-    """A `StringSource` over a level-1 spec's strings."""
-
-    def read_strings(self, start: int, end: int) -> np.ndarray:
-        return self._core.read(start, end)

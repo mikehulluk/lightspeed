@@ -106,7 +106,7 @@ def _extends(old: ArraySpec, new: ArraySpec, where: str, verified: set[Any]) -> 
     try:
         with old.open() as reader:
             if reader.length:
-                read = getattr(reader, "read_range", None) or reader.read_strings
+                read = reader.read
                 read(reader.length - 1, reader.length)
     except Error as error:
         raise SourceRewrittenError(f"{where}: the rows read before have changed ({error})") from None
@@ -239,7 +239,7 @@ def _check_order(spec: RecordingSpec, checks: list[tuple[str, int, int]]) -> Non
             while number < len(table.parts) and reader.count(number) <= row:
                 number, row = number + 1, 0
             if number < len(table.parts):
-                reader._source(number, "arrays", table.x).read_range(row, row + 1)
+                reader._source(number, "arrays", table.x).read(row, row + 1)
 
 
 __all__ = ["after"]

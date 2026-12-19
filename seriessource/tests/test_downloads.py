@@ -44,7 +44,7 @@ def test_a_download_is_kept_by_digest_and_fetched_once(tmp_path, server, isolate
     url = _url(data)
     server.route("GET", URL, Reply(200, data))
     with ss.Npy(url).open() as array:
-        np.testing.assert_array_equal(array.read_range(0, 3), [0, 1, 2])
+        np.testing.assert_array_equal(array.read(0, 3), [0, 1, 2])
     with ss.Npy(url).open():
         pass
     assert len(_gets(server)) == 1
@@ -77,7 +77,7 @@ def test_a_copy_is_trusted_by_its_size_and_its_blocks_checked_as_read(tmp_path, 
     (folder / url.sha256).write_bytes(b"\0" * len(data))  # the right size, the wrong bytes
     with spec.open() as array:
         with pytest.raises(ss.SourceChangedError):
-            array.read_range(0, 10)
+            array.read(0, 10)
     assert server.seen == []  # trusted by size: not hashed, not fetched again
 
 
@@ -89,7 +89,7 @@ def test_without_block_checks_a_copy_is_hashed_whole_once_per_process(server, is
     folder.mkdir()
     (folder / url.sha256).write_bytes(b"x" * len(data))  # tampered: hashed, then fetched again
     with ss.Raw(url, "|u1").open() as array:
-        assert bytes(array.read_range(0, 10)) == data
+        assert bytes(array.read(0, 10)) == data
     assert len(_gets(server)) == 1
     assert len(fetching._confirmed) == 1
     ss.Raw(url, "|u1").open().close()
@@ -104,7 +104,7 @@ def test_a_copy_of_the_wrong_size_is_fetched_again(server, isolated_downloads):
     (isolated_downloads.folder / url.sha256).write_bytes(b"short")
     assert not url.downloaded()
     with ss.Raw(url, "|u1").open() as array:
-        np.testing.assert_array_equal(array.read_range(0, 2), [48, 49])
+        np.testing.assert_array_equal(array.read(0, 2), [48, 49])
     assert url.downloaded()
 
 
@@ -261,7 +261,7 @@ def test_never_reads_what_is_downloaded_and_raises_for_the_rest(server):
     # Fetching on purpose works in any mode, from an undecided host too.
     assert ss.fetch([url]) == [ss.download_folder() / url.sha256]
     with ss.Raw(url, "|u1").open() as array:
-        assert bytes(array.read_range(0, 10)) == data
+        assert bytes(array.read(0, 10)) == data
 
 
 def test_fetch_never_contacts_a_blocked_host(server):

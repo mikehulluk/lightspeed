@@ -1028,7 +1028,7 @@ class RecordingSpec:
                         source = reader._source(number, kind, name)
                         for start in range(0, count, BLOCK_ROWS):
                             end = min(start + BLOCK_ROWS, count)
-                            source.read_range(start, end)
+                            source.read(start, end)
                             done += end - start
                             if progress is not None:
                                 progress(done, total)

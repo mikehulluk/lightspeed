@@ -30,9 +30,9 @@ with tempfile.TemporaryDirectory() as folder:
 
     with spec.open() as recording:
         part = next(recording.table_of("force").parts())
-        print(part.arrays["force"].read_range(0, 5))   # [ 1.   1.2 99.   1.1  nan]
-        print(part.status["force"].read_range(0, 5))   # [0 0 2 0 1]: rows 2 and 4 are missing, and why
-        print(part.arrays["state"].read_range(0, 5))   # [0 3 3 7 0]
+        print(part.arrays["force"].read(0, 5))   # [ 1.   1.2 99.   1.1  nan]
+        print(part.status["force"].read(0, 5))   # [0 0 2 0 1]: rows 2 and 4 are missing, and why
+        print(part.arrays["state"].read(0, 5))   # [0 3 3 7 0]
         print(spec.tables[0].columns["state"].categories[7])  # fault
 
     # A code not declared raises when read, naming the row; so does a
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as folder:
     with spec.open() as recording:
         part = next(recording.table_of("force").parts())
         try:
-            part.status["force"].read_range(0, 5)
+            part.status["force"].read(0, 5)
         except ss.SourceChangedError as error:
             print("raised:", error)                     # ... row 1: status code 5 is not declared
 

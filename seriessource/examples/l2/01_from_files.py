@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as folder:
         table = recording.table_of("force")
         for part in table.parts():
             print(part.positions)                     # (0, 10000): rows counted through the table
-            print(part.x.read_range(0, 2))            # ['2026-12-18T09:00:00.000000000' '2026-12-18T09:00:00.001000000']
+            print(part.x.read(0, 2))            # ['2026-12-18T09:00:00.000000000' '2026-12-18T09:00:00.001000000']
             print(part.x.start, part.x.step)          # 1797584400 1/1000: exact start and step, in seconds (Fractions)
             force = part.arrays["force"]              # an ArraySource of the column's type
-            print(force.dtype, force.read_range(0, 3))  # float64, whatever the file stores
+            print(force.dtype, force.read(0, 3))  # float64, whatever the file stores

@@ -32,10 +32,10 @@ with tempfile.TemporaryDirectory() as folder:
 
     with spec.open() as recording:
         part = next(recording.table_of("force").parts())
-        print(part.arrays["time"].read_range(0, 4))   # [0.    0.01  0.025 0.03 ]
-        print(part.arrays["force"].read_range(0, 4))  # [1.5 1.7 nan 2.1]
-        print(part.arrays["state"].read_range(0, 4))  # [0 3 3 7]: codes; labels are the column's
-        print(part.status["force"].read_range(0, 4))  # [0 0 1 0]
+        print(part.arrays["time"].read(0, 4))   # [0.    0.01  0.025 0.03 ]
+        print(part.arrays["force"].read(0, 4))  # [1.5 1.7 nan 2.1]
+        print(part.arrays["state"].read(0, 4))  # [0 3 3 7]: codes; labels are the column's
+        print(part.status["force"].read(0, 4))  # [0 0 1 0]
         # The CSV is read and split once for all four columns.
 
     # Types are never guessed: a cell that does not parse raises, naming its line.
@@ -43,6 +43,6 @@ with tempfile.TemporaryDirectory() as folder:
     with ss.from_csv(folder / "bad.csv", x="t", units={"t": "s"}).open() as recording:
         part = next(recording.table_of("v").parts())
         try:
-            part.arrays["v"].read_range(0, 2)
+            part.arrays["v"].read(0, 2)
         except ss.SourceChangedError as error:
             print("raised:", error)                    # ... bad.csv, line 3, column 'v': 'oops' is not a number

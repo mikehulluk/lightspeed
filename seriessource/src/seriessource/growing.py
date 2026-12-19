@@ -173,7 +173,7 @@ class RawGrowth(Growth):
         if self.keep < len(blocks):  # the last, short block: read, so verified
             try:
                 with old.open() as reader:
-                    reader.read_range(reader.length - 1, reader.length)
+                    reader.read(reader.length - 1, reader.length)
             except Error as error:
                 raise SourceRewrittenError(f"{path}: the rows read before are not what they were ({error})") from None
         self.old = old

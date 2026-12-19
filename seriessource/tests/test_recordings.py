@@ -39,7 +39,7 @@ def _spec(*tables, codes=None):
 
 def _read(spec, column):
     with spec.open() as recording:
-        return [part.arrays[column].read_range(0, part.row_count) for part in recording.table_of(column).parts()]
+        return [part.arrays[column].read(0, part.row_count) for part in recording.table_of(column).parts()]
 
 
 # --- what is checked when a spec is made ------------------------------------------
@@ -166,7 +166,7 @@ def test_positions_times_and_counts(tmp_path):
         assert [p.positions for p in parts] == [(10, 14), (14, 17)]
         assert parts[1].x.start - parts[0].x.start == Fraction(4, 1000)
         assert parts[1].x.step == Fraction(1, 1000)
-        assert parts[1].x.read_range(0, 1)[0] == np.datetime64("2026-12-18T09:00:00.004", "ns")
+        assert parts[1].x.read(0, 1)[0] == np.datetime64("2026-12-18T09:00:00.004", "ns")
         assert [p.joins_previous for p in parts] == [False, True]
 
 
@@ -191,11 +191,11 @@ def test_category_and_status_codes_checked_when_read(tmp_path):
                         parts=[ss.Part({"s": s}, status={"s": st})]), codes=ss.VALID_INVALID)
     with spec.open() as recording:
         (part,) = recording.table_of("s").parts()
-        assert part.arrays["s"].read_range(0, 2).tolist() == [0, 3]
+        assert part.arrays["s"].read(0, 2).tolist() == [0, 3]
         with pytest.raises(ss.SourceChangedError, match="row 2: category code 9"):
-            part.arrays["s"].read_range(0, 3)
+            part.arrays["s"].read(0, 3)
         with pytest.raises(ss.SourceChangedError, match="row 2: status code 2 is not declared"):
-            part.status["s"].read_range(0, 3)
+            part.status["s"].read(0, 3)
 
 
 def _irregular(tmp_path, *parts, origins=None):
@@ -218,7 +218,7 @@ def test_irregular_times_may_not_decrease(tmp_path):
         # The whole block is checked, whichever rows are read (found in review:
         # point reads could otherwise miss a decrease between them).
         with pytest.raises(ss.SourceChangedError, match="row 3"):
-            part.arrays["t"].read_range(0, 1)
+            part.arrays["t"].read(0, 1)
     assert _read(_irregular(tmp_path, [0, 1, 1, 2]), "t")[0].tolist() == [0, 1, 1, 2]  # equal is fine
 
 
@@ -227,7 +227,7 @@ def test_irregular_times_across_parts(tmp_path):
     with spec.open() as recording:
         parts = list(recording.table_of("t").parts())
         with pytest.raises(ss.SourceChangedError, match="first row"):
-            parts[1].arrays["t"].read_range(0, 2)
+            parts[1].arrays["t"].read(0, 2)
     # Trials each counting from 0, each from its own origin, are in order.
     ok = _irregular(tmp_path, [0, 5], [0, 1], origins=[T0, "2026-12-18T09:00:10Z"])
     assert [v.tolist() for v in _read(ok, "t")] == [
@@ -235,13 +235,13 @@ def test_irregular_times_across_parts(tmp_path):
         [np.datetime64("2026-12-18T09:00:10", "ns").astype(int), np.datetime64("2026-12-18T09:00:11", "ns").astype(int)]]
     late = _irregular(tmp_path, [0, 5], [0, 1], origins=[T0, "2026-12-18T09:00:01Z"])
     with late.open() as recording, pytest.raises(ss.SourceChangedError, match="first row"):
-        list(recording.table_of("t").parts())[1].arrays["t"].read_range(0, 1)
+        list(recording.table_of("t").parts())[1].arrays["t"].read(0, 1)
 
 
 def test_x_column_has_no_nan(tmp_path):
     spec = _irregular(tmp_path, [0, np.nan])
     with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="not a place"):
-        next(recording.table_of("t").parts()).arrays["t"].read_range(0, 2)
+        next(recording.table_of("t").parts()).arrays["t"].read(0, 2)
 
 
 def test_calendar_columns(tmp_path):
@@ -251,11 +251,11 @@ def test_calendar_columns(tmp_path):
     with spec.open() as recording:
         source = next(recording.table_of("v").parts()).arrays["month"]
         with pytest.raises(ss.SourceChangedError, match="row 2"):
-            source.read_strings(0, 1)
+            source.read(0, 1)
     path.write_text("day,v\n2024-01-01,1\n2024-02-03,2\n")
     spec = ss.from_csv(path, x="day", types={"day": "date"}, units={"day": "month"})
     with spec.open() as recording, pytest.raises(ss.SourceChangedError, match="first day of a month"):
-        next(recording.table_of("v").parts()).arrays["day"].read_range(0, 2)
+        next(recording.table_of("v").parts()).arrays["day"].read(0, 2)
 
 
 def test_closing_closes_every_reader(tmp_path):
@@ -264,7 +264,7 @@ def test_closing_closes_every_reader(tmp_path):
     source = next(recording.table_of("x").parts()).arrays["x"]
     recording.close()
     with pytest.raises(ss.Error, match="closed"):
-        source.read_range(0, 1)
+        source.read(0, 1)
 
 
 # --- JSON, sameAs, save and load ----------------------------------------------------
@@ -460,7 +460,7 @@ def test_after_gives_the_new_rows(tmp_path):
     with new.open() as recording:
         (part,) = recording.table_of("x").parts()
         assert part.positions == (100_000, 150_000)
-        assert part.arrays["t"].read_range(0, 2).tolist() == [100_000, 100_001]
+        assert part.arrays["t"].read(0, 2).tolist() == [100_000, 100_001]
     assert now.after(now).tables[0].parts == ()  # nothing new
     assert now.after(now).tables[0].first_position == 150_000
 
@@ -515,8 +515,8 @@ def test_a_part_reads_each_csv_once(tmp_path, monkeypatch):
         with (spec.checked() if checked else spec).open() as recording:
             (part,) = recording.table_of("a").parts()
             for name in ("t", "a", "b"):
-                part.arrays[name].read_range(0, 100_000)
-            part.status["b"].read_range(0, 100_000)
+                part.arrays[name].read(0, 100_000)
+            part.status["b"].read(0, 100_000)
         assert sorted(calls) == [0, 1]
         monkeypatch.undo()
 
@@ -530,11 +530,11 @@ def test_a_csv_rewritten_between_columns_raises(tmp_path):
     spec = ss.from_csv(path, x="t", units={"t": "s"})
     with spec.open() as recording:
         part = next(recording.table_of("x").parts())
-        part.arrays["x"].read_range(0, 2)
+        part.arrays["x"].read(0, 2)
         path.write_text("t,x,y\n0,1,77\n1,2,88\n")
         os.utime(path, ns=(1, 1))
         with pytest.raises(ss.SourceChangedError):
-            part.arrays["y"].read_range(0, 2)
+            part.arrays["y"].read(0, 2)
 
 
 def test_a_decrease_between_point_reads_raises(tmp_path):
@@ -542,7 +542,7 @@ def test_a_decrease_between_point_reads_raises(tmp_path):
     with spec.open() as recording:
         source = next(recording.table_of("t").parts()).arrays["t"]
         with pytest.raises(ss.SourceChangedError, match="row 3"):
-            source.read_range(4, 6)
+            source.read(4, 6)
 
 
 @pytest.mark.parametrize("rows", [66_000, 65_536, 10])

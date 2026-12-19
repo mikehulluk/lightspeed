@@ -85,7 +85,7 @@ def _values(spec):
         for table in recording.tables:
             for part in table.parts():
                 for name, source in part.arrays.items():
-                    out[(table.name, part.number, name)] = source.read_range(0, source.length)
+                    out[(table.name, part.number, name)] = source.read(0, source.length)
     return out
 
 
@@ -265,8 +265,8 @@ def _xs(column, parts, x="t", start=0, stop=None):
         arrays.append(ss.Part({"t": array, "v": ss.Npy(_npys_at(n, rows))}))
     table = ss.Table("t", [column, ss.Column("v", "double")], arrays, x=x)
     with ss.RecordingSpec("i", [table]).open() as recording:
-        return [part.x.read_range(start, part.row_count if stop is None else stop)
-                if part.x.dtype != "text" else part.x.read_strings(start, part.row_count)
+        return [part.x.read(start, part.row_count if stop is None else stop)
+                if part.x.dtype != "text" else part.x.read(start, part.row_count)
                 for part in recording.table("t").parts()]
 
 
@@ -314,13 +314,13 @@ def test_range_values_by_start_row_and_a_range():
     with ss.RecordingSpec("i", [table]).open() as recording:
         second = list(recording.table("t").parts())[1]
         assert second.x.start == Fraction(1767225610) and second.x.step == 1
-        assert second.x.read_range(1, 3).tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
+        assert second.x.read(1, 3).tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
                                                               dtype="datetime64[ns]").tolist()
-        assert second.x.read_range(5, 5).size == 0
+        assert second.x.read(5, 5).size == 0
         with pytest.raises(IndexError):
-            second.x.read_range(2, 6)
+            second.x.read(2, 6)
         with pytest.raises(IndexError):
-            second.x.read_range(3, 2)
+            second.x.read(3, 2)
 
 
 @pytest.mark.parametrize(("start", "step"), [("2019-12-30", "3 day"), ("2020-W51", "1 week"), ("2015-W52", "2 week"),
@@ -346,7 +346,7 @@ def test_a_stored_x_is_its_column(tmp_path):
     spec = ss.from_csv(path, x="time", types={"time": "datetime"})
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
-        values = part.x.read_range(0, 2)
+        values = part.x.read(0, 2)
         assert values.dtype == np.dtype("datetime64[ns]")
         assert values.tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:01.5"],
                                            dtype="datetime64[ns]").tolist()
@@ -354,12 +354,12 @@ def test_a_stored_x_is_its_column(tmp_path):
     spec = ss.from_csv(path, x="t", units={"t": "ms"})
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
-        assert part.x.read_range(0, 2).tolist() == [0.0, 2.5]
+        assert part.x.read(0, 2).tolist() == [0.0, 2.5]
     spec = ss.from_csv(path, x="t", units={"t": "s"}, origin="2026-01-01T00:00:00Z")
     assert spec.tables[0].columns["t"].dtype == "datetime"
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
-        assert part.x.read_range(0, 2).tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:02.5"],
+        assert part.x.read(0, 2).tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:02.5"],
                                                             dtype="datetime64[ns]").tolist()
 
 
@@ -387,9 +387,9 @@ def test_every_error_carries_its_array(tmp_path):
         (part,) = recording.table(spec.tables[0].name).parts()
         source = part.arrays["p0"]
         assert source.array == array
-        source.read_range(0, 10)
+        source.read(0, 10)
         with pytest.raises(ss.SourceChangedError) as caught:
-            source.read_range(68_000, 70_000)
+            source.read(68_000, 70_000)
         assert caught.value.array == array and caught.value.block == 1
 
 
@@ -400,7 +400,7 @@ def test_a_check_of_values_carries_its_array(tmp_path):
     with spec.open() as recording:
         (part,) = recording.table(spec.tables[0].name).parts()
         with pytest.raises(ss.SourceChangedError, match="not declared") as caught:
-            part.status["v"].read_range(0, 2)
+            part.status["v"].read(0, 2)
         assert caught.value.array == spec.tables[0].parts[0].status["v"]
 
 

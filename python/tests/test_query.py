@@ -120,13 +120,13 @@ def test_irregular_x_zoomed_in_query_reaches_raw_samples(tmp_path: Path) -> None
 def test_irregular_x_index_lookup_reads_only_boundary_chunks(tmp_path: Path, monkeypatch) -> None:
     spec, cache_handle, x_values = _build_irregular_handle(tmp_path, n=100_000, chunk_size=64)
     reads: list[int] = []
-    original = spec.x_source.read_range
+    original = spec.x_source.read
 
-    def counting_read_range(start, end):
+    def counting_read(start, end):
         reads.append(end - start)
         return original(start, end)
 
-    monkeypatch.setattr(spec.x_source, "read_range", counting_read_range)
+    monkeypatch.setattr(spec.x_source, "read", counting_read)
     # Zoomed all the way out: the whole series is in range, but locating
     # it must not read the whole x array.
     rows_for_x(spec, float(x_values[0]), float(x_values[-1]))

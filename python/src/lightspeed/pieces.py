@@ -50,16 +50,16 @@ class MemoryArraySource:
         self.length = self.values.shape[0]
         self.dtype = self.values.dtype
 
-    def read_range(self, start: int, end: int) -> np.ndarray:
-        return self.values[start:end]
+    def read(self, start: int, stop: int) -> np.ndarray:
+        return self.values[start:stop]
 
 
 def read_samples(source: Any, status: Any, status_map: _StatusMap | None, start: int,
                  stop: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(values as float64, NaN where not valid; missing-kind bits; not
     skipped) of some rows: what a build and a query both read."""
-    y = source.read_range(start, stop)
-    kinds = sample_kinds(y, status.read_range(start, stop) if status is not None else None, status_map)
+    y = source.read(start, stop)
+    kinds = sample_kinds(y, status.read(start, stop) if status is not None else None, status_map)
     return masked_values(y, kinds), kind_bits(kinds), kinds != SKIP
 
 
@@ -84,7 +84,7 @@ def pyramid_in_memory(values: np.ndarray, x: np.ndarray | None = None
 
     def read(start: int, stop: int) -> Any:
         samples, bits, _ = read_samples(source, None, None, start, stop)
-        return samples, None if x_source is None else x_source.read_range(start, stop), bits
+        return samples, None if x_source is None else x_source.read(start, stop), bits
 
     chunk = constants._CHUNK_SIZE
     levels = build_levels(read, source.length, chunk, irregular=x_source is not None, where="pyramid_in_memory")
@@ -97,7 +97,7 @@ class SeriesPiece:
 
     `pyramid` is that of the whole array, and `source` reads the array
     itself when a view is zoomed in (anything with `length`, `dtype` and
-    `read_range(start, stop)`); `rows` (the first row and the one after the
+    `read(start, stop)`); `rows` (the first row and the one after the
     last; default all of them) are the rows shown. The sources are left
     open: whoever opened them closes them.
 
@@ -190,7 +190,7 @@ class SeriesPiece:
 
     def read_coords(self, start: int, stop: int) -> np.ndarray | None:
         """The rows' coordinates, over a pyramid built with x; else None."""
-        return None if self.x_source is None else np.asarray(self.x_source.read_range(start, stop))
+        return None if self.x_source is None else np.asarray(self.x_source.read(start, stop))
 
     def x_of_coord(self, coord: np.ndarray) -> np.ndarray:
         """Where on the axis coordinates (with x) or rows (without) go."""

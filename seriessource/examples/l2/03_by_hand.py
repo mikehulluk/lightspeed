@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
     # A range is a column like any other: read it and you get its values.
     with spec.open() as recording:
         for part in recording.table_of("force").parts():
-            print(part.positions, part.x.read_range(0, 1), part.joins_previous)
+            print(part.positions, part.x.read(0, 1), part.joins_previous)
         # (0, 3600)     ['2026-12-18T09:00:00.000000000'] False   (a table's first part)
         # (3600, 7200)  ['2026-12-18T09:00:03.600000000'] True    (continues exactly)
         # (7200, 8200)  ['2026-12-18T09:10:00.000000000'] False   (a pause: a break is drawn)

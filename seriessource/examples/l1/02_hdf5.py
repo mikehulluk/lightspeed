@@ -24,10 +24,10 @@ with tempfile.TemporaryDirectory() as folder:
         f["names"] = np.array(["idle", "run", "fault"], dtype=h5py.string_dtype())
 
     with ss.Hdf5(path, "/x").open() as array:
-        print("x:", array.read_range(0, 5))
+        print("x:", array.read(0, 5))
     with ss.Hdf5(path, "/grid", column=1).open() as array:
-        print("grid column 1:", array.read_range(0, 5))
+        print("grid column 1:", array.read(0, 5))
     with ss.Hdf5(path, "/events", field="code").open() as array:
-        print("events code:", array.read_range(0, 3))
-    with ss.Hdf5(path, "/names").open() as text:  # strings: read_strings
-        print("names:", list(text.read_strings(0, 3)))
+        print("events code:", array.read(0, 3))
+    with ss.Hdf5(path, "/names").open() as text:  # strings: an object dtype
+        print("names:", list(text.read(0, 3)))

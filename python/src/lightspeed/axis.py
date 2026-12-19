@@ -79,7 +79,7 @@ def stored_x(table: ss.Table, x: Any, start: int, stop: int) -> np.ndarray:
         first = parse_period(x.start, "a period")
         ordinals = first.ordinal + np.arange(start, stop, dtype=np.int64) * x.step
         return _anchored(*_period_days(first.kind, ordinals), anchor)
-    values = x.read_range(start, stop)
+    values = x.read(start, stop)
     if column.dtype == "calendarPeriod":
         kind, ordinals = _parse_periods(values)
         return _anchored(*_period_days(kind, ordinals), anchor)

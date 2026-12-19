@@ -201,7 +201,7 @@ def test_headerless_field_count_from_the_files_first_record(tmp_path):
     for spec, rows in ((full, (B, B + 10)), (increment, (0, 10))):
         with spec.open("double") as reader:
             with pytest.raises(ss.SourceChangedError, match="3 cells, not the 2"):
-                reader.read_range(*rows)
+                reader.read(*rows)
 
 
 # --- A7: updates="none" takes up corrected descriptions ---------------------------
@@ -243,7 +243,7 @@ def test_equal_ranges_have_one_identity(tmp_path):
     assert spec(ss.Range("2", "2")).identity() == spec(ss.Range("0", "2", start_row=1)).identity()
     with spec(ss.Range("0", "2")).open() as recording:
         x = next(recording.table("t").parts()).x
-        assert (x.start, x.step) == (0, 2) and x.read_range(0, 3).tolist() == [0, 2, 4]
+        assert (x.start, x.step) == (0, 2) and x.read(0, 3).tolist() == [0, 2, 4]
 
 
 # --- A9: level 1 refuses HDF5 enums ---------------------------------------------------

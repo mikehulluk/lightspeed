@@ -48,7 +48,7 @@ class _StoredX:
         self.dtype = axis.stored_dtype(part)
         self.length = part.row_count
 
-    def read_range(self, start: int, stop: int) -> np.ndarray:
+    def read(self, start: int, stop: int) -> np.ndarray:
         return axis.stored_x(self._table, self._x, start, stop)
 
 
@@ -182,7 +182,7 @@ class RecordingView(PiecewiseView):
             def read(start: int, stop: int, y: Any = y, x: Any = x, status: Any = status,
                      status_map: Any = status_map) -> Any:
                 values, bits, _ = read_samples(y, status, status_map, start, stop)
-                return values, x.read_range(start, stop) if x is not None else None, bits
+                return values, x.read(start, stop) if x is not None else None, bits
 
             hints = (_file_text(table.parts[part.number].arrays[column]),
                      f"table {table.name!r}, part {part.number}, column {column!r}")
