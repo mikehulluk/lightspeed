@@ -317,13 +317,42 @@ def _replacing(target: Path, *, folder: bool, overwrite: bool) -> Iterator[Path]
     staged = staging if folder else staging / target.name
     try:
         yield staged
+        _sync(staged)
         if target.is_dir() and not target.is_symlink():
             shutil.rmtree(target)
         elif target.exists() or target.is_symlink():
             target.unlink()
         os.replace(staged, target)
+        _sync_folder(target.parent)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def _sync(path: Path) -> None:
+    """Puts `path`, a file or a folder and all in it, on the disk."""
+    for item in [path, *path.rglob("*")] if path.is_dir() else [path]:
+        if item.is_dir():
+            _sync_folder(item)
+        else:
+            handle = os.open(item, os.O_RDONLY)
+            try:
+                os.fsync(handle)
+            finally:
+                os.close(handle)
+
+
+def _sync_folder(folder: Path) -> None:
+    """Puts a folder's entries on the disk (where the system can)."""
+    try:
+        handle = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(handle)
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
 
 
 def _write_zip(path: Path, members: Mapping[str, Path | bytes]) -> None:
