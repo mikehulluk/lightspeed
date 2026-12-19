@@ -258,7 +258,7 @@ def test_spec_equals_a_fresh_check_of_the_files(tmp_path, name):
     spec.verify()
     loaded = ss.load(tmp_path / (name if name.endswith(".h5") else "run.ssrec"))
     assert loaded == spec
-    assert loaded.identity() == spec.identity()
+    assert loaded.data_sha256() == spec.data_sha256()
 
 
 def test_two_tables_spec_equals_a_fresh_check(tmp_path):
@@ -497,10 +497,10 @@ def test_parts_from_files_json_round_trip_and_identity(tmp_path):
     assert saved["partsFromFiles"] is True
     assert "part" not in saved["tables"][0]
     assert ss.load(tmp_path / "t.sstemplate") == template
-    assert template.identity() != replace(template, parts_from_files=False, tables=[
+    assert template.template_sha256() != replace(template, parts_from_files=False, tables=[
         ss.TableTemplate("t", x="time", columns=template.tables[0].columns,
                          part=ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
-                                       "v": ss.Hdf5(ss.FILE, "/t/v")}))]).identity()
+                                       "v": ss.Hdf5(ss.FILE, "/t/v")}))]).template_sha256()
     with pytest.raises(ss.SpecError, match="no part"):
         replace(template, tables=[ss.TableTemplate("t", columns=template.tables[0].columns,
                                                    part=ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),

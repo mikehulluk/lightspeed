@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as folder:
     # total so far 36.0
 
     # Scanning in steps gives the same spec as one scan from scratch.
-    print(ss.load(state).identity() == template.scan().identity())   # True: the state holds the spec
+    print(ss.load(state).data_sha256() == template.scan().data_sha256())   # True: the state holds the spec
 
     # The same script, run twice at once, waits for the lock; a state saved
     # for another template raises rather than being read as a position here.

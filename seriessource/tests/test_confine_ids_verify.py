@@ -72,7 +72,7 @@ def test_confined_link_leading_out_is_refused_when_opened(tmp_path):
     with pytest.raises(ss.SpecError, match="outside"):
         spec.checked()
     with pytest.raises(ss.SpecError, match="outside"):
-        spec.identity()
+        spec.data_sha256()
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")

@@ -61,10 +61,10 @@ def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec],
             raise TypeError(f"recording {dataset.id!r} is an ss.RecordingSpec, not {type(spec).__name__}")
         if spec.id != dataset.id:
             raise DataError(where, f"the recording given for {dataset.id!r} is {spec.id!r}")
-        if spec.identity() != dataset.data_sha256:
+        if spec.data_sha256() != dataset.data_sha256:
             raise DataError(join(where, "dataSha256"),
                             f"recording {dataset.id!r} is not the data the figure was drawn from (its dataSha256 is "
-                            f"{spec.identity()}): one of the two is stale")
+                            f"{spec.data_sha256()}): one of the two is stale")
         found[dataset.id] = spec
     for path, panel, artist in rules.artists(package):
         spec = found.get(artist.data)

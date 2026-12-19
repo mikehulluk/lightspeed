@@ -296,16 +296,16 @@ def test_none_and_replace(tmp_path):
 
 def test_template_identity(tmp_path):
     a = _csv_template(tmp_path, unit="N")
-    assert a.identity() == _csv_template(tmp_path, unit="kN").identity()
-    assert a.identity() != _csv_template(tmp_path, updates="replace").identity()
-    assert a.identity() != _csv_template(tmp_path, glob="x-*.csv").identity()
+    assert a.template_sha256() == _csv_template(tmp_path, unit="kN").template_sha256()
+    assert a.template_sha256() != _csv_template(tmp_path, updates="replace").template_sha256()
+    assert a.template_sha256() != _csv_template(tmp_path, glob="x-*.csv").template_sha256()
 
 
 def test_template_save_load(tmp_path):
     template = _csv_template(tmp_path)
     template.save(tmp_path / "rig.sstemplate")
     loaded = ss.load(tmp_path / "rig.sstemplate")
-    assert loaded.identity() == template.identity()
+    assert loaded.template_sha256() == template.template_sha256()
     assert json.loads((tmp_path / "rig.sstemplate").read_text())["files"] == {"kind": "glob", "glob": "run-*.csv"}
 
 

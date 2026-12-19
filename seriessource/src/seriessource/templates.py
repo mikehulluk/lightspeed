@@ -308,7 +308,7 @@ class RecordingSpecTemplate:
         obj["tables"] = tables
         return obj
 
-    def identity(self) -> str:
+    def template_sha256(self) -> str:
         """`templateSha256`: what files are read, and how; never names,
         titles, labels or units."""
         return digest(self.identity_json())
@@ -747,7 +747,7 @@ class Follow:
         self._version = 0 if obj is None else _required(obj, "version", int, self.state)
         saved = None
         if obj is not None and not self._asked:
-            if obj.get("template") != template.identity():
+            if obj.get("template") != template.template_sha256():
                 raise SpecError(f"{self.state} was saved for another template (another glob, columns or x): "
                                 "delete it with its output, or follow with from_scratch=True")
             saved = _state_spec(obj, self.state)
@@ -773,7 +773,7 @@ class Follow:
                     raise FollowerConflictError(f"{self.state} was saved by another process while this one read "
                                                 f"(version {found}, not {self._version}): nothing was saved")
                 write_json_atomic(self.state, {"seriessource": VERSION, "kind": "followerState",
-                                           "template": self.template.identity(), "version": self._version + 1,
+                                           "template": self.template.template_sha256(), "version": self._version + 1,
                                            "spec": self.scanned.to_json()})
         finally:
             self._lock.release()

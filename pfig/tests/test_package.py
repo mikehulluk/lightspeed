@@ -50,7 +50,7 @@ def test_a_package_reads_back_as_written(tmp_path, readings, clock, name):
         assert opened.package == value
         assert opened.preview_png == PREVIEW
         assert list(opened.held) == ["readings"]
-        assert opened.held["readings"].identity() == readings.identity()
+        assert opened.held["readings"].data_sha256() == readings.data_sha256()
         opened.held["readings"].verify()                                # its values are the same
         pfig.check(opened.package, {**opened.held, "clock": clock})
 

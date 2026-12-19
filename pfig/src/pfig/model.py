@@ -150,8 +150,8 @@ class HeldDataset(Model):
 
     @classmethod
     def of(cls, spec: ss.RecordingSpec) -> "HeldDataset":
-        """The entry for `spec`: its id and its `dataSha256` (`spec.identity()`)."""
-        return cls(id=spec.id, data_sha256=spec.identity())
+        """The entry for `spec`: its id and its `dataSha256` (`spec.data_sha256()`)."""
+        return cls(id=spec.id, data_sha256=spec.data_sha256())
 
 
 @_model
@@ -165,7 +165,7 @@ class ReferencedDataset(Model):
 
     @classmethod
     def of(cls, spec: ss.RecordingSpec) -> "ReferencedDataset":
-        return cls(id=spec.id, data_sha256=spec.identity())
+        return cls(id=spec.id, data_sha256=spec.data_sha256())
 
 
 Dataset = HeldDataset | ReferencedDataset

@@ -3,7 +3,7 @@
 Built in step 4 (doc/seriessource.md sections 8 and 11.1).
 
 A template saves as JSON like a spec ("kind": "template"), with its glob
-relative to its folder. `template.identity()` (templateSha256) is what a
+relative to its folder. `template.template_sha256()` (templateSha256) is what a
 follower's state records: changing a title or a unit keeps it, so the state
 stays valid; changing what files are read or how does not.
 
@@ -32,5 +32,5 @@ with tempfile.TemporaryDirectory() as folder:
     loaded = ss.load(folder / "rig.sstemplate")       # a template or a spec: whichever the file holds
     print(type(loaded).__name__)                         # RecordingSpecTemplate
 
-    print(template("N").identity() == template("kN").identity())               # True: units are labels
-    print(template("N").identity() == template("N", step=2).identity())    # False: times change
+    print(template("N").template_sha256() == template("kN").template_sha256())               # True: units are labels
+    print(template("N").template_sha256() == template("N", step=2).template_sha256())    # False: times change

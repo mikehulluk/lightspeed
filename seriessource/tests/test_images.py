@@ -237,20 +237,20 @@ def test_identity(files, tmp_path):
     relabelled = _spec(files, ss.Image("map", a.images[0].values, unit="km", label="Other",
                                        row_axis=ss.ImageAxis("other", edges=a.images[0].row_axis.edges),
                                        column_axis=ss.ImageAxis(centres=ss.Range("2026-12-18T09:00:00.000Z", "1000 ms"))))
-    assert relabelled.identity() == a.identity()  # names, units and labels stay out; ranges compare exactly
+    assert relabelled.data_sha256() == a.data_sha256()  # names, units and labels stay out; ranges compare exactly
     moved = tmp_path / "moved"
     moved.mkdir()
     for name in ("map.npy", "row_edges.npy"):
         os.replace(files / name, moved / name)
     elsewhere = a.relocated({files / "map.npy": moved / "map.npy", files / "row_edges.npy": moved / "row_edges.npy"})
-    assert elsewhere.identity() == a.identity() and elsewhere.content_sha256() == a.content_sha256()
+    assert elsewhere.data_sha256() == a.data_sha256() and elsewhere.content_sha256() == a.content_sha256()
     assert elsewhere.files() == [str(moved / "map.npy"), str(moved / "row_edges.npy")]
     other = _spec(files, ss.Image("map", a.images[0].values, row_axis=a.images[0].row_axis,
                                   column_axis=ss.ImageAxis(centres=ss.Range("2026-12-18T09:00:01Z", "1 s"))))
-    assert other.identity() != a.identity()
+    assert other.data_sha256() != a.data_sha256()
     renamed = _spec(files, ss.Image("height", a.images[0].values, row_axis=a.images[0].row_axis,
                                     column_axis=a.images[0].column_axis))
-    assert renamed.identity() != a.identity()
+    assert renamed.data_sha256() != a.data_sha256()
     no_images = ss.RecordingSpec("r", tables=[_table(files)])
     assert "images" not in no_images.identity_json() and "images" not in no_images.to_json()
 
@@ -270,7 +270,7 @@ def test_json_save_and_load(files):
     assert entry["rowAxis"]["edges"]["kind"] == "npy"
     assert "rowAxis" not in obj["images"][1] and obj["images"][1]["categories"][0] == {"code": 0, "label": "c0"}
     loaded = ss.load(path)
-    assert loaded == spec and loaded.identity() == spec.identity()
+    assert loaded == spec and loaded.data_sha256() == spec.data_sha256()
     content = spec.content_json()
     assert "file" not in content["images"][0]["values"] and "file" not in content["images"][0]["rowAxis"]["edges"]
     with pytest.raises(ss.SpecError, match="has no field 'frames'"):
@@ -316,7 +316,7 @@ def test_bundle_copies_images_whole(files, tmp_path):
         ss.Image("photo", ss.Array2D.image(files / "photo.png"), dtype="natural"),
     ]).checked()
     bundled = ss.bundle(spec, tmp_path / "bundle", tmp_path / "bundle" / "b.ssrec")
-    assert bundled.identity() == spec.identity()
+    assert bundled.data_sha256() == spec.data_sha256()
     with h5py.File(tmp_path / "bundle" / "maps.h5") as f:
         assert sorted(f) == ["edges", "power"]
     assert os.path.getsize(tmp_path / "bundle" / "frame.bin") == 4 + 12
@@ -362,7 +362,7 @@ def test_out_image_round_trip(tmp_path):
     assert [i.name for i in spec.images] == ["height", "small", "flags", "counts", "whole"]
     assert spec.images["height"].values.check is not None and spec.images["height"].values.dataset == "/height/values"
     loaded = ss.load(tmp_path / "map.h5")
-    assert loaded.identity() == spec.identity()
+    assert loaded.data_sha256() == spec.data_sha256()
     loaded.verify()
     with loaded.open() as recording:
         np.testing.assert_array_equal(recording.images["height"].read(), heights)

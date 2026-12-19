@@ -25,18 +25,18 @@ with tempfile.TemporaryDirectory() as folder:
     spec = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms", units={"force": "mN"}).checked()
     spec.save(folder / "lab" / "run.ssrec")   # written in one step; paths relative
 
-    data = spec.identity()            # dataSha256: what the values are, never where
+    data = spec.data_sha256()            # dataSha256: what the values are, never where
     print(data)
 
     # A unit is not part of the identity: correcting one does not make caches stale.
     relabelled = ss.from_hdf5(folder / "lab" / "run.h5", "/force", step="1 ms", units={"force": "N"})
-    print(relabelled.checked().identity() == data)     # True
+    print(relabelled.checked().data_sha256() == data)     # True
 
     # Move the folder: loaded again, same identity, and the same
     # contentSha256 (which leaves out where the files are).
     shutil.move(folder / "lab", folder / "archive")
     moved = ss.load(folder / "archive" / "run.ssrec")
-    print(moved.identity() == data)                                       # True
+    print(moved.data_sha256() == data)                                       # True
     print(moved.content_sha256() == spec.content_sha256())                # True
 
     # Change a value: the next read of that block raises.

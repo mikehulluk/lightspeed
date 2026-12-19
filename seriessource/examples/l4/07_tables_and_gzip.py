@@ -34,4 +34,4 @@ with tempfile.TemporaryDirectory() as folder:
     with h5py.File(folder / "small.h5") as f:
         print(sorted(f), f["fast/x"].compression, f["fast/x"].chunks)   # ['fast', 'seriessource.json', 'slow'] gzip (65536,)
     print((folder / "small.h5").stat().st_size < (folder / "plain.h5").stat().st_size)   # True
-    print(specs["plain.h5"].identity() == specs["small.h5"].identity())                  # True: same values
+    print(specs["plain.h5"].data_sha256() == specs["small.h5"].data_sha256())                  # True: same values

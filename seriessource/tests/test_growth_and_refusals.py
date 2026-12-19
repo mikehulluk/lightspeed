@@ -239,8 +239,8 @@ def test_equal_ranges_have_one_identity(tmp_path):
         return ss.RecordingSpec("r", tables=[ss.Table("t", columns=[ss.Column("n", "integer"), ss.Column("x", "double")],
                                                parts=[ss.Part({"n": x, "x": ss.Npy(tmp_path / "x.npy")})], x="n")]).checked()
 
-    assert spec(ss.Range("0", "1")).identity() == spec(ss.Range(0, 1, start_row=0)).identity()
-    assert spec(ss.Range("2", "2")).identity() == spec(ss.Range("0", "2", start_row=1)).identity()
+    assert spec(ss.Range("0", "1")).data_sha256() == spec(ss.Range(0, 1, start_row=0)).data_sha256()
+    assert spec(ss.Range("2", "2")).data_sha256() == spec(ss.Range("0", "2", start_row=1)).data_sha256()
     with spec(ss.Range("0", "2")).open() as recording:
         x = next(recording.table("t").parts()).x
         assert (x.start, x.step) == (0, 2) and x.read(0, 3).tolist() == [0, 2, 4]

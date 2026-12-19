@@ -828,7 +828,7 @@ class RecordingSpec:
             obj["images"] = [image.identity_json() for image in sorted(self.images, key=lambda i: i.name)]
         return obj
 
-    def identity(self) -> str:
+    def data_sha256(self) -> str:
         """`dataSha256`, as hex: what the recording's values are, never where
         they are."""
         return digest(self.identity_json())

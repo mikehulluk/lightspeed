@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as folder:
     # The file holds its own spec: move it, and load it from where it is now.
     shutil.move(folder / "run.h5", folder / "moved.h5")
     loaded = ss.load(folder / "moved.h5")
-    print(loaded.identity() == spec.identity())        # True: the same values, wherever they are
+    print(loaded.data_sha256() == spec.data_sha256())        # True: the same values, wherever they are
     print(loaded.tables[0].parts[0].arrays["x"].file)  # .../moved.h5
 
     # A writer that fails leaves no file: rows are written to a hidden

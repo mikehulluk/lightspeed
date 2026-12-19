@@ -351,10 +351,10 @@ def test_identity_follows_values_not_places(tmp_path):
     spec.save(tmp_path / "a" / "r.ssrec")
     shutil.move(tmp_path / "a", tmp_path / "b")
     moved = ss.load(tmp_path / "b" / "r.ssrec")
-    assert moved.identity() == spec.identity()
+    assert moved.data_sha256() == spec.data_sha256()
     relabelled = ss.from_npy(tmp_path / "b" / "x.npy", step="1 ms", units={"x": "m"}, id="other").checked()
-    assert relabelled.identity() == spec.identity()
-    assert ss.from_npy(tmp_path / "b" / "x.npy", step="2 ms").checked().identity() != spec.identity()
+    assert relabelled.data_sha256() == spec.data_sha256()
+    assert ss.from_npy(tmp_path / "b" / "x.npy", step="2 ms").checked().data_sha256() != spec.data_sha256()
     assert ss.from_npy(tmp_path / "b" / "x.npy", step="1 ms", types={"x": "integer"}) \
         .tables[0].columns["x"].dtype == "integer"
 
@@ -363,10 +363,10 @@ def test_identity_of_a_range_is_its_first_value(tmp_path):
     x = _npy(tmp_path / "x.npy", np.arange(3.0)).checked()
     one = _spec(_timed((x, ss.Range("2026-12-18T09:00:01Z", "1 ms"))))
     two = _spec(_timed((x, ss.Range("2026-12-18T09:00:00.000Z", "0.001 s", start_row=1000))))
-    assert one.identity() == two.identity()
+    assert one.data_sha256() == two.data_sha256()
     assert one.content_sha256() != two.content_sha256()  # as written
     three = _spec(_timed((x, ss.Range("2026-12-18T09:00:01Z", "2 ms"))))
-    assert one.identity() != three.identity()
+    assert one.data_sha256() != three.data_sha256()
     assert one.tables[0].array_identity(0, "arrays", "time") == ss.digest(
         {"kind": "range", "first": {"moment": "1797584401"}, "step": {"seconds": "1/1000"}, "rows": 3,
          "readAs": {"dtype": "datetime"}})
@@ -378,7 +378,7 @@ def test_identity_leaves_out_what_changes_no_value(tmp_path):
     def spec(**column):
         return _spec(_table(columns=[ss.Column("x", "double", **column)], parts=[ss.Part({"x": x}, row_count=3)]))
 
-    assert spec().identity() == spec(nullable=True, label="X", unit="N", description="d").identity()
+    assert spec().data_sha256() == spec(nullable=True, label="X", unit="N", description="d").data_sha256()
 
 
 # --- renamed and helpers --------------------------------------------------------------

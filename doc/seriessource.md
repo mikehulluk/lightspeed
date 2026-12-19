@@ -914,7 +914,7 @@ Two digests over RFC 8785 canonical JSON:
   caches); a `url` without block checks is its `sha256` and its extent,
   never downloaded for it; an unchecked file is its selection and its
   stat, never opened for it.
-- **`contentSha256`** (decided 2026-12-18, after the cross-project review): the canonical JSON of the spec as saved with
+- **`contentSha256`** (`spec.content_sha256()`; decided 2026-12-18, after the cross-project review): the canonical JSON of the spec as saved with
   every array's `file` removed (checks, extents and selections kept): its
   data, and everything said about it (id, title, provenance, labels, units,
   status codes), but not where its files are. So moving it, bundling it, or a
@@ -1115,7 +1115,7 @@ examples in `examples/l3`).
   `parts_from_files=True`, for a writer's rolled files): the template's tables
   have no `part`; each matched file's spec gives its parts (section 12.5).
   `templateSha256` holds `"partsFromFiles": true` when set.
-- **`templateSha256`** (`template.identity()`), exactly (decided 2026-12-18,
+- **`templateSha256`** (`template.template_sha256()`), exactly (decided 2026-12-18,
   after review): the canonical JSON of `{"files": <the glob, absolute>,
   "updates", "drop", "statusCodes": [{"code", "meaning"}] sorted by code,
   "tables": [{"name", "x", "gapOver", "columns": [<as in dataSha256>],

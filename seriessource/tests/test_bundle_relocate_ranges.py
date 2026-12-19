@@ -129,7 +129,7 @@ def test_relocated_moves_files_and_keeps_identity(tmp_path):
                             tmp_path / "src" / "ramp.npy": str(other / "ramp.npy")})
     assert [os.path.dirname(p) for p in moved.files()] == [str(other), str(other), str(tmp_path / "src"),
                                                            str(tmp_path / "src")]
-    assert moved.identity() == spec.identity()
+    assert moved.data_sha256() == spec.data_sha256()
     assert moved.content_sha256() == spec.content_sha256()
     moved.checked()  # every block still matches
     with pytest.raises(ss.SpecError, match="not a file this spec reads"):
@@ -158,7 +158,7 @@ def test_bundle_copies_each_file_once_up_to_its_extent(tmp_path):
     with h5py.File(out / "run.h5") as f:
         assert sorted(f) == ["grid", "names", "rec"]  # only what the spec reads
         assert f["grid"].shape == (66_000, 3) and f["rec"].shape == (66_000,)
-    assert bundled.identity() == spec.identity()
+    assert bundled.data_sha256() == spec.data_sha256()
     assert bundled.content_sha256() == spec.content_sha256()
     assert all(os.path.dirname(p) == str(out) for p in bundled.files())
     loaded = ss.load(out / "mixed.ssrec", confine=True)
@@ -250,7 +250,7 @@ def test_bundle_of_a_writers_own_file(tmp_path):
     spec = ss.load(path)
     bundled = ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "w.ssrec")
     assert sorted(os.listdir(tmp_path / "out")) == ["w.h5", "w.ssrec"]
-    assert bundled.identity() == spec.identity()
+    assert bundled.data_sha256() == spec.data_sha256()
     np.testing.assert_array_equal(_values(ss.load(tmp_path / "out" / "w.ssrec"))[("w", 0, "x")], np.arange(5.0))
 
 

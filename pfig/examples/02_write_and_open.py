@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as folder:
     for path in (zipped, folder / "two-panels.pfigf"):
         with pfig.open(path) as opened:                   # entries, document, held data, all checked
             assert opened.package == package
-            print(path.name, sorted(opened.held), opened.held["simulation"].identity() == simulation.identity())
+            print(path.name, sorted(opened.held), opened.held["simulation"].data_sha256() == simulation.data_sha256())
             # -> two-panels.pfig ['simulation'] True
             # The rig is referenced: checked by whoever has it, here a report adding the figure.
             pfig.check(opened.package, {**opened.held, "rig": rig})
