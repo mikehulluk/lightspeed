@@ -187,7 +187,7 @@ def test_only_absent_codes_are_drawn(meaning):
 
 
 def test_css_colour_names_are_148():
-    from seriessource.recordings import CSS_COLORS
+    from seriessource.colors import CSS_COLORS
 
     assert len(CSS_COLORS) == 148
 

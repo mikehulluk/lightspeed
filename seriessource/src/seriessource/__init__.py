@@ -24,6 +24,7 @@ from .arrays import (
     array_from_json,
 )
 from .bundling import bundle
+from .colors import is_color
 from .canonical import canonical, digest
 from .csvarrays import DATA_TYPES, CsvBlock, CsvCheck, Csv, CsvFormat
 from . import signin
@@ -69,4 +70,5 @@ __all__ = [
     "from_raw", "load",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
+    "is_color",
 ]

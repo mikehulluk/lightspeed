@@ -28,6 +28,7 @@ from .arrays import (
     check_confine,
 )
 from .canonical import digest
+from .colors import is_color
 from .csvarrays import Csv
 from .errors import SourceChangedError, SpecError
 from .files import EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, require_extension, write_json_atomic
@@ -65,23 +66,6 @@ def check_id(value: Any, what: str) -> None:
 
 # How an absent row is drawn (section 7.6).
 MARKERS = ("cross", "circle", "square", "triangle", "diamond", "none")
-# The 148 CSS colour names, matched in any case.
-CSS_COLORS = frozenset("""
-aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
-cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray
-darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
-darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue
-firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew
-hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
-lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
-lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue
-mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred
-midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
-palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple
-rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue
-slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
-whitesmoke yellow yellowgreen""".split())
-_HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?")
 
 
 # --- status codes and columns --------------------------------------------------
@@ -116,7 +100,7 @@ class StatusCode:
                                     "absent rows are drawn with one")
         if self.marker is not None and self.marker not in MARKERS:
             raise SpecError(f"status code {self.code}'s marker is one of {', '.join(MARKERS)}, not {self.marker!r}")
-        if self.color is not None and not (_HEX_COLOR.fullmatch(self.color) or self.color.lower() in CSS_COLORS):
+        if self.color is not None and not is_color(self.color):
             raise SpecError(f"status code {self.code}'s color is #rrggbb, #rrggbbaa or a CSS colour name "
                             f"(\"red\", \"darkorange\"), not {self.color!r}")
         _all_safe(self.to_json(), f"status code {self.code}")
