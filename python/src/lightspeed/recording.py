@@ -3,7 +3,7 @@
 `RecordingView(spec, column)` follows one column of a recording through the
 views a plot shows of it, with no plotting library: each (part, column) is a
 `SeriesPiece` over a pyramid of its own, `<key>.h5` in the cache folder,
-placed on x by the part's x (lightspeed.axis). `lightspeed.plot_series`
+placed on x by the part's x (lightspeed.axis). `lightspeed.mpl.plot_series`
 draws one with matplotlib.
 
 The key is worked out from the spec alone, never by opening a file: the
@@ -25,7 +25,6 @@ import numpy as np
 import seriessource as ss
 
 from . import axis, constants
-from .axis import axis_kind
 from .cache import get_or_build, keep_within_limit, open_pyramid
 from .cachedir import resolve_cache_dir
 from .constants import SCHEMA_VERSION
@@ -145,7 +144,7 @@ class RecordingView(PiecewiseView):
         self.column = choose_column(spec, column)
         self.table = spec.table_of(self.column)
         _check_types(self.table, self.column)
-        self.axis_kind = axis_kind(self.table)
+        self.axis_kind = ss.axis_kind(self.table)
         self.status_map = _status_map(spec)
         self.closed = False
         self._pyramids: list[Pyramid] = []

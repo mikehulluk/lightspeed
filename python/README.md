@@ -30,12 +30,12 @@ The PyPI name is `lightspeed-series`; the import name is `lightspeed`.
 ```python
 import matplotlib.pyplot as plt
 import seriessource as ss
-import lightspeed
+import lightspeed.mpl
 
 spec = ss.from_hdf5("signal.h5", "/y", step="1 ms")   # or from_csv, from_npy, a saved .ssrec, ...
 
 fig, ax = plt.subplots()
-plot = lightspeed.plot_series(ax, spec)   # spec, column=None, **options; re-queries on pan and zoom
+plot = lightspeed.mpl.plot_series(ax, spec)   # spec, column=None, **options; re-queries on pan and zoom
 plt.show()
 ```
 
@@ -48,7 +48,7 @@ that is not an index column.
 
 - **x** comes from the table's index: elapsed time in the start's unit, UTC
   date-times (drawn as matplotlib dates), dates, or plain numbers.
-  `lightspeed.axis_kind(index)` says which; an Axes (and the Axes sharing its
+  `ss.axis_kind(table)` says which; an Axes (and the Axes sharing its
   x) draws one kind only.
 - **Parts** are drawn as one line, joined where a part runs straight on from
   the one before (`joins_previous`), and broken after a pause, or, with an
@@ -121,15 +121,14 @@ with no plotting library at all.
 | Module | Needs | What it does |
 |---|---|---|
 | `lightspeed.recording` | numpy, h5py, seriessource | `RecordingView`: a spec's column, its pyramids and placing; `pyramid_keys` |
-| `lightspeed.axis` | numpy, seriessource | `axis_kind`, and `axis_x`: a part's rows' x, exactly as plots place them |
+| `lightspeed.axis` | numpy, seriessource | `axis_x`: a part's rows' x, exactly as plots place them |
 | `lightspeed.pieces` | numpy, h5py | `SeriesPiece` (`query`, `summarise`) and `PiecewiseView`: parts of series, followed as one; `pyramid_in_memory` |
-| `lightspeed.cache`, `lightspeed.pyramid`, `lightspeed.query` | numpy, h5py | Pyramid files (`doc/cache-format.md`, schema 5) and `Pyramid`, read by a piece's query |
+| `lightspeed.cache`, `lightspeed.pyramid`, `lightspeed.query` | numpy, h5py | Pyramid files (`doc/cache-format.md`, schema 7) and `Pyramid`, read by a piece's query |
 | `lightspeed.view` | numpy | `Frame`, `MissingStyle`: what to draw |
 | `lightspeed.mpl` | matplotlib (`[mpl]`) | `plot_series`, `SeriesPlot`, `plot_pieces` |
 
-`import lightspeed` does not import matplotlib. `lightspeed.plot_series` (and
-`SeriesPlot`, `plot_pieces`) can still be named from there, and load
-`lightspeed.mpl` when first used.
+`import lightspeed` does not import matplotlib; the matplotlib names are
+only in `lightspeed.mpl` (`import lightspeed.mpl`).
 
 ## Cache folder
 

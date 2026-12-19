@@ -18,6 +18,7 @@ from conftest import npy_spec
 from matplotlib.backend_bases import CloseEvent
 
 import lightspeed
+import lightspeed.mpl
 from lightspeed.status import FIRST_DECLARED_KIND, NAN_KIND
 
 
@@ -150,7 +151,7 @@ def test_parts_running_on_are_joined_and_a_pause_breaks(tmp_path: Path) -> None:
     spec = _parts_spec(tmp_path, [("a.npy", 1000, {}), ("b.npy", 500, {"start_row": 1000}),
                                   ("c.npy", 600, {"start": 2})])
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec)
+    plot = lightspeed.mpl.plot_series(ax, spec)
     assert [p.joins_previous for p in plot.view.pieces] == [False, True, False]
     assert ax.get_xlim() == (0.0, 2.599)
     ax.set_xlim(0.99, 1.01)  # across a and b: no break
@@ -174,7 +175,7 @@ def test_a_part_after_another_breaks_unless_it_joins(tmp_path: Path) -> None:
         "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
         [ss.Part(arrays={"time": ss.Npy(tmp_path / f"t{n}.npy"), "y": ss.Npy(tmp_path / f"y{n}.npy")})
          for n in (1, 2)], x="time", gap_over="1")])
-    plot = lightspeed.plot_series(plt.subplots()[1], spec, "y")
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "y")
     x, y = np.asarray(plot.lines[0].get_xdata()), np.asarray(plot.lines[0].get_ydata())
     np.testing.assert_allclose(x[np.isnan(y)], [2.5, 7.25, 12.5])
     np.testing.assert_array_equal(x[~np.isnan(y)], [0, 0.5, 1, 4, 4.5, 10, 10.5, 11, 14, 14.5])
@@ -196,7 +197,7 @@ def test_one_series_per_part_and_column(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no column 'w'"):
         lightspeed.RecordingView(spec, "w")
     fig, ax = plt.subplots()
-    u, v = lightspeed.plot_series(ax, spec, "u"), lightspeed.plot_series(ax, spec, "v")
+    u, v = lightspeed.mpl.plot_series(ax, spec, "u"), lightspeed.mpl.plot_series(ax, spec, "v")
     assert len(u.view.pieces) == len(v.view.pieces) == 2
     assert np.nanmax(u.lines[1].get_ydata()) == 99 and np.nanmin(v.lines[0].get_ydata()) == -99
 
@@ -212,7 +213,7 @@ def test_a_part_with_no_rows_has_no_piece(tmp_path: Path, view_of) -> None:
 def test_axis_kinds() -> None:
     def kind(column: ss.Column | None) -> str:
         columns = [ss.Column("y", "double")] + ([column] if column is not None else [])
-        return lightspeed.axis_kind(ss.Table("t", columns, x=column.name if column is not None else None))
+        return ss.axis_kind(ss.Table("t", columns, x=column.name if column is not None else None))
 
     assert kind(ss.Column("t", "double", unit="s")) == "elapsed s"
     assert kind(ss.Column("t", "integer", unit="ms")) == "elapsed ms"
@@ -227,25 +228,25 @@ def test_axis_kinds() -> None:
 def test_one_axes_draws_one_kind_of_x(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.arange(100.0))
     fig, ax = plt.subplots()
-    lightspeed.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s"))
-    lightspeed.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="2 s"))  # the same kind
+    lightspeed.mpl.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s"))
+    lightspeed.mpl.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="2 s"))  # the same kind
     built = []
     with pytest.raises(ValueError, match="elapsed s"):
-        lightspeed.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s", start="2024-01-01T00:00:00Z"),
+        lightspeed.mpl.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s", start="2024-01-01T00:00:00Z"),
                                progress=lambda *a: built.append(a))
     assert built == []  # refused before anything was built
     # Axes sharing x share its kind.
     top, bottom = plt.subplots(2, 1, sharex=True)[1]
-    lightspeed.plot_series(top, ss.from_npy(tmp_path / "y.npy"))
+    lightspeed.mpl.plot_series(top, ss.from_npy(tmp_path / "y.npy"))
     with pytest.raises(ValueError):
-        lightspeed.plot_series(bottom, ss.from_npy(tmp_path / "y.npy", step="1 s"))
+        lightspeed.mpl.plot_series(bottom, ss.from_npy(tmp_path / "y.npy", step="1 s"))
 
 
 def test_a_utc_axis_draws_dates(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.arange(3600.0))
     spec = ss.from_npy(tmp_path / "y.npy", step="1 s", start="2024-05-01T12:00:00Z")
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec)
+    plot = lightspeed.mpl.plot_series(ax, spec)
     start, end = (mdates.num2date(x) for x in ax.get_xlim())
     assert start.isoformat() == "2024-05-01T12:00:00+00:00" and end.isoformat() == "2024-05-01T12:59:59+00:00"
     assert isinstance(ax.xaxis.get_major_formatter(), mdates.ConciseDateFormatter)
@@ -256,21 +257,21 @@ def test_date_times_as_nanoseconds(tmp_path: Path) -> None:
     times = np.array(["2024-01-01T00:00", "2024-01-01T06:00", "2024-01-02T00:00"], dtype="datetime64[ns]")
     (tmp_path / "d.csv").write_text("t,y\n" + "".join(f"{t}Z,{k}\n" for k, t in enumerate(times.astype(str))))
     spec = ss.from_csv(tmp_path / "d.csv", x="t", types={"t": "datetime"})
-    assert lightspeed.axis_kind(spec.tables[0]) == "utc"
-    plot = lightspeed.plot_series(plt.subplots()[1], spec, "y")
+    assert ss.axis_kind(spec.tables[0]) == "utc"
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "y")
     np.testing.assert_allclose(plot.lines[0].get_xdata(), mdates.date2num(times.astype("datetime64[us]").astype(object)))
 
 
 def test_calendar_x(tmp_path: Path) -> None:
     (tmp_path / "monthly.csv").write_text("month,rain\n2024-01,81.2\n2024-02,60.4\n2024-03,55.0\n")
     spec = ss.from_csv(tmp_path / "monthly.csv", x="month", types={"month": "calendarPeriod"})
-    plot = lightspeed.plot_series(plt.subplots()[1], spec)
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec)
     assert [mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()] == [
         "2024-01-01", "2024-02-01", "2024-03-01"]
 
     (tmp_path / "daily.csv").write_text("value\n" + "".join(f"{i}\n" for i in range(5)))
     london = ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
-    plot = lightspeed.plot_series(plt.subplots()[1], london)
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], london)
     assert [mdates.num2date(x).isoformat() for x in plot.lines[0].get_xdata()[:3]] == [
         "2024-03-30T00:00:00+00:00", "2024-03-31T00:00:00+00:00", "2024-03-31T23:00:00+00:00"]
     # Zoomed to a window in local time, the rows inside it are drawn.
@@ -279,14 +280,14 @@ def test_calendar_x(tmp_path: Path) -> None:
     assert list(_rows_drawn(plot)) == [2.0, 3.0]
 
     tokyo = ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Asia/Tokyo")
-    plot = lightspeed.plot_series(plt.subplots()[1], tokyo)
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], tokyo)
     assert mdates.num2date(plot.lines[0].get_xdata()[0]).isoformat() == "2024-03-29T15:00:00+00:00"
 
     anchored = ss.RecordingSpec(id="m", tables=[ss.Table(
         "t", [ss.Column("month", "calendarPeriod", render_anchor="periodEnd"), ss.Column("v", "double")],
         [ss.Part(arrays={"month": ss.Range("2024-01", "1 month"), "v": ss.Csv(tmp_path / "monthly.csv", "rain")})],
         x="month")])
-    plot = lightspeed.plot_series(plt.subplots()[1], anchored)
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], anchored)
     assert [mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()] == [
         "2024-02-01", "2024-03-01", "2024-04-01"]
 
@@ -298,7 +299,7 @@ def test_at_most_64_readers_are_open(tmp_path: Path) -> None:
     parts = [(f"p{k}.npy", 10, {"start": k}) for k in range(150)]
     spec = _parts_spec(tmp_path, parts)
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec)
+    plot = lightspeed.mpl.plot_series(ax, spec)
     recording = plot.view._recording
     assert recording.open_readers <= ss.reading.MAX_OPEN_READERS == 64
     for k in (0, 149, 3):
@@ -311,8 +312,8 @@ def test_columns_of_one_csv_share_a_handle(tmp_path: Path) -> None:
     (tmp_path / "data.csv").write_text("t,a,b\n" + "".join(f"{i},{i},{-i}\n" for i in range(1000)))
     spec = ss.from_csv(tmp_path / "data.csv", x="t", units={"t": "s"}).checked()
     fig, ax = plt.subplots()
-    a = lightspeed.plot_series(ax, spec, "a")
-    b = lightspeed.plot_series(ax, spec, "b")
+    a = lightspeed.mpl.plot_series(ax, spec, "a")
+    b = lightspeed.mpl.plot_series(ax, spec, "b")
     fds = lambda: sum(1 for fd in os.listdir("/proc/self/fd")  # noqa: E731
                       if os.path.realpath(f"/proc/self/fd/{fd}") == str(tmp_path / "data.csv"))
     # One handle for each plot's recording: its time and value columns share it.
@@ -330,7 +331,7 @@ def test_columns_of_one_csv_share_a_handle(tmp_path: Path) -> None:
 def test_the_axes_keeps_the_plot_alive(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.arange(100_000.0))
     fig, ax = plt.subplots()
-    lightspeed.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 ms"))  # the result dropped
+    lightspeed.mpl.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 ms"))  # the result dropped
     gc.collect()
     ax.set_xlim(50, 50.01)
     np.testing.assert_array_equal(ax.lines[0].get_ydata(), np.arange(50_000.0, 50_011.0))
@@ -340,7 +341,7 @@ def test_close_with_and_the_figure_closing(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.arange(100_000.0))
     spec = ss.from_npy(tmp_path / "y.npy", step="1 ms")
     fig, ax = plt.subplots()
-    with lightspeed.plot_series(ax, spec) as plot:
+    with lightspeed.mpl.plot_series(ax, spec) as plot:
         assert not plot.closed
     assert plot.closed and plot.view.closed
     before = list(plot.lines[0].get_xdata())
@@ -348,7 +349,7 @@ def test_close_with_and_the_figure_closing(tmp_path: Path) -> None:
     assert list(plot.lines[0].get_xdata()) == before  # it no longer follows the zoom
 
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec)
+    plot = lightspeed.mpl.plot_series(ax, spec)
     CloseEvent("close_event", fig.canvas)._process()
     assert plot.closed and plot.view.closed
     plot.close()  # again: nothing
@@ -363,7 +364,7 @@ def test_the_hook_is_given_the_spec_and_column(tmp_path: Path) -> None:
             return "mine"
 
     spec = npy_spec(tmp_path, np.arange(10.0))
-    assert lightspeed.plot_series(Panel(), spec, "y", color="red") == "mine"
+    assert lightspeed.mpl.plot_series(Panel(), spec, "y", color="red") == "mine"
     [(given, options)] = calls
     assert given is spec and options["column"] == "y" and options["color"] == "red"
     assert not (tmp_path / "cache").exists()
@@ -371,7 +372,7 @@ def test_the_hook_is_given_the_spec_and_column(tmp_path: Path) -> None:
 
 def test_only_a_recording_spec_is_plotted(tmp_path: Path) -> None:
     with pytest.raises(TypeError, match="RecordingSpec"):
-        lightspeed.plot_series(plt.subplots()[1], np.arange(10.0))
+        lightspeed.mpl.plot_series(plt.subplots()[1], np.arange(10.0))
 
 
 # --- files that change -------------------------------------------------------------
@@ -380,9 +381,9 @@ def test_only_a_recording_spec_is_plotted(tmp_path: Path) -> None:
 def test_an_edited_checked_file_blanks_the_series_and_says_why(tmp_path: Path) -> None:
     np.save(tmp_path / "run.npy", np.zeros(5_000_000, dtype=np.float32))
     spec = ss.from_npy(tmp_path / "run.npy", step="1 ms").checked()
-    lightspeed.plot_series(plt.subplots()[1], spec, cache_dir=tmp_path / "c").close()
+    lightspeed.mpl.plot_series(plt.subplots()[1], spec, cache_dir=tmp_path / "c").close()
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec, cache_dir=tmp_path / "c")
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=tmp_path / "c")
     edited = np.zeros(5_000_000, dtype=np.float32)
     edited[70_000] = 5.0
     np.save(tmp_path / "run.npy", edited)
@@ -399,7 +400,7 @@ def test_an_edited_unchecked_file_says_plot_it_again(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.zeros(200_000))
     spec = ss.from_npy(tmp_path / "y.npy", step="1 ms")
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec, indicator=False)
+    plot = lightspeed.mpl.plot_series(ax, spec, indicator=False)
     time.sleep(0.01)
     np.save(tmp_path / "y.npy", np.ones(200_000))
     with pytest.raises(ss.SourceChangedError):
@@ -411,10 +412,10 @@ def test_an_edited_unchecked_file_says_plot_it_again(tmp_path: Path) -> None:
 def test_a_missing_file_raises_at_once(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.zeros(1000))
     spec = ss.from_npy(tmp_path / "y.npy", step="1 ms")
-    lightspeed.plot_series(plt.subplots()[1], spec).close()
+    lightspeed.mpl.plot_series(plt.subplots()[1], spec).close()
     (tmp_path / "y.npy").unlink()
     with pytest.raises(ss.SourceMissingError):
-        lightspeed.plot_series(plt.subplots()[1], spec)
+        lightspeed.mpl.plot_series(plt.subplots()[1], spec)
 
 
 def test_message_for_a_url_not_downloaded() -> None:
@@ -439,7 +440,7 @@ def test_zoomed_out_a_whole_part_is_drawn_from_its_pyramid(tmp_path: Path, view_
 def test_an_inverted_x_axis_draws(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.sin(np.arange(200_000) / 100.0))
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s"))
+    plot = lightspeed.mpl.plot_series(ax, ss.from_npy(tmp_path / "y.npy", step="1 s"))
     ax.invert_xaxis()
     fig.canvas.draw()
     ax.set_xlim(100, 0)
@@ -455,7 +456,7 @@ def test_bad_options_raise(tmp_path: Path, view_of) -> None:
         with pytest.raises(ValueError, match="target_buckets"):
             view_of(spec, target_buckets=buckets)
     with pytest.raises(TypeError):
-        lightspeed.plot_series(plt.subplots()[1], spec, missing_marker="circel")
+        lightspeed.mpl.plot_series(plt.subplots()[1], spec, missing_marker="circel")
 
 
 def test_a_closed_view_raises_a_lightspeed_error(tmp_path: Path, view_of) -> None:
@@ -469,7 +470,7 @@ def test_a_file_gone_says_it_is_missing(tmp_path: Path) -> None:
     # 70 parts: the first part's reader is closed to keep 64 open, and opened again when it is read.
     spec = _parts_spec(tmp_path, [(f"p{k}.npy", 10, {"start": k}) for k in range(70)])
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec)
+    plot = lightspeed.mpl.plot_series(ax, spec)
     (tmp_path / "p0.npy").unlink()
     with pytest.raises(ss.SourceMissingError):
         ax.set_xlim(0, 0.009)

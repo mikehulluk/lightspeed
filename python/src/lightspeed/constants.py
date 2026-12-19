@@ -23,7 +23,7 @@ MINMAX_DTYPE = np.float64
 # removed (lightspeed.cache_limit()).
 DEFAULT_CACHE_LIMIT: int = 10_000_000_000
 
-# The method an Axes-like object defines to take over `lightspeed.plot_series`
+# The method an Axes-like object defines to take over `lightspeed.mpl.plot_series`
 # for itself (as numpy's `__array_function__` lets an array type take over numpy
 # functions). See `plot_series`.
 PLOT_SERIES_HOOK = "__lightspeed_plot_series__"

@@ -128,12 +128,11 @@ def test_the_core_needs_no_matplotlib(tmp_path: Path) -> None:
     assert result.stdout.strip() == "ok"
 
 
-def test_plot_series_without_matplotlib_says_what_to_install() -> None:
+def test_lightspeed_mpl_without_matplotlib_says_what_to_install() -> None:
     result = _run_without_matplotlib(
         """
-        import lightspeed
         try:
-            lightspeed.plot_series
+            import lightspeed.mpl
         except ImportError as error:
             print(error)
         """

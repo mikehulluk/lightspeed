@@ -26,6 +26,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import lightspeed
+import lightspeed.mpl
 import seriessource as ss
 
 with tempfile.TemporaryDirectory() as folder:
@@ -36,9 +37,9 @@ with tempfile.TemporaryDirectory() as folder:
     # A stopwatch in microseconds: x counts microseconds.
     spec = ss.from_npy(folder / "y.npy", step="2500 us", start="0 us")
     print(spec.tables[0].columns["time"])                    # Column('time', 'double', unit='us')
-    print(lightspeed.axis_kind(spec.tables[0]))              # elapsed us
+    print(ss.axis_kind(spec.tables[0]))              # elapsed us
     fig, ax = plt.subplots()
-    lightspeed.plot_series(ax, spec, cache_dir=cache)
+    lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
     print(ax.get_xlim())                                     # (0.0, 24997500.0)
 
     # A clock: x is a matplotlib date. A range of times is placed, not
@@ -46,14 +47,14 @@ with tempfile.TemporaryDirectory() as folder:
     # built.
     built = []
     spec = ss.from_npy(folder / "y.npy", step="1 s", start="2026-12-18T09:00:00Z")
-    print(lightspeed.axis_kind(spec.tables[0]))              # utc
+    print(ss.axis_kind(spec.tables[0]))              # utc
     fig, ax = plt.subplots()
-    lightspeed.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append(done))
+    lightspeed.mpl.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append(done))
     print(mdates.num2date(ax.get_xlim()[0]), built)         # 2026-12-18 09:00:00+00:00 []
 
     # Another kind of x on the same Axes raises.
     try:
-        lightspeed.plot_series(ax, ss.from_npy(folder / "y.npy", step="1 s"), cache_dir=cache)
+        lightspeed.mpl.plot_series(ax, ss.from_npy(folder / "y.npy", step="1 s"), cache_dir=cache)
     except ValueError as error:
         print("raised:", error)  # these Axes show utc x; this series' x is elapsed s
 
@@ -61,7 +62,7 @@ with tempfile.TemporaryDirectory() as folder:
     (folder / "log.csv").write_text("time,value\n2026-12-18T09:00:00Z,1\n2026-12-18T09:00:00.5Z,4\n"
                                     "2026-12-18T09:00:03Z,2\n")
     spec = ss.from_csv(folder / "log.csv", x="time", types={"time": "datetime"})
-    lightspeed.plot_series(ax, spec, cache_dir=cache)         # utc too: it may share these Axes
+    lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)         # utc too: it may share these Axes
     print(mdates.num2date(ax.get_xlim()[1]))                 # 2026-12-18 11:46:39+00:00 (both series)
 
     # Plain numbers: a column in another unit, and no x (the row's position).
@@ -69,10 +70,10 @@ with tempfile.TemporaryDirectory() as folder:
     spectrum = ss.RecordingSpec(id="psd", tables=[ss.Table(
         "psd", x="frequency", columns=[ss.Column("frequency", "double", unit="Hz"), ss.Column("power", "double")],
         parts=[ss.Part(arrays={"frequency": ss.Npy(folder / "hz.npy"), "power": ss.Npy(folder / "y.npy")})])])
-    print(lightspeed.axis_kind(spectrum.tables[0]))          # number
+    print(ss.axis_kind(spectrum.tables[0]))          # number
     spec = ss.from_npy(folder / "y.npy")                     # neither step= nor x=: the position
     fig, ax = plt.subplots()
-    lightspeed.plot_series(ax, spec, cache_dir=cache)
+    lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
     print(ax.get_xlim())                                     # (0.0, 9999.0)
 
     plt.close("all")

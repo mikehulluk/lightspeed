@@ -18,9 +18,6 @@ from typing import Any
 
 import numpy as np
 import seriessource as ss
-# The kind of axis a table draws on is seriessource's (section 18.5), so a
-# figure package can tell it without lightspeed; lightspeed.axis_kind is it.
-from seriessource import axis_kind
 from seriessource.ranges import parse_period
 
 _EPOCH = datetime.datetime(1970, 1, 1)

@@ -19,6 +19,7 @@ import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 
 import lightspeed
+import lightspeed.mpl
 import seriessource as ss
 
 with tempfile.TemporaryDirectory() as folder:
@@ -29,17 +30,17 @@ with tempfile.TemporaryDirectory() as folder:
 
     # A column of periods: each month drawn at its first day.
     spec = ss.from_csv(folder / "monthly.csv", x="month", types={"month": "calendarPeriod"})
-    print(lightspeed.axis_kind(spec.tables[0]))            # dates
+    print(ss.axis_kind(spec.tables[0]))            # dates
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
     print([mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()])
     # ['2024-01-01', '2024-02-01', '2024-03-01']
 
     # Evenly spaced days, in London: x is the UTC moment each local day begins.
     spec = ss.from_csv(folder / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
-    print(lightspeed.axis_kind(spec.tables[0]))            # utc
+    print(ss.axis_kind(spec.tables[0]))            # utc
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
     for x in plot.lines[0].get_xdata()[:3]:
         print(mdates.num2date(x))
     # 2024-03-30 00:00:00+00:00

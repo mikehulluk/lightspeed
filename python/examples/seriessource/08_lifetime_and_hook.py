@@ -25,6 +25,7 @@ import numpy as np
 from matplotlib.backend_bases import CloseEvent
 
 import lightspeed
+import lightspeed.mpl
 import seriessource as ss
 
 with tempfile.TemporaryDirectory() as folder:
@@ -35,23 +36,23 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Not kept, and still following the zoom.
     fig, ax = plt.subplots()
-    lightspeed.plot_series(ax, spec, cache_dir=cache)
+    lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
     gc.collect()
     ax.set_xlim(1.0, 1.1)
     print(len(ax.lines[0].get_xdata()))     # 101: the raw samples in view
 
     # Closed: the artists stay as they were.
-    plot = lightspeed.plot_series(plt.subplots()[1], spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, cache_dir=cache)
     plot.close()
     plot.lines[0].axes.set_xlim(1.0, 1.1)
     print(len(plot.lines[0].get_xdata()) > 101)   # True: still the whole series' envelope
 
-    with lightspeed.plot_series(plt.subplots()[1], spec, cache_dir=cache) as plot:
+    with lightspeed.mpl.plot_series(plt.subplots()[1], spec, cache_dir=cache) as plot:
         print(plot.view.full_x_range())     # (0.0, 99.999)
 
     # A figure closing closes its plots (a window's close button, or this).
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
     CloseEvent("close_event", fig.canvas)._process()
     print(plot.closed)                      # True
 
@@ -60,6 +61,6 @@ with tempfile.TemporaryDirectory() as folder:
         def __lightspeed_plot_series__(self, spec, column=None, **options):
             return ("recorded", spec.id, column, options["label"])
 
-    print(lightspeed.plot_series(Recorder(), spec, "y", label="force"))   # ('recorded', 'y', 'y', 'force')
+    print(lightspeed.mpl.plot_series(Recorder(), spec, "y", label="force"))   # ('recorded', 'y', 'y', 'force')
 
     plt.close("all")

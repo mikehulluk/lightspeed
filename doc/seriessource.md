@@ -1529,7 +1529,7 @@ what to draw with `piece.query(x_start, x_end, target_buckets)` and
 `piece.summarise()` (re-review, 16.10). Projects pin the
 lightspeed they were written for, so none breaks between steps.
 
-- `lightspeed.plot_series(ax, spec, column=None, **options)` returns a
+- `lightspeed.mpl.plot_series(ax, spec, column=None, **options)` returns a
   `lightspeed.mpl.SeriesPlot`: `.view` (the `RecordingView`, which has no
   matplotlib), `.lines`, `.fill`, `.badge` (the matplotlib `Text`, or None)
   and `.message` (its text, or None). The Axes keeps the plot alive, so a
@@ -1575,8 +1575,8 @@ seriessource gives them, made floats once (`x0`, `dx`). Each Axes records
 the kind of the first series drawn on it; a series of another kind on it,
 or on Axes sharing its x, raises naming both. `utc` and `dates` axes get
 matplotlib's date locators. On a `utc` axis float64 holds about 0.3 µs: MHz
-data wants elapsed time. `lightspeed.axis_kind(table)` gives a table's kind
-(it is `ss.axis_kind`, moved into seriessource on 2026-12-19, 18.9).
+data wants elapsed time. `ss.axis_kind(table)` gives a table's kind
+(moved into seriessource on 2026-12-19, 18.9).
 
 **`lightspeed.axis_x(part, start=0, stop=None) -> np.ndarray`** (re-review,
 16.10; 2026-12-19) gives the x of rows `start` to `stop` of a `PartReader`,
@@ -1678,9 +1678,10 @@ raw (103 ms); with 512-row chunks it reads level 2 (under 1 ms). A million
 **Public names** (re-review, 16.10): `lightspeed` exports `Frame`,
 `InvalidSeriesError`, `LightspeedError`, `MissingStyle`, `NonMonotonicXError`,
 `PLOT_SERIES_HOOK`, `PiecewiseView`, `RecordingView`, `SeriesPiece`,
-`axis_kind`, `axis_x`, `cache_limit`, `pyramid_in_memory`, `pyramid_keys`,
-`resolve_cache_dir`, and from `lightspeed.mpl` `SeriesPlot`, `plot_pieces`
-and `plot_series`. `SeriesPlot` has no `on_query` or `kind=`, and
+`axis_x`, `cache_limit`, `pyramid_in_memory`, `pyramid_keys` and
+`resolve_cache_dir`; `lightspeed.mpl`, imported by name, exports
+`SeriesPlot`, `plot_pieces` and `plot_series`, and they are named from
+there only (2026-12-19). `SeriesPlot` has no `on_query` or `kind=`, and
 `plot_series` no `chunk_size`; `missing_marker` became `show_missing`.
 
 **Packaging.** seriessource is published to PyPI before step 5 is released,
@@ -1710,7 +1711,7 @@ All proposed API; none of it runs yet.
 Already in a file:
 
 ```python
-lightspeed.plot_series(ax, ss.from_hdf5("big.h5", "/y", step="1 ms"))
+lightspeed.mpl.plot_series(ax, ss.from_hdf5("big.h5", "/y", step="1 ms"))
 ```
 
 In memory: write them, then plot.
@@ -1720,7 +1721,7 @@ with ss.RecordingWriter("big.h5") as out:
     out.table("t", x=ss.Range(0, "0.001"), columns=[ss.Column("time", "double", unit="s"),
                                                     ss.Column("y", "double")], x_name="time")
     out.write("t", {"y": y})
-lightspeed.plot_series(ax, out.spec)
+lightspeed.mpl.plot_series(ax, out.spec)
 ```
 
 The first plot builds lightspeed's pyramid; zooming then reads only what is
@@ -1902,7 +1903,7 @@ rows ("use a timeSeries artist"), also when a script is captured. A line
 breaks where 7.3's `joins_previous` is false. Columns paired in one artist
 (x, y, sizeBy, colorBy) are in one table of one recording, or `verify`
 fails. limelight's own axes use lightspeed's axis kind for each table
-(`lightspeed.axis_kind(table)`, 13.2), so a limelight line and a lightspeed
+(`ss.axis_kind(table)`, 13.2), so a limelight line and a lightspeed
 series on one Axes agree. An x column is the default x of a line; any
 column may be drawn along any other (a scatter, a phase plot), x column or
 not.
@@ -2999,7 +3000,7 @@ captured script, as `ax.series` does for large series.
   `rasterize_large_artists` leaves it alone, and matplotlib embeds it at
   the data's resolution (`nearest`) or the page's (`auto`).
 - **lightspeed** draws tables only and is not changed; limelight places a
-  `datetime` image axis on the same UTC axis as `lightspeed.axis_kind`'s
+  `datetime` image axis on the same UTC axis as `ss.axis_kind`'s
   `utc` tables, and an elapsed one with elapsed tables.
 
 ### 18.6 Steps
@@ -3072,7 +3073,7 @@ So that a figure package (the `.pfig` format, 18.4) can depend on
 seriessource without lightspeed (built 2026-12-19):
 
 - **`ss.axis_kind(table_or_axis) -> str`**, moved from `lightspeed.axis`
-  unchanged; `lightspeed.axis_kind` imports it and is the same function.
+  unchanged; lightspeed no longer names it (2026-12-19: `ss.axis_kind` only).
   For an `ss.Table`, from its x column, as 13.2 says: `utc`, `dates`,
   `elapsed <unit>` or `number`. For an `ss.ImageAxis`: `utc` for a
   `datetime` axis, `elapsed <unit>` for a `double` axis whose unit is a

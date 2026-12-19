@@ -10,6 +10,7 @@ import seriessource as ss
 from conftest import npy_spec
 
 import lightspeed
+import lightspeed.mpl
 from lightspeed import Frame
 from lightspeed.mpl import SeriesPlot, plot_envelope, plot_series, update_envelope_artists
 
@@ -347,7 +348,7 @@ def test_plot_series_hands_the_series_to_an_axes_that_draws_it_itself(tmp_path: 
     spec = npy_spec(tmp_path, np.arange(10.0))
     target = _Recording()
     assert plot_series(target, spec, label="x", fill_alpha=0.3) == "drawn by the hook"
-    assert lightspeed.plot_series(target, spec, "y") == "drawn by the hook"
+    assert lightspeed.mpl.plot_series(target, spec, "y") == "drawn by the hook"
     [(given_spec, options), (_, named)] = target.calls
     assert given_spec is spec
     assert options["column"] is None and named["column"] == "y"

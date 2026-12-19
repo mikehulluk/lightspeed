@@ -14,6 +14,7 @@ from conftest import irregular_spec
 from seriessource.ranges import Period, parse_period
 
 import lightspeed
+import lightspeed.mpl
 from lightspeed import axis
 
 _EPOCH = datetime.date(1970, 1, 1).toordinal()
@@ -114,7 +115,7 @@ def test_axis_x_is_where_plots_put_each_row(tmp_path: Path) -> None:
         ss.from_csv(tmp_path / "daily.csv"),
     ]
     for spec in cases:
-        plot = lightspeed.plot_series(plt.subplots(figsize=(12, 3))[1], spec)
+        plot = lightspeed.mpl.plot_series(plt.subplots(figsize=(12, 3))[1], spec)
         with spec.open() as recording:
             part = next(recording.table(spec.tables[0].name).parts())
             x = lightspeed.axis_x(part)
@@ -145,8 +146,8 @@ def test_each_part_is_placed_by_its_own_range(tmp_path: Path) -> None:
              ss.Part({"t": ss.Range("70", "1/3"), "y": ss.Npy(tmp_path / "y.npy")})]
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
         "t", [ss.Column("t", "double", unit="s"), ss.Column("y", "double")], parts, x="t")])
-    assert lightspeed.axis_kind(spec.tables[0]) == "elapsed s"
-    plot = lightspeed.plot_series(plt.subplots()[1], spec, "y")
+    assert ss.axis_kind(spec.tables[0]) == "elapsed s"
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "y")
     np.testing.assert_array_equal(_rows_drawn_x(plot)[:4], [60.0, 60.25, 60.5, 60.75])
     np.testing.assert_allclose(_rows_drawn_x(plot)[4:], [70, 70 + 1 / 3, 70 + 2 / 3, 71], rtol=0, atol=1e-12)
     plt.close("all")
@@ -166,7 +167,7 @@ def test_a_column_of_dates_starting_periods(tmp_path: Path, unit: str, anchor: s
     spec = ss.RecordingSpec(id="m", tables=[ss.Table(
         "t", [ss.Column("d", "date", unit=unit, render_anchor=anchor), ss.Column("v", "double")],
         [ss.Part(arrays={c: ss.Csv(tmp_path / "m.csv", c) for c in "dv"})], x="d")])
-    plot = lightspeed.plot_series(plt.subplots()[1], spec, "v")
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "v")
     assert [mdates.num2date(x).date().isoformat() for x in _rows_drawn_x(plot)] == expected
     plt.close("all")
 

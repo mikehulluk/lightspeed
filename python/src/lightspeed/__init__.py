@@ -7,17 +7,15 @@ needs.
 
 The core - building and querying pyramids, and `RecordingView`, which says
 what to draw for a view - needs no plotting library, and is what any
-plotting tool builds on. Drawing with matplotlib is `lightspeed.mpl`, which
-needs the `mpl` extra (`pip install "lightspeed-series[mpl]"`); its
-`plot_series` (the one call from a spec to a zoomable plot), `SeriesPlot`
-and `plot_pieces` can also be named from here, and matplotlib is imported
-only when one of them is. `axis_x` gives a part's rows' x as plots place
-them, for anything drawn beside a series.
+plotting tool builds on. Drawing with matplotlib is `lightspeed.mpl`
+(`import lightspeed.mpl`), which needs the `mpl` extra (`pip install
+"lightspeed-series[mpl]"`): `lightspeed.mpl.plot_series` is the one call
+from a spec to a zoomable plot. `axis_x` gives a part's rows' x as plots
+place them, for anything drawn beside a series; the kind of axis a table
+draws on is seriessource's, `ss.axis_kind`.
 """
 
-from typing import Any
-
-from .axis import axis_kind, axis_x
+from .axis import axis_x
 from .cache import cache_limit
 from .cachedir import resolve_cache_dir
 from .constants import PLOT_SERIES_HOOK
@@ -36,7 +34,6 @@ __all__ = [
     "PiecewiseView",
     "RecordingView",
     "SeriesPiece",
-    "axis_kind",
     "axis_x",
     "cache_limit",
     "pyramid_in_memory",
@@ -44,21 +41,3 @@ __all__ = [
     "resolve_cache_dir",
 ]
 
-# Named here for convenience, but defined in lightspeed.mpl, which imports
-# matplotlib; loading them on first use keeps `import lightspeed` free of it.
-_MPL_NAMES = ("SeriesPlot", "plot_pieces", "plot_series")
-
-
-def __getattr__(name: str) -> Any:
-    if name in _MPL_NAMES:
-        try:
-            from . import mpl
-        except ModuleNotFoundError as error:
-            if error.name is None or not error.name.startswith("matplotlib"):
-                raise
-            raise ImportError(
-                f"lightspeed.{name} draws with matplotlib, which is not installed; "
-                'install it with: pip install "lightspeed-series[mpl]"'
-            ) from error
-        return getattr(mpl, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

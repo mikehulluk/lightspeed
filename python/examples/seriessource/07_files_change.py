@@ -22,6 +22,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import lightspeed
+import lightspeed.mpl
 import seriessource as ss
 
 with tempfile.TemporaryDirectory() as folder:
@@ -32,9 +33,9 @@ with tempfile.TemporaryDirectory() as folder:
 
     # Checked, then edited in block 1 (rows 65,536 to 131,071).
     checked = ss.from_npy(folder / "run.npy", step="1 ms").checked()
-    lightspeed.plot_series(plt.subplots()[1], checked, cache_dir=cache).close()   # builds its pyramid
+    lightspeed.mpl.plot_series(plt.subplots()[1], checked, cache_dir=cache).close()   # builds its pyramid
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, checked, cache_dir=cache)    # drawn from the pyramid: no values read
+    plot = lightspeed.mpl.plot_series(ax, checked, cache_dir=cache)    # drawn from the pyramid: no values read
     edited = np.zeros(5_000_000, dtype=np.float32)
     edited[70_000] = 5.0
     np.save(folder / "run.npy", edited)
@@ -49,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     # Unchecked, then edited.
     unchecked = ss.from_npy(folder / "y.npy", step="1 ms")
     fig, ax = plt.subplots()
-    plot = lightspeed.plot_series(ax, unchecked, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, unchecked, cache_dir=cache)
     time.sleep(0.01)
     np.save(folder / "y.npy", np.ones(200_000))
     try:
@@ -57,13 +58,13 @@ with tempfile.TemporaryDirectory() as folder:
     except ss.SourceChangedError:
         pass
     print(plot.badge.get_text())            # y.npy changed on disk: plot it again
-    plot = lightspeed.plot_series(plt.subplots()[1], ss.from_npy(folder / "y.npy", step="1 ms"), cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(plt.subplots()[1], ss.from_npy(folder / "y.npy", step="1 ms"), cache_dir=cache)
     print(plot.message)                     # None: plotted again, from the file as it is now
 
     # A file that is gone raises at once, pyramid or not.
     (folder / "y.npy").unlink()
     try:
-        lightspeed.plot_series(plt.subplots()[1], unchecked, cache_dir=cache)
+        lightspeed.mpl.plot_series(plt.subplots()[1], unchecked, cache_dir=cache)
     except ss.SourceMissingError as error:
         print("raised:", error)             # .../y.npy is not there
 

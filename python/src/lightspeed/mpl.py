@@ -12,12 +12,19 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 import seriessource as ss
+
+try:
+    import matplotlib  # noqa: F401
+except ModuleNotFoundError as error:  # pragma: no cover - tested in a process without matplotlib
+    if error.name != "matplotlib":
+        raise
+    raise ImportError('lightspeed.mpl draws with matplotlib, which is not installed; install it with: '
+                      'pip install "lightspeed-series[mpl]"') from error
 from matplotlib.axes import Axes
 from matplotlib.collections import PolyCollection
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
 
-from .axis import axis_kind
 from .constants import PLOT_SERIES_HOOK
 from .pieces import PiecewiseView, SeriesPiece
 from .query import empty_result
@@ -237,7 +244,7 @@ def series_x_union(ax: Axes, x_start: float, x_end: float) -> tuple[float, float
 
 def check_axis_kind(ax: Axes, kind: str) -> None:
     """ValueError if `ax`, or Axes sharing its x, shows another kind of x
-    (`lightspeed.axis_kind`) than `kind`."""
+    (`ss.axis_kind`) than `kind`."""
     for sibling in ax.get_shared_x_axes().get_siblings(ax):
         shown = getattr(sibling, _AXIS_KIND, None)
         if shown is not None and shown != kind:
@@ -291,7 +298,7 @@ class SeriesPlot:
     ) -> None:
         if getattr(ax, PLOT_SERIES_HOOK, None) is not None:
             raise TypeError(f"{type(ax).__name__} draws large series itself: plot this one with "
-                            "lightspeed.plot_series(ax, spec, ...), which hands it over")
+                            "lightspeed.mpl.plot_series(ax, spec, ...), which hands it over")
         if isinstance(view, RecordingView):
             _claim_axis_kind(ax, view.axis_kind)
         self.ax = ax
@@ -451,7 +458,7 @@ def plot_series(
     if not isinstance(spec, ss.RecordingSpec):
         raise TypeError(f"lightspeed plots a seriessource RecordingSpec, not {type(spec).__name__}")
     column = choose_column(spec, column)
-    kind = axis_kind(spec.table_of(column))
+    kind = ss.axis_kind(spec.table_of(column))
     check_axis_kind(ax, kind)  # before anything is built
     view = RecordingView(spec, column, cache_dir=cache_dir, target_buckets=target_buckets, progress=progress,
                          timing=timing)

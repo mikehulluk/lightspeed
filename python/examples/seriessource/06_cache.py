@@ -25,6 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import lightspeed
+import lightspeed.mpl
 import seriessource as ss
 
 with tempfile.TemporaryDirectory() as folder:
@@ -37,7 +38,7 @@ with tempfile.TemporaryDirectory() as folder:
         """How many rows plotting `spec` builds pyramids for."""
         built = [0]
         fig, ax = plt.subplots()
-        with lightspeed.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append(done)):
+        with lightspeed.mpl.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append(done)):
             pass
         plt.close(fig)
         return built[-1]

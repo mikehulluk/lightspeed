@@ -18,6 +18,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import lightspeed
+import lightspeed.mpl
 import seriessource as ss
 
 with tempfile.TemporaryDirectory() as folder:
@@ -36,7 +37,7 @@ with tempfile.TemporaryDirectory() as folder:
     def plot(spec):
         built = [(0, 0)]
         fig, ax = plt.subplots()
-        lightspeed.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append((done, total)))
+        lightspeed.mpl.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append((done, total)))
         return built[-1], [round(float(x), 3) for x in ax.get_xlim()]
 
     spec = template.scan()
