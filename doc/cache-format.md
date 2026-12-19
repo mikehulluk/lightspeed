@@ -14,7 +14,7 @@ specification sense.
 ## 1. What is cached
 
 A **series** is one column of one part of a seriessource `RecordingSpec`
-(doc/seriessource.md, section 13.2): `N` rows, read through seriessource
+(python/README.md): `N` rows, read through seriessource
 from whatever files the spec names (the **source**):
 
 - **y**: the column's values, read as its column type. A number or boolean

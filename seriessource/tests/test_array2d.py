@@ -1,4 +1,4 @@
-"""Level 1, two dimensions: ss.Array2D (doc/seriessource.md, section 18.1)."""
+"""Level 1, two dimensions: ss.Array2D (doc/seriessource.md, section 5.6)."""
 
 import hashlib
 import os

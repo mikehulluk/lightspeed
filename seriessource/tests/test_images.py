@@ -1,5 +1,5 @@
 """Level 2, images: ss.Image, ss.ImageAxis, recording.images and out.image
-(doc/seriessource.md, sections 18.2 and 18.3)."""
+(doc/seriessource.md, sections 7.8 and 12.7)."""
 
 import json
 import os

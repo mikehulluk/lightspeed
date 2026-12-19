@@ -1,4 +1,4 @@
-"""Plotting seriessource RecordingSpecs (doc/seriessource.md, section 13.2)."""
+"""Plotting seriessource RecordingSpecs (python/README.md)."""
 
 from __future__ import annotations
 

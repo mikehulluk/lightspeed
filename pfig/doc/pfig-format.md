@@ -254,7 +254,7 @@ are unique within a recording, so a column names its table; every column
 one artist names must be in **one table** of that dataset, or the package
 is refused. An `image` artist names an **image** of the dataset instead
 (`image`, section 8.3): a recording's `images` sit beside its `tables`
-(doc/seriessource.md, section 18), and a name is a column or an image,
+(doc/seriessource.md, sections 5.6 and 7.8), and a name is a column or an image,
 never both. There is no panel-wide default dataset or x: each artist says
 its own.
 
@@ -649,7 +649,7 @@ numbered as there.
 it `inverted` on every axis. Its colormap list and its cap of 16,777,216
 cells are rules of the format, refused by `pfig`, so every reader and
 renderer agrees on them. It follows seriessource's `Array2D` and a
-recording's `images` (doc/seriessource.md, section 18).
+recording's `images` (doc/seriessource.md, sections 5.6 and 7.8).
 
 ## 16. Decisions while building (2026-12-19)
 

@@ -1,5 +1,5 @@
 """A recording keeps few readers open, and one CSV's columns share a file
-handle (doc/seriessource.md, section 13.2)."""
+handle (doc/seriessource.md, section 7.4)."""
 
 import os
 import time
