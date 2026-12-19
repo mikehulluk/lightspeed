@@ -1,5 +1,6 @@
-"""Reading JSON text strictly (doc/seriessource.md, section 4.1): the one
-reader of seriessource's documents, and of pfig's.
+"""Reading and writing JSON text strictly (doc/seriessource.md, section
+4.1): the one reader and the one writer of seriessource's documents, and of
+pfig's.
 
 What it refuses, whichever format the document is: text that is not UTF-8,
 a byte order mark, a key given twice in one object, `null`, NaN and
@@ -7,6 +8,12 @@ Infinity (and a number too large to be a finite float), an integer beyond
 ±(2^53 − 1), and a string holding a lone surrogate. Each format then has its
 own rules for the values it is left with: a seriessource spec holds no
 floats, a pfig document only finite ones.
+
+`write_json` writes only what `read_json` reads back as the same value, and
+one value always as the same bytes: keys sorted, a two-space indent, UTF-8
+(not escaped), a final newline, and a float in Python's shortest form that
+reads back exactly, a whole one within ±(2^53 − 1) as an integer (`2.0` is
+`2`).
 """
 
 from __future__ import annotations
@@ -46,6 +53,50 @@ def read_json(data: bytes | str, where: str, *, null: bool = False) -> Any:
     except ValueError as error:
         raise JsonError(where, "", f"is not JSON: {error}") from None
     return _strict(value, "", where, null)
+
+
+def write_json(value: Any) -> bytes:
+    """`value` (dicts with text keys, lists or tuples, text, booleans,
+    integers and finite floats) as JSON bytes, in the one form described in
+    the module: what `read_json` reads back as the same value. ValueError
+    for what it refuses (None, NaN or infinity, an integer beyond
+    ±(2^53 − 1), a lone surrogate); TypeError for anything that is not
+    JSON."""
+    text = json.dumps(_writable(value, ""), sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
+    return (text + "\n").encode("utf-8")
+
+
+def _writable(value: Any, place: str) -> Any:
+    where = f" at {place}" if place else ""
+    if value is None:
+        raise ValueError(f"null is never written{where}: leave the field out")
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if abs(value) > MAX_INTEGER:
+            raise ValueError(f"{value}{where} is outside ±(2^53 − 1), which not every JSON reader holds exactly")
+        return int(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{value}{where} is not a finite number")
+        return int(value) if value.is_integer() and abs(value) <= MAX_INTEGER else float(value)
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(f"{value!r}{where} is not valid Unicode text (it holds a lone surrogate)") from None
+        return str(value)
+    if isinstance(value, Mapping):
+        obj = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(f"a JSON object's keys are text, not {key!r}{where}")
+            inner = f"{place}.{key}" if place else key
+            obj[_writable(key, inner)] = _writable(item, inner)
+        return obj
+    if isinstance(value, (list, tuple)):
+        return [_writable(item, f"{place}[{index}]") for index, item in enumerate(value)]
+    raise TypeError(f"{type(value).__name__}{where} is not JSON")
 
 
 def _constant(where: str, name: str) -> Any:
@@ -162,4 +213,4 @@ def _all_safe(value: Any, where: str) -> None:
         raise SpecError(f"{where}: {type(value).__name__} is not JSON")
 
 
-__all__ = ["MAX_INTEGER", "read_json"]
+__all__ = ["MAX_INTEGER", "read_json", "write_json"]

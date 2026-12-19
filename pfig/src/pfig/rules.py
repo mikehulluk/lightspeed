@@ -5,6 +5,8 @@ FormatError naming the place of the first rule that fails."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import math
 import typing
 from typing import Any, Iterator
@@ -23,12 +25,17 @@ def join(path: str, name: str) -> str:
     return f"{path}.{name}" if path else name
 
 
-def validate(package: m.FigurePackage) -> None:
-    """Every rule of the format that needs no data; FormatError for the first broken."""
-    if not isinstance(package, m.FigurePackage):
-        raise FormatError("", f"a figure package is a pfig.FigurePackage, not {type(package).__name__}")
-    _check_object(package, "")
-    _Document(package).check()
+def validate(obj: Any) -> None:
+    """Every rule of the format that needs no data, for any object of the
+    model: a whole `FigurePackage`, or a part of one (a `Panel`, a `Line`,
+    an axis...), checked by itself, as far as it can be without the rest
+    (the ids it names are checked in a package). FormatError for the first
+    rule broken, its path from `obj`; TypeError for anything else."""
+    if not hasattr(type(obj), "KIND") or not dataclasses.is_dataclass(obj):
+        raise TypeError(f"pfig.validate takes an object of pfig's model, not {type(obj).__name__}")
+    _check_object(obj, "")
+    if isinstance(obj, m.FigurePackage):
+        _Document(obj).check()
 
 
 # --- each value, by its annotation ------------------------------------------------------

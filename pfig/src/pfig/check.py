@@ -60,6 +60,8 @@ def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec],
     held datasets only, what a package opened alone can be checked for);
     `validated` when `package` has
     just been checked against the format (by `loads` or `dumps`)."""
+    if not isinstance(package, m.FigurePackage):
+        raise TypeError(f"a figure package is a pfig.FigurePackage, not {type(package).__name__}")
     if not validated:
         rules.validate(package)
     found: dict[str, ss.RecordingSpec] = {}

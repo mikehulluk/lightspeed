@@ -29,6 +29,7 @@ from .arrays2d import Array2D
 from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
 from .files import Path, refuse_existing, write_json_atomic
+from .jsontext import write_json
 from .hashing import BLOCK_ROWS, hash_values, type_name
 from .helpers import _default_id, _default_name, x_range as x_range_of
 from .images import Image, ImageAxis
@@ -475,8 +476,7 @@ class _Hdf5File:
     def finish(self, spec: RecordingSpec) -> None:
         """Stores the spec inside, closes the file and renames it into place."""
         h5py = _h5py()
-        text = json.dumps(spec.to_json(base=os.path.dirname(self.final), self_path=self.final),
-                          ensure_ascii=False, separators=(",", ":"))
+        text = write_json(spec.to_json(base=os.path.dirname(self.final), self_path=self.final)).decode("utf-8")
         self.file.create_dataset(SPEC_DATASET, data=text, dtype=h5py.string_dtype("utf-8"))
         self.file.close()
         self.temporary.done(True)

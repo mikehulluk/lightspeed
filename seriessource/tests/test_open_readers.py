@@ -129,11 +129,12 @@ def test_a_shared_handle_stays_open_until_its_last_column_closes(tmp_path):
         a, b = part.arrays["a"], part.arrays["b"]
         a.read(0, 3)
         b.read(0, 3)
+        part.arrays["t"].read(0, 3)
         handle = b._inner._core._handle
         a.close()
         assert not handle.closed
         assert b.read(3, 5).tolist() == [6.0, 8.0]
         b.close()
-        assert not handle.closed  # the time column, opened to count the rows, has it too
+        assert not handle.closed  # the time column has it too
         part.arrays["t"].close()
         assert handle.closed

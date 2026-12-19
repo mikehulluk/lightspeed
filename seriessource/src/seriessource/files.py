@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import re
@@ -14,7 +13,7 @@ from urllib.parse import urlsplit
 from ._web import host_of
 from .errors import SpecError
 from .hashing import is_sha256
-from .jsontext import _expect_object, _required
+from .jsontext import _expect_object, _required, write_json
 
 
 
@@ -149,14 +148,14 @@ def refuse_existing(path: str, overwrite: bool) -> None:
 
 
 def write_json_atomic(path: str, obj: Any) -> None:
-    """Writes `obj` as JSON to `path` in one step: to a temporary file in the
+    """Writes `obj` as JSON (`write_json`) to `path` in one step: to a temporary file in the
     same folder, flushed to disk, then renamed over `path`. The file gets
     the permissions `open()` would give it (0o666 less the umask)."""
     folder = os.path.dirname(path)
     handle, temporary = create_temporary(folder, os.path.basename(path))
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps(obj, indent=1, ensure_ascii=False) + "\n")
+        with os.fdopen(handle, "wb") as out:
+            out.write(write_json(obj))
             out.flush()
             os.fsync(out.fileno())
         os.replace(temporary, path)

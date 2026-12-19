@@ -9,8 +9,6 @@ document is always the same bytes.
 
 from __future__ import annotations
 
-import json
-import math
 import typing
 from typing import Any
 
@@ -116,16 +114,12 @@ def dumps(package: FigurePackage) -> bytes:
     rules.validate(package)
     document = _json(package)
     document[VERSION_FIELD] = FORMAT_VERSION
-    text = json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
-    return (text + "\n").encode("utf-8")
+    return ss.write_json(document)
 
 
 def _json(value: Any) -> Any:
     if isinstance(value, tuple):
         return [_json(item) for item in value]
-    if isinstance(value, float):
-        assert math.isfinite(value)
-        return float(value)
     if not hasattr(type(value), "KIND"):
         return value
     obj: dict[str, Any] = {} if value.KIND is None else {"kind": value.KIND}

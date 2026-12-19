@@ -495,3 +495,14 @@ def test_dumps_refuses_a_document_loads_would():
     broken = pfig.FigurePackage(datasets=value.datasets, parameters=value.parameters, views=[],
                                 figure=value.figure)
     bad(broken, "views", "not empty")
+
+
+def test_validate_checks_any_object_of_the_model_by_itself():
+    pfig.validate(pfig.Line(data="readings", y="a"))
+    with pytest.raises(pfig.FormatError, match="^color: 'C1'"):
+        pfig.validate(pfig.Line(data="readings", y="a", color="C1"))
+    with pytest.raises(pfig.FormatError, match=r"^artists\[0\]\.color"):
+        pfig.validate(pfig.Panel(id="p", x=pfig.ContinuousAxis(), y=pfig.ContinuousAxis(),
+                                 artists=[pfig.Line(data="readings", y="a", color="C1")]))
+    with pytest.raises(TypeError, match="not dict"):
+        pfig.validate({"kind": "line"})

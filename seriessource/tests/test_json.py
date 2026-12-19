@@ -119,3 +119,26 @@ def test_ids_and_sha256_digests():
     assert ss.is_sha256("0" * 64) and not ss.is_sha256("0" * 64 + "\n") and not ss.is_sha256("A" * 64)
     with pytest.raises(ss.SpecError, match="sha256"):
         ss.Block(1, "a" * 64 + "\n")
+
+
+# --- writing ------------------------------------------------------------------------
+
+
+def test_write_json_is_one_form_that_reads_back() -> None:
+    value = {"b": [1, 2.0, 2.5, -0.0, 1e300, 0.1], "a": "é", "c": {"z": True, "y": False}}
+    data = ss.write_json(value)
+    assert data == ('{\n  "a": "é",\n  "b": [\n    1,\n    2,\n    2.5,\n    0,\n    1e+300,\n    0.1\n  ],\n'
+                    '  "c": {\n    "y": false,\n    "z": true\n  }\n}\n').encode("utf-8")
+    assert ss.read_json(data, "x") == {"b": [1, 2, 2.5, 0, 1e300, 0.1], "a": "é", "c": {"z": True, "y": False}}
+    assert ss.write_json({"a": 2}) == ss.write_json({"a": 2.0})
+    assert ss.write_json([2.0**60]) == b"[\n  1.152921504606847e+18\n]\n"  # beyond 2^53: a float
+
+
+@pytest.mark.parametrize("value, error, message", [
+    (None, ValueError, "null is never written"), ({"a": float("nan")}, ValueError, "at a is not a finite"),
+    ([2**53], ValueError, "outside"), ("\ud800", ValueError, "lone surrogate"),
+    ({1: 2}, TypeError, "keys are text"), ({"a": {1, 2}}, TypeError, "set at a is not JSON"),
+])
+def test_write_json_refuses_what_read_json_would(value, error, message) -> None:
+    with pytest.raises(error, match=message):
+        ss.write_json(value)

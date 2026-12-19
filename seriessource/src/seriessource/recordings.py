@@ -318,12 +318,14 @@ class Part:
 
     def all_arrays(self) -> Iterator[tuple[str, str, ArraySpec]]:
         """("arrays" or "status", column, spec) for every array read from a
-        file, data columns first: a range has no file, so is not one."""
-        for key, spec in self.arrays.items():
-            if isinstance(spec, ArraySpec):
-                yield "arrays", key, spec
-        for key, spec in (self.status or {}).items():
-            yield "status", key, spec
+        file, data columns first, each by column name (so the order a
+        mapping was given in, or read in, never matters): a range has no
+        file, so is not one."""
+        for key in sorted(self.arrays):
+            if isinstance(self.arrays[key], ArraySpec):
+                yield "arrays", key, self.arrays[key]
+        for key in sorted(self.status or {}):
+            yield "status", key, self.status[key]
 
     def _known_count(self) -> int | None:
         """Its row count when no file is needed: `row_count`, else a binary

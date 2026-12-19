@@ -64,9 +64,14 @@ Unions, for annotations: `Dataset`, `Axis`, `Range`, `Artist`, `Decoration`,
 
 - `pfig.loads(data: bytes | str) -> FigurePackage`: a `spec.json`, every
   rule of the document checked (`FormatError`).
-- `pfig.dumps(package) -> bytes`: the same rules, then canonical bytes
-  (keys sorted, two-space indent, UTF-8, a final newline, only the fields
-  set): the same document is always the same bytes.
+- `pfig.dumps(package) -> bytes`: the same rules, then canonical bytes,
+  written by `ss.write_json` (keys sorted, two-space indent, UTF-8, a final
+  newline, only the fields set, a whole number as an integer): the same
+  document is always the same bytes.
+- `pfig.validate(obj)`: every rule that needs no data, for any object of the
+  model (a package, or a `Panel`, a `Line`, ... by itself), so a builder
+  can refuse a wrong value where it is made (`FormatError`, its path from
+  `obj`).
 - `pfig.check(package, recordings: list[ss.RecordingSpec])`: the document
   against a recording of each of its datasets, each found by its id
   (`DataError`; two of one id are a `ValueError`). Recordings it does not

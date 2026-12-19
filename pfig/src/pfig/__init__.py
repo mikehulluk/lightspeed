@@ -75,6 +75,7 @@ from .model import (
     XSpan,
     YSpan,
 )
+from .rules import validate
 from .package import FOLDER_SUFFIX, ZIP_SUFFIX, OpenedPackage, dataset_path, open, package_kind, write
 
 __all__ = [
@@ -87,5 +88,5 @@ __all__ = [
     "Rect", "ReferencedDataset", "Scatter", "SetLimits", "Share", "Size", "Slider", "Stem", "Table", "TimeAxis",
     "TimeRange", "TimeSeries", "View", "VisibleWhen", "XSpan", "YSpan",
     "DataError", "Error", "FormatError", "PackageError", "OpenedPackage",
-    "check", "dataset_path", "dumps", "loads", "open", "package_kind", "write",
+    "check", "dataset_path", "dumps", "loads", "open", "package_kind", "validate", "write",
 ]

@@ -84,9 +84,13 @@ holds `\`, `:`, an empty part, `.` or `..`.
   entry or a name given twice is refused. Every held recording has block
   checks on every array, is the recording the document lists (`id`,
   `dataSha256`), and is checked against the figure (section 13).
-- **Writing** is deterministic: `spec.json` is the document with keys
-  sorted, two-space indent, `ensure_ascii` off, a final newline, and only
-  the fields that were set; zip entries are in name order, each dated
+- **Writing** is deterministic: `spec.json` is the document as
+  seriessource's one JSON writer writes it (`ss.write_json`): keys sorted,
+  two-space indent, UTF-8 not escaped, a final newline, and only the fields
+  that were set. A number is written in the shortest form that reads back
+  exactly, and **a whole number as an integer** (within ±(2^53 − 1)): `2.0`
+  is written `2`, so one number is always the same bytes. A reader takes
+  either for a number field; zip entries are in name order, each dated
   1980-01-01 00:00:00 with mode 0644 (Unix), HDF5 files (`.h5`, `.hdf5`)
   stored and every other entry deflated. The same figure, with the same
   data and preview, writes the same bytes. (A writer's preview should have

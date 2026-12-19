@@ -204,12 +204,14 @@ def test_an_optional_list_given_empty_is_left_out():
     assert "decorations" not in json.loads(pfig.dumps(loads(doc)))["figure"]["panels"][0]
 
 
-def test_numbers_are_written_as_given():
+def test_a_whole_number_is_written_as_an_integer():
     doc = document("02-phase-plot.spec.json")
     doc["figure"]["panels"][0]["decorations"][0]["start"] = [0.1, 1e-300]
     doc["figure"]["panels"][0]["height"] = 2
     text = pfig.dumps(loads(doc)).decode()
     assert "1e-300" in text and '"height": 2,' in text
+    doc["figure"]["panels"][0]["height"] = 2.0
+    assert pfig.dumps(loads(doc)).decode() == text  # 2.0 and 2 are one number, so the same bytes
 
 
 def test_lists_given_are_kept_as_tuples():
