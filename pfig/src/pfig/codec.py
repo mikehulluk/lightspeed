@@ -14,6 +14,8 @@ import math
 import typing
 from typing import Any
 
+import seriessource as ss
+
 from . import rules
 from .errors import FormatError
 from .model import FigurePackage
@@ -30,35 +32,15 @@ def join(path: str, name: str) -> str:
 # --- reading --------------------------------------------------------------------------
 
 
-def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    obj: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in obj:
-            raise FormatError("", f"the key {key!r} is given twice in one object")
-        obj[key] = value
-    return obj
-
-
-def _no_constant(name: str) -> Any:
-    raise FormatError("", f"{name} is not a JSON number: numbers are finite")
-
-
 def loads(data: bytes | str) -> FigurePackage:
     """The figure package `data` (a `spec.json`) holds, every rule of the
     format checked; FormatError naming the place of the first that fails."""
-    if isinstance(data, bytes):
-        try:
-            data = data.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise FormatError("", f"spec.json is not UTF-8: {error}") from None
-    if not isinstance(data, str):
+    if not isinstance(data, (bytes, str)):
         raise TypeError(f"loads takes bytes or text, not {type(data).__name__}")
-    if data.startswith("\ufeff"):
-        raise FormatError("", "spec.json starts with a byte order mark; it is plain UTF-8")
     try:
-        document = json.loads(data, object_pairs_hook=_no_repeats, parse_constant=_no_constant)
-    except ValueError as error:
-        raise FormatError("", f"spec.json is not JSON: {error}") from None
+        document = ss.read_json(data, "spec.json")  # strict: no null, no key twice, ... (section 1)
+    except ss.JsonError as error:
+        raise FormatError(error.place, error.reason if error.place else str(error)) from None
     if not isinstance(document, dict) or VERSION_FIELD not in document:
         raise FormatError("", f"not a figure package's document: it has no {VERSION_FIELD!r}")
     version = document[VERSION_FIELD]
@@ -71,8 +53,6 @@ def loads(data: bytes | str) -> FigurePackage:
 
 
 def _value(hint: Any, value: Any, path: str, skip: frozenset[str] | set[str] = frozenset()) -> Any:
-    if value is None:
-        raise FormatError(path, "null is never a value: leave the field out")
     classes = models(hint)
     if classes is not None:
         if not isinstance(value, dict):

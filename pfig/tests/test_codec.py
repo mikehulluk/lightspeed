@@ -91,7 +91,7 @@ def test_the_document_kind_is_checked():
     refused(value, "kind", "'figure' is not one of 'figurePackage'")
 
 
-@pytest.mark.parametrize("version", [2, 4, "3", 3.0, True, None, [3]])
+@pytest.mark.parametrize("version", [2, 4, "3", 3.0, True, [3]])
 def test_any_other_version_is_refused_first(version):
     value = {"pfig": version, "nothing": "else"}
     error = refused(value, "pfig", "rebuild the package")
@@ -106,8 +106,8 @@ def test_a_document_without_a_version_is_refused():
 
 @pytest.mark.parametrize("text, said", [
     ('{"pfig": 3, "pfig": 3}', "given twice"),
-    ('{"pfig": NaN}', "NaN is not a JSON number"),
-    ('{"pfig": Infinity}', "Infinity is not a JSON number"),
+    ('{"pfig": NaN}', "holds NaN, which is not a JSON number"),
+    ('{"pfig": Infinity}', "holds Infinity, which is not a JSON number"),
     ('{"pfig": 3', "not JSON"),
     ("", "not JSON"),
 ])

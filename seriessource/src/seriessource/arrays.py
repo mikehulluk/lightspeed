@@ -146,23 +146,27 @@ _RAW_DTYPE = re.compile(r"^(?:[<>][fiu][248]|\|[iub]1)$")
 
 
 def _expect_object(obj: Any, where: str, allowed: set[str]) -> None:
+    """`obj` is a JSON object of the fields `allowed`, none of them null (a
+    field is given, or left out: section 4.1)."""
     if not isinstance(obj, dict):
         raise SpecError(f"{where} is a JSON object")
     unknown = sorted(set(obj) - allowed)
     if unknown:
         raise SpecError(f"{where} has no field {', '.join(repr(name) for name in unknown)}")
+    nulls = sorted(name for name, value in obj.items() if value is None)
+    if nulls:
+        raise SpecError(f"{where}: {', '.join(repr(name) for name in nulls)} is null; null is never a value: leave "
+                        "the field out")
 
 
 def _required(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
-    value = obj.get(name)
-    if value is None:
+    if name not in obj:
         raise SpecError(f"{where}: missing {name!r}")
-    return _typed(value, name, kind, where)
+    return _typed(obj[name], name, kind, where)
 
 
 def _optional(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
-    value = obj.get(name)
-    return None if value is None else _typed(value, name, kind, where)
+    return _typed(obj[name], name, kind, where) if name in obj else None
 
 
 def _typed(value: Any, name: str, kind: type, where: str) -> Any:
@@ -616,7 +620,6 @@ def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
     file must be a relative path within `base`, now and when opened."""
     if not isinstance(obj, dict):
         raise SpecError("an array is a JSON object")
-    _all_safe(obj, "array")
     kind = obj.get("kind")
     if kind not in _KINDS:
         raise SpecError(f"an array's kind is one of {', '.join(_KINDS)}, not {kind!r}")

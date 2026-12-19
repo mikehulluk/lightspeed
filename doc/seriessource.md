@@ -79,9 +79,16 @@ input (decided 2026-12-18), never a format-specific source.
   `{"kind": "followerState"}`. No form is recognised by which fields it
   happens to have, and no field takes values of two JSON types.
 - **camelCase** field names, as limelight's: `sizeBytes`, `rowCount`.
-- **Optional means optional.** A reader treats a missing field and `null` the
-  same, and `to_json()` writes only what was set, never a default it filled
-  in.
+- **Optional means left out.** A field is given or left out; `null` is never
+  a value, and a reader refuses it (decided 2026-12-19). `to_json()` writes
+  only what was set, never a default it filled in.
+- **Strict text.** Every document is read by `ss.read_json(data, where)`,
+  which pfig's `spec.json` is read by too. It refuses text that is not UTF-8,
+  a byte order mark, a key given twice in one object, `null`, `NaN` and
+  `Infinity` (and a number too large to be a finite float), an integer beyond
+  ±(2^53 − 1) and a string holding a lone surrogate, as an `ss.JsonError` (a
+  `SpecError`) naming the place in the document (`error.place`, such as
+  `tables[0].name`).
 - **Paths** are relative to the folder of the document the spec is in, always
   (a `.ssrec` inside a package included: there is no package-root rule), or
   absolute, written with `/` on every system. A spec stored inside a data
@@ -115,6 +122,7 @@ Every error is a `seriessource.Error`:
 | Error | Raised when |
 |---|---|
 | `SpecError` | the spec is malformed or inconsistent |
+| `JsonError` (a `SpecError`) | `ss.read_json` refused a document's text (4.1) |
 | `SourceMissingError` | a file is not there, or a remote file is not downloaded |
 | `SourceChangedError` | a file is not what the spec says (section 6) |
 | `SourceRewrittenError` (a `SourceChangedError`) | a template's promise was broken (section 11.2) |

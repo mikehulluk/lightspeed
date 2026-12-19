@@ -17,6 +17,16 @@ class SpecError(Error, ValueError):
     """The spec is malformed or inconsistent."""
 
 
+class JsonError(SpecError):
+    """`ss.read_json` refused a document's text. `where` is what was read (a
+    file, say), `place` the place in the document (`tables[0].name`, or ""
+    for the text as a whole) and `reason` what is wrong there."""
+
+    def __init__(self, where: str, place: str, reason: str) -> None:
+        self.where, self.place, self.reason = where, place, reason
+        super().__init__(f"{where}: {place}: {reason}" if place else f"{where} {reason}")
+
+
 class SourceMissingError(Error, FileNotFoundError):
     """A file is not there, or a remote file is not downloaded."""
 

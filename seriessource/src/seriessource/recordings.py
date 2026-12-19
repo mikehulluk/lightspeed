@@ -31,6 +31,7 @@ from .canonical import digest
 from .colors import is_color
 from .csvarrays import Csv
 from .errors import SourceChangedError, SpecError
+from .jsontext import read_json
 from .files import EXTENSIONS, FilePattern, Path, SelfFile, Url, document_kind, require_extension, write_json_atomic
 from .hashing import BLOCK_ROWS
 from .images import Image, check_length
@@ -757,7 +758,6 @@ class RecordingSpec:
         `confine` (see `load`), every file lies within `base`."""
         _expect_object(obj, "a recording", {"seriessource", "kind", "id", "title", "provenance", "statusCodes",
                                             "tables", "images", "signatures"})
-        _all_safe(obj, "recording")
         if obj.get("seriessource") != VERSION:
             raise SpecError(f"this reads seriessource {VERSION} documents, not {obj.get('seriessource')!r}")
         if obj.get("kind") != "recording":
@@ -1111,14 +1111,13 @@ def load(path: str | os.PathLike[str], confine: bool | str = False) -> Any:
         return _load_hdf5(path, confine)
     named = document_kind(path)  # before opening: a name that is not ours explodes at once
     try:
-        with open(path, encoding="utf-8") as handle:
-            obj = json.load(handle)
+        with open(path, "rb") as handle:
+            data = handle.read()
     except OSError as error:
         from .arrays import _os_error
 
         raise _os_error(path, error, "read") from error
-    except ValueError as error:
-        raise SpecError(f"{path} is not JSON: {error}") from None
+    obj = read_json(data, path)
     kind = obj.get("kind") if isinstance(obj, dict) else None
     if kind != named:
         raise SpecError(f"{path} is named as a {named} ({EXTENSIONS[named]}) but holds "
@@ -1152,10 +1151,7 @@ def _load_hdf5(path: str, confine: bool | str) -> "RecordingSpec":
         if isinstance(error, (FileNotFoundError, PermissionError, IsADirectoryError)):
             raise _os_error(path, error, "read") from error
         raise SpecError(f"{path} is not an HDF5 file: {error}") from None
-    try:
-        obj = json.loads(text.decode("utf-8") if isinstance(text, bytes) else text)
-    except ValueError as error:
-        raise SpecError(f"{path}'s /seriessource.json is not JSON: {error}") from None
+    obj = read_json(text, f"{path}'s /seriessource.json")
     return RecordingSpec.from_json(obj, base=os.path.dirname(path), confine=confine, self_path=path)
 
 

@@ -374,7 +374,6 @@ def array2d_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
                       self_path: str | os.PathLike[str] | None = None, confine: bool | str = False) -> Array2D:
     """Reads an `Array2D`'s JSON form (as `array_from_json` reads a column's)."""
     _expect_object(obj, "an Array2D", {"kind", "file", "dataset", "dtype", "shape", "offset", "channel", "check"})
-    _all_safe(obj, "Array2D")
     kind = obj.get("kind")
     if kind not in KINDS:
         raise SpecError(f"an Array2D's kind is one of {', '.join(KINDS)}, not {kind!r}")

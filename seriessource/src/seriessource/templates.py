@@ -9,7 +9,6 @@ output has got.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass, field, replace
@@ -18,6 +17,7 @@ from typing import Any, Iterable, Mapping
 from .arrays import _all_safe, _expect_object, _optional, _os_error, _required, selection_key
 from .canonical import digest
 from .csvarrays import Csv
+from .jsontext import read_json
 from .errors import (
     FollowerConflictError,
     RowsLostError,
@@ -336,7 +336,6 @@ class RecordingSpecTemplate:
         `base`."""
         _expect_object(obj, "a template", {"seriessource", "kind", "files", "partsFromFiles", "updates", "drop", "id",
                                            "title", "provenance", "statusCodes", "tables"})
-        _all_safe(obj, "template")
         if obj.get("seriessource") != VERSION:
             raise SpecError(f"this reads seriessource {VERSION} documents, not {obj.get('seriessource')!r}")
         files = obj.get("files")
@@ -696,12 +695,11 @@ def _located(spec: RecordingSpec) -> dict[str, Any]:
 
 def _read_state(path: str) -> dict[str, Any] | None:
     try:
-        with open(path, encoding="utf-8") as handle:
-            obj = json.load(handle)
+        with open(path, "rb") as handle:
+            data = handle.read()
     except FileNotFoundError:
         return None
-    except ValueError as error:
-        raise SpecError(f"{path} is not a follower's state: {error}") from None
+    obj = read_json(data, path)
     _expect_object(obj, f"{path}", {"seriessource", "kind", "template", "version", "spec"})
     if obj.get("kind") != "followerState":
         raise SpecError(f"{path} is not a follower's state (its kind is {obj.get('kind')!r})")

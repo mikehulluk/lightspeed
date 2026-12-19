@@ -59,6 +59,48 @@ def test_wrong_types_raise():
         ss.array_from_json({"kind": "npy", "file": {"kind": "path", "path": "a"}, "rows": [0, True]})
 
 
-def test_null_means_left_out(tmp_path):
-    obj = {"kind": "raw", "file": {"kind": "path", "path": "d.bin"}, "dtype": "<f4", "offset": None, "check": None}
+def test_null_is_refused(tmp_path):
+    obj = {"kind": "raw", "file": {"kind": "path", "path": "d.bin"}, "dtype": "<f4", "offset": None}
+    with pytest.raises(ss.SpecError, match="'offset' is null; null is never a value"):
+        ss.array_from_json(obj, base=tmp_path)
+    del obj["offset"]
     assert ss.array_from_json(obj, base=tmp_path) == ss.Raw(tmp_path / "d.bin", "<f4")
+
+
+@pytest.mark.parametrize("text, place, said", [
+    (b'{"a": 1, "a": 2}', "a", "given twice"),
+    (b'{"a": [1, {"b": null}]}', "a[1].b", "null is never a value"),
+    (b'{"a": NaN}', "", "holds NaN"),
+    (b'{"a": -Infinity}', "", "holds -Infinity"),
+    (b'{"a": 1e400}', "a", "not a finite number"),
+    (b'{"a": 9007199254740992}', "a", "outside"),
+    (b'{"a": "\\ud800"}', "a", "lone surrogate"),
+    (b'{"\\udc00": 1}', "\udc00", "lone surrogate"),
+    (b"\xef\xbb\xbf{}", "", "byte order mark"),
+    (b'{"a": "\xff"}', "", "not UTF-8"),
+    (b'{"a": ', "", "not JSON"),
+])
+def test_read_json_refuses(text, place, said):
+    with pytest.raises(ss.JsonError, match=said) as caught:
+        ss.read_json(text, "doc.json")
+    assert caught.value.where == "doc.json" and caught.value.place == place
+
+
+def test_read_json_reads():
+    assert ss.read_json('{"a": [1, true, "x", 1.5], "b": {}}', "doc.json") == {"a": [1, True, "x", 1.5], "b": {}}
+    assert ss.read_json(b"9007199254740991", "doc.json") == 2**53 - 1
+    with pytest.raises(TypeError):
+        ss.read_json(1, "doc.json")  # type: ignore[arg-type]
+
+
+def test_a_document_with_a_key_twice_or_a_null_is_refused(tmp_path):
+    np.save(tmp_path / "y.npy", np.arange(4.0))
+    spec = ss.from_npy(tmp_path / "y.npy", id="run")
+    spec.save(tmp_path / "run.ssrec")
+    text = (tmp_path / "run.ssrec").read_text()
+    (tmp_path / "twice.ssrec").write_text(text.replace('"kind": "recording"', '"kind": "recording", "kind": "recording"'))
+    with pytest.raises(ss.JsonError, match="given twice"):
+        ss.load(tmp_path / "twice.ssrec")
+    (tmp_path / "null.ssrec").write_text(text.replace('"id": "run"', '"id": "run", "title": null'))
+    with pytest.raises(ss.JsonError, match="title: null is never a value"):
+        ss.load(tmp_path / "null.ssrec")

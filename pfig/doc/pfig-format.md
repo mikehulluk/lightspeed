@@ -30,8 +30,7 @@ documents and seriessource's read alike.
   its kind. An unknown field is refused, not ignored, at every level.
 - **Optional means absent.** An optional field that is left out takes the
   default given here. `null` is never a value: a field holding `null` is
-  refused. (seriessource reads `null` as absent; see decision 2 of section 15.) A
-  writer leaves out every field it did not set, and never writes a default
+  refused, as seriessource refuses it. A writer leaves out every field it did not set, and never writes a default
   it filled in.
 - **One JSON type per field.** Where a value may be a number or a time,
   the two are different kinds of object (`range`, section 8.4).
@@ -593,9 +592,10 @@ numbered as there.
 1. **One document per package**: `spec.json` holds the version, the
    datasets, the figure, its views and parameters; there is no
    `manifest.json`.
-2. **`null` refused.** An optional field is absent or it is a value.
-   seriessource still reads `null` as absent; making it refuse `null` too
-   is seriessource's change, not made here.
+2. **`null` refused.** An optional field is absent or it is a value, as in
+   seriessource. `spec.json` is read by seriessource's own strict reader,
+   `ss.read_json`, which refuses `null`, a key given twice, NaN and
+   Infinity, a byte order mark and text that is not UTF-8.
 3. **`$` in display text** is a dollar sign: renderers escape it so
    matplotlib does not read mathtext. No maths syntax until asked for.
 4. **No signature over the figure document.** Data are signed in their

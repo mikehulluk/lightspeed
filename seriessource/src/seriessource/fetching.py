@@ -20,7 +20,6 @@ from __future__ import annotations
 import email.utils
 import hashlib
 import http.client
-import json
 import os
 import pathlib
 import re
@@ -34,7 +33,9 @@ from filelock import FileLock, Timeout
 
 from . import _web, signin
 from ._web import TIMEOUT_SECONDS, USER_AGENT, build_opener, host_of, is_https, normalize_host
+from .jsontext import read_json
 from .errors import (
+    JsonError,
     DownloadCancelled,
     DownloadRefused,
     Error,
@@ -99,14 +100,14 @@ def _read_hosts() -> dict[str, list[str]]:
     """{"allowed": [...], "blocked": [...]}, as the file holds them."""
     path = hosts_file()
     try:
-        text = path.read_text(encoding="utf-8")
+        data = path.read_bytes()
     except FileNotFoundError:
         return {"allowed": [], "blocked": []}
     except OSError as error:
         raise Error(f"{path} cannot be read: {error}") from error
     try:
-        obj = json.loads(text)
-    except ValueError:
+        obj = read_json(data, str(path))
+    except JsonError:
         obj = None
     if (not isinstance(obj, dict) or set(obj) - {"allowed", "blocked"}
             or not all(isinstance(v, list) and all(isinstance(h, str) and normalize_host(h) == h for h in v)

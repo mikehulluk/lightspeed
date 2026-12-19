@@ -39,6 +39,7 @@ from .errors import (
     DownloadRefused,
     Error,
     FollowerConflictError,
+    JsonError,
     NeedsSignIn,
     NoAccess,
     NotDownloaded,
@@ -54,6 +55,7 @@ from .errors import (
     SourceRewrittenError,
     SpecError,
 )
+from .jsontext import read_json
 from .files import EXTENSIONS, FILE, SELF, FilePattern, Path, SelfFile, Url
 from .hashing import BLOCK_ROWS
 from .helpers import from_csv, from_hdf5, from_npy, from_raw
@@ -78,4 +80,5 @@ __all__ = [
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "ValueBlock", "ValueCheck", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
     "axis_kind", "is_color", "format_size", "MAX_TRIES",
+    "JsonError", "read_json",
 ]
