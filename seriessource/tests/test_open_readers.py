@@ -29,7 +29,7 @@ def _open_files():
 def test_at_most_64_readers_are_open(tmp_path):
     spec = _many_parts(tmp_path, 3 * MAX_OPEN_READERS)
     with spec.open() as recording:
-        parts = list(recording.table("t").parts())
+        parts = list(recording.tables["t"].parts())
         for part in parts:
             assert part.arrays["y"].read(0, 2)[0] == 100 * part.number
             assert recording.open_readers <= MAX_OPEN_READERS
@@ -46,7 +46,7 @@ def test_the_files_open_are_capped_too(tmp_path):
     spec = _many_parts(tmp_path, 3 * MAX_OPEN_READERS)
     before = _open_files()
     with spec.open() as recording:
-        for part in recording.table("t").parts():
+        for part in recording.tables["t"].parts():
             part.arrays["y"].read(0, 1)
         assert _open_files() - before <= MAX_OPEN_READERS
     assert _open_files() == before
@@ -55,7 +55,7 @@ def test_the_files_open_are_capped_too(tmp_path):
 def test_a_reader_opened_again_must_find_its_file_as_it_was(tmp_path):
     spec = _many_parts(tmp_path, MAX_OPEN_READERS + 1)
     with spec.open() as recording:
-        parts = list(recording.table("t").parts())
+        parts = list(recording.tables["t"].parts())
         first = parts[0].arrays["y"]
         first.read(0, 1)
         for part in parts[1:]:  # closes the first part's reader
@@ -69,7 +69,7 @@ def test_a_reader_opened_again_must_find_its_file_as_it_was(tmp_path):
 def test_a_checked_reader_opened_again_is_checked_again(tmp_path):
     spec = _many_parts(tmp_path, MAX_OPEN_READERS + 1, checked=True)
     with spec.open() as recording:
-        parts = list(recording.table("t").parts())
+        parts = list(recording.tables["t"].parts())
         first = parts[0].arrays["y"]
         first.read(0, 1)
         for part in parts[1:]:
@@ -85,7 +85,7 @@ def test_a_checked_reader_opened_again_is_checked_again(tmp_path):
 def test_a_closed_recordings_sources_cannot_be_read(tmp_path):
     spec = _many_parts(tmp_path, 2)
     with spec.open() as recording:
-        source = next(recording.table("t").parts()).arrays["y"]
+        source = next(recording.tables["t"].parts()).arrays["y"]
     with pytest.raises(ss.Error, match="closed"):
         source.read(0, 1)
 

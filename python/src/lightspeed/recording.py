@@ -159,7 +159,7 @@ class RecordingView(PiecewiseView):
     def _open(self, cache_dir: Path, progress: Callable[[int, int], None] | None) -> list[SeriesPiece]:
         table, column = self.table, self.column
         found = []  # (part reader, key, sources) for each part with rows
-        for part in self._recording.table(table.name).parts():
+        for part in self._recording.tables[table.name].parts():
             key, obj = _key(table, part.number, column, self.status_map)
             found.append((part, key, self._sources(part, obj)))
 

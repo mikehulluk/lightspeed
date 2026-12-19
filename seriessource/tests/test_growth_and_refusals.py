@@ -242,7 +242,7 @@ def test_equal_ranges_have_one_identity(tmp_path):
     assert spec(ss.Range("0", "1")).data_sha256() == spec(ss.Range(0, 1, start_row=0)).data_sha256()
     assert spec(ss.Range("2", "2")).data_sha256() == spec(ss.Range("0", "2", start_row=1)).data_sha256()
     with spec(ss.Range("0", "2")).open() as recording:
-        x = next(recording.table("t").parts()).x
+        x = next(recording.tables["t"].parts()).x
         assert (x.start, x.step) == (0, 2) and x.read(0, 3).tolist() == [0, 2, 4]
 
 

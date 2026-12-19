@@ -154,13 +154,13 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
     with Recording(previous) as old_reading:
         for table in spec.tables:
             try:
-                old = previous.table(table.name)
+                old = previous.tables[table.name]
             except KeyError:
                 raise SpecError(f"previous has no table {table.name!r}") from None
             # Columns as dataSha256 sees them: a label or unit may change.
             if old.identity_json() != table.identity_json():
                 raise SpecError(f"table {table.name!r} has other columns, x or gapOver than in previous")
-            reader = old_reading.table(table.name)
+            reader = old_reading.tables[table.name]
             counts = [reader.count(n) for n in range(len(old.parts))]
             position = (old.first_position or 0) + sum(counts)
             # Parts of previous wholly before spec's firstPosition were dropped
@@ -232,10 +232,10 @@ def _check_order(spec: RecordingSpec, checks: list[tuple[str, int, int]]) -> Non
 
     with Recording(spec) as reading:
         for name, number, row in checks:
-            table = spec.table(name)
+            table = spec.tables[name]
             if table.x is None:
                 continue
-            reader = reading.table(name)
+            reader = reading.tables[name]
             while number < len(table.parts) and reader.count(number) <= row:
                 number, row = number + 1, 0
             if number < len(table.parts):

@@ -697,3 +697,21 @@ def test_fields_after_the_name_are_keywords():
     assert ss.Column("force", "double", unit="N").unit == "N"
     with pytest.raises(TypeError):
         ss.Table("t", [ss.Column("x", "double")])
+
+
+def test_tables_by_name_table_of_and_row_count(tmp_path):
+    a, b = _npy(tmp_path / "a.npy", [1.0, 2.0]), _npy(tmp_path / "b.npy", [3.0])
+    spec = _spec(_table("one", parts=[ss.Part({"x": a})]),
+                 _table("two", columns=[ss.Column("y", "double"), ss.Column("z", "double")],
+                        parts=[ss.Part({"y": b, "z": b})]))
+    assert spec.tables["two"].name == "two" and spec.tables[0].name == "one"
+    assert spec.table_of("y", "z").name == "two"
+    with pytest.raises(ss.SpecError, match="more than one table"):
+        spec.table_of("x", "y")
+    with pytest.raises(KeyError):
+        spec.table_of("nothing")
+    assert spec.tables["one"].row_count is None
+    assert spec.checked().tables["one"].row_count == 2
+    with spec.open() as recording:
+        assert recording.tables["two"].name == "two"
+        assert recording.table_of("y", "z") is recording.tables["two"]

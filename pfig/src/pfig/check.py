@@ -93,22 +93,20 @@ def _column(spec: ss.RecordingSpec, name: str, path: str) -> tuple[ss.Table, ss.
 
 def _one_table(spec: ss.RecordingSpec, named: list[tuple[str, str]], path: str) -> ss.Table:
     """The one table holding every column of `named` ((field, column) pairs)."""
-    tables: dict[str, list[str]] = {}
     for field, name in named:
-        table, _ = _column(spec, name, join(path, field))
-        tables.setdefault(table.name, []).append(name)
-    if len(tables) > 1:
-        said = "; ".join(f"table {table!r} has {', '.join(map(repr, columns))}" for table, columns in tables.items())
-        raise DataError(path, f"names columns of more than one table of dataset {spec.id!r} ({said}): the columns "
-                              "drawn together are in one table")
-    return spec.table(next(iter(tables)))
+        _column(spec, name, join(path, field))
+    try:
+        return spec.table_of(*(name for _, name in named))
+    except ss.SpecError as error:
+        raise DataError(path, f"dataset {spec.id!r}: {error}; the columns drawn together are in one "
+                              "table") from None
 
 
 def _rows(table: ss.Table, spec: ss.RecordingSpec, path: str) -> int:
-    if any(part.row_count is None for part in table.parts):
+    if table.row_count is None:
         raise DataError(path, f"dataset {spec.id!r}, table {table.name!r}: a part has no rowCount, so its rows "
                               "are not known; give a checked spec (spec.checked())")
-    return sum(part.row_count for part in table.parts)
+    return table.row_count
 
 
 def _axis_of_kind(kind: str) -> str:
@@ -198,7 +196,7 @@ class _Artist:
         spec, panel, artist, path = self.spec, self.panel, self.artist, self.path
         assert isinstance(artist, m.Image)
         try:
-            image = spec.image(artist.image)
+            image = spec.images[artist.image]
         except KeyError:
             try:
                 spec.table_of(artist.image)
@@ -255,7 +253,7 @@ def _unit(axis: ss.ImageAxis) -> str:
 def _table(spec: ss.RecordingSpec, table: m.Table, path: str) -> None:
     if table.table is not None:
         try:
-            shown = spec.table(table.table)
+            shown = spec.tables[table.table]
         except KeyError:
             raise DataError(join(path, "table"), f"dataset {spec.id!r} has no table {table.table!r}") from None
     elif len(spec.tables) == 1:

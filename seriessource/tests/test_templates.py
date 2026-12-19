@@ -29,7 +29,7 @@ def _csv_template(folder, glob="run-*.csv", updates="append", drop=None, x="rang
 
 def _rows(spec):
     with spec.open() as recording:
-        return np.concatenate([p.arrays["v"].read(0, p.row_count) for p in recording.table("t").parts()]
+        return np.concatenate([p.arrays["v"].read(0, p.row_count) for p in recording.tables["t"].parts()]
                               or [np.zeros(0)])
 
 
@@ -202,7 +202,7 @@ def test_drop_oldest_keeps_positions(tmp_path):
     assert later.tables[0].first_position == 4
     new = later.after(first)
     with new.open() as recording:
-        assert [p.positions for p in recording.table("t").parts()] == [(12, 14)]
+        assert [p.positions for p in recording.tables["t"].parts()] == [(12, 14)]
 
 
 def test_files_gone(tmp_path):
@@ -371,7 +371,7 @@ def test_drop_a_file_of_no_rows(tmp_path):
     (tmp_path / "run-3.csv").write_text("v\n4\n")
     later = template.scan(since=first)
     with later.after(first).open() as recording:
-        assert [p.positions for p in recording.table("t").parts()] == [(3, 4)]
+        assert [p.positions for p in recording.tables["t"].parts()] == [(3, 4)]
 
 
 def test_bom_written_after_an_empty_scan(tmp_path):

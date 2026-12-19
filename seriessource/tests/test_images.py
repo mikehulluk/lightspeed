@@ -40,7 +40,7 @@ def _table(files, name="t", column="v"):
 
 def test_a_recording_of_only_images(files):
     spec = _spec(files, _map(files))
-    assert spec.tables == () and spec.images["map"].name == "map" and spec.image("map") is spec.images[0]
+    assert spec.tables == () and spec.images["map"].name == "map" and spec.images["map"] is spec.images[0]
     with pytest.raises(ss.SpecError, match="at least one table or image"):
         ss.RecordingSpec("empty")
     with pytest.raises(KeyError):
@@ -289,7 +289,7 @@ def test_after_keeps_unchanged_images_and_refuses_changed_ones(files):
     rest = now.after(previous)
     assert rest.images == now.images
     with rest.open() as recording:
-        assert next(recording.table("t").parts()).row_count == 2
+        assert next(recording.tables["t"].parts()).row_count == 2
     np.save(files / "map.npy", np.arange(20.0).reshape(4, 5) * 2)
     changed = _spec(files, _full(files), tables=[_table(files)]).checked()
     with pytest.raises(ss.SourceRewrittenError, match="image 'map' is not what it was"):

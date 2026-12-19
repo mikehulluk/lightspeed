@@ -400,16 +400,16 @@ class RecordingSpecTemplate:
         names = [t.name for t in self.tables]
         if sorted(t.name for t in since.tables) != sorted(names):
             raise SpecError("since was not scanned from this template: its tables differ")
-        counts = {len(since.table(n).parts) for n in names}
+        counts = {len(since.tables[n].parts) for n in names}
         if len(counts) > 1:
             raise SpecError("since was not scanned from this template: its tables have different numbers of parts")
         for table in self.tables:
-            if since.table(table.name).identity_json() != table._table().identity_json():
+            if since.tables[table.name].identity_json() != table._table().identity_json():
                 raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns, "
                                 "x or gapOver")
         files: list[str] = []
         for table in self.tables:
-            for number, part in enumerate(since.table(table.name).parts):
+            for number, part in enumerate(since.tables[table.name].parts):
                 matched = table.file_of(part)
                 expected = table.fill(matched)
                 if [(k, n, selection_key(s)) for k, n, s in expected.all_arrays()] != \
@@ -439,7 +439,7 @@ class RecordingSpecTemplate:
                                                  "updates=\"none\": files do not change")
         # since's parts, described as the template describes them now: a
         # corrected title or unit is taken up.
-        return self._recording([t._table(since.table(t.name).parts, since.table(t.name).first_position)
+        return self._recording([t._table(since.tables[t.name].parts, since.tables[t.name].first_position)
                                 for t in self.tables])
 
     def _grow(self, files: list[str], since: RecordingSpec, previous: list[str]) -> RecordingSpec:
@@ -465,9 +465,9 @@ class RecordingSpecTemplate:
         first_positions: list[int | None] = []
         olds: list[Part | None] = []
         for table in self.tables:
-            parts = list(since.table(table.name).parts)
+            parts = list(since.tables[table.name].parts)
             dropped, parts = parts[:len(gone)], parts[len(gone):]
-            position = (since.table(table.name).first_position or 0) + sum(p.row_count for p in dropped)
+            position = (since.tables[table.name].first_position or 0) + sum(p.row_count for p in dropped)
             first_positions.append(position or None)
             # Every file before the last read is finished: it ends where read.
             for part in parts[:-1]:
@@ -563,7 +563,7 @@ class RecordingSpecTemplate:
             raise SpecError(f"{path}'s status codes are not the template's")
         parts = []
         for table in self.tables:
-            own = spec.table(table.name)
+            own = spec.tables[table.name]
             if own.identity_json() != table._table().identity_json():
                 raise SpecError(f"{path} holds other columns, x or gapOver than the template's table "
                                 f"{table.name!r}")
@@ -609,7 +609,7 @@ class RecordingSpecTemplate:
             return self._assemble(specs)
         old = self._from_this(since)  # [file][table]
         entries = [tuple(table[n] for table in new) for n in range(len(files))]
-        positions = [since.table(t.name).first_position for t in self.tables]
+        positions = [since.tables[t.name].first_position for t in self.tables]
 
         def present(entry: tuple[Part, ...]) -> bool:
             return any(os.path.exists(str(a.file)) for part in entry for _, _, a in part.all_arrays())
@@ -656,13 +656,13 @@ class RecordingSpecTemplate:
         if sorted(t.name for t in since.tables) != sorted(t.name for t in self.tables):
             raise SpecError("since was not scanned from this template: its tables differ")
         for table in self.tables:
-            if since.table(table.name).identity_json() != table._table().identity_json():
+            if since.tables[table.name].identity_json() != table._table().identity_json():
                 raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns, "
                                 "x or gapOver")
-        counts = {len(since.table(t.name).parts) for t in self.tables}
+        counts = {len(since.tables[t.name].parts) for t in self.tables}
         if len(counts) > 1:
             raise SpecError("since was not scanned from this template: its tables have different numbers of parts")
-        return list(zip(*[since.table(t.name).parts for t in self.tables]))
+        return list(zip(*[since.tables[t.name].parts for t in self.tables]))
 
     # -- following (section 11.1)
 

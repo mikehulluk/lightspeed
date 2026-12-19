@@ -49,7 +49,7 @@ def _part(tmp_path: Path, column: ss.Column, x: Any, rows: int) -> tuple[ss.Reco
 
 def _stored(spec: ss.RecordingSpec, start: int, stop: int) -> list[int]:
     with spec.open() as recording:
-        part = next(recording.table("t").parts())
+        part = next(recording.tables["t"].parts())
         return axis.stored_x(spec.tables[0], part.x, start, stop).tolist()
 
 
@@ -117,7 +117,7 @@ def test_axis_x_is_where_plots_put_each_row(tmp_path: Path) -> None:
     for spec in cases:
         plot = lightspeed.mpl.plot_series(plt.subplots(figsize=(12, 3))[1], spec)
         with spec.open() as recording:
-            part = next(recording.table(spec.tables[0].name).parts())
+            part = next(recording.tables[spec.tables[0].name].parts())
             x = lightspeed.axis_x(part)
             np.testing.assert_array_equal(lightspeed.axis_x(part, 3, 7), x[3:7])
         np.testing.assert_array_equal(_rows_drawn_x(plot), x)
@@ -128,7 +128,7 @@ def test_axis_x_of_a_stored_column(tmp_path: Path) -> None:
     times = np.array([0.0, 0.5, 1.0, 4.0])
     for column in (ss.Column("t", "double", unit="ms"), ss.Column("t", "double", unit="Hz")):
         with _part(tmp_path, column, times, 4).open() as recording:
-            np.testing.assert_array_equal(axis.axis_x(next(recording.table("t").parts())), times)
+            np.testing.assert_array_equal(axis.axis_x(next(recording.tables["t"].parts())), times)
     # Numbers counted from a moment are datetimes.
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
         "t", columns=[ss.Column("t", "datetime"), ss.Column("v", "double")],
@@ -137,7 +137,7 @@ def test_axis_x_of_a_stored_column(tmp_path: Path) -> None:
     np.save(tmp_path / "s.npy", np.array([0.0, 6.0]))
     np.save(tmp_path / "v.npy", np.zeros(2))
     with spec.open() as recording:
-        np.testing.assert_array_equal(axis.axis_x(next(recording.table("t").parts())), [19723.0, 19723.25])
+        np.testing.assert_array_equal(axis.axis_x(next(recording.tables["t"].parts())), [19723.0, 19723.25])
 
 
 def test_each_part_is_placed_by_its_own_range(tmp_path: Path) -> None:

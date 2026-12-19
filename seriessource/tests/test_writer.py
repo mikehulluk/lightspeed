@@ -721,7 +721,7 @@ def test_parts_each_with_their_own_x(tmp_path):
     assert times[70_000:70_003].tolist() == stored.tolist()
     assert times[-2:].tolist() == np.array(["2026-12-18T11:00:05", "2026-12-18T11:00:06"], dtype="datetime64[ns]").tolist()
     with spec.open() as recording:
-        readers = list(recording.table("t").parts())
+        readers = list(recording.tables["t"].parts())
         assert [p.joins_previous for p in readers] == [False, True, False]
         assert readers[1].status["v"].read(0, 3).tolist() == [0, 1, 0]
         assert readers[2].status["v"].read(0, 2).tolist() == [0, 0]

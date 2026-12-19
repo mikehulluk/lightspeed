@@ -267,7 +267,7 @@ def _xs(column, parts, x="t", start=0, stop=None):
     with ss.RecordingSpec("i", tables=[table]).open() as recording:
         return [part.x.read(start, part.row_count if stop is None else stop)
                 if part.x.dtype != "text" else part.x.read(start, part.row_count)
-                for part in recording.table("t").parts()]
+                for part in recording.tables["t"].parts()]
 
 
 _FOLDER = []
@@ -288,7 +288,7 @@ def test_a_tables_without_x_has_no_part_x(tmp_path):
     a, b = _npys(tmp_path, 4, 3)
     table = ss.Table("t", columns=[ss.Column("v", "double")], parts=[ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)})])
     with ss.RecordingSpec("i", tables=[table]).open() as recording:
-        assert [p.x for p in recording.table("t").parts()] == [None, None]
+        assert [p.x for p in recording.tables["t"].parts()] == [None, None]
 
 
 def test_range_values_of_each_type():
@@ -312,7 +312,7 @@ def test_range_values_by_start_row_and_a_range():
     table = ss.Table("t", columns=[column, ss.Column("v", "double")],
                      parts=[ss.Part({"t": r, "v": ss.Npy(_npys_at(n, rows))}) for n, (r, rows) in enumerate(parts)], x="t")
     with ss.RecordingSpec("i", tables=[table]).open() as recording:
-        second = list(recording.table("t").parts())[1]
+        second = list(recording.tables["t"].parts())[1]
         assert second.x.start == Fraction(1767225610) and second.x.step == 1
         assert second.x.read(1, 3).tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
                                                               dtype="datetime64[ns]").tolist()
@@ -345,7 +345,7 @@ def test_a_stored_x_is_its_column(tmp_path):
     path.write_text("time,v\n2026-01-01T00:00:00Z,1\n2026-01-01T00:00:01.5Z,2\n")
     spec = ss.from_csv(path, x="time", types={"time": "datetime"})
     with spec.open() as recording:
-        (part,) = recording.table(spec.tables[0].name).parts()
+        (part,) = recording.tables[spec.tables[0].name].parts()
         values = part.x.read(0, 2)
         assert values.dtype == np.dtype("datetime64[ns]")
         assert values.tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:01.5"],
@@ -353,12 +353,12 @@ def test_a_stored_x_is_its_column(tmp_path):
     path.write_text("t,v\n0,1\n2.5,2\n")
     spec = ss.from_csv(path, x="t", units={"t": "ms"})
     with spec.open() as recording:
-        (part,) = recording.table(spec.tables[0].name).parts()
+        (part,) = recording.tables[spec.tables[0].name].parts()
         assert part.x.read(0, 2).tolist() == [0.0, 2.5]
     spec = ss.from_csv(path, x="t", units={"t": "s"}, origin="2026-01-01T00:00:00Z")
     assert spec.tables[0].columns["t"].dtype == "datetime"
     with spec.open() as recording:
-        (part,) = recording.table(spec.tables[0].name).parts()
+        (part,) = recording.tables[spec.tables[0].name].parts()
         assert part.x.read(0, 2).tolist() == np.array(["2026-01-01T00:00:00", "2026-01-01T00:00:02.5"],
                                                             dtype="datetime64[ns]").tolist()
 
@@ -378,13 +378,13 @@ def test_every_error_carries_its_array(tmp_path):
     array = spec.tables[0].parts[0].arrays["p0"]
     os.unlink(path)
     with spec.open() as recording:
-        (part,) = recording.table(spec.tables[0].name).parts()
+        (part,) = recording.tables[spec.tables[0].name].parts()
         with pytest.raises(ss.SourceMissingError) as caught:
             part.arrays["p0"]
         assert caught.value.array == array
     np.save(path, np.arange(70_000, dtype=np.float64) + (np.arange(70_000) == 69_000))
     with spec.open() as recording:
-        (part,) = recording.table(spec.tables[0].name).parts()
+        (part,) = recording.tables[spec.tables[0].name].parts()
         source = part.arrays["p0"]
         assert source.array == array
         source.read(0, 10)
@@ -398,7 +398,7 @@ def test_a_check_of_values_carries_its_array(tmp_path):
     path.write_text("v,s\n1,0\n2,7\n")
     spec = ss.from_csv(path, x_step="1 s", status={"v": "s"}, codes=ss.VALID_INVALID)
     with spec.open() as recording:
-        (part,) = recording.table(spec.tables[0].name).parts()
+        (part,) = recording.tables[spec.tables[0].name].parts()
         with pytest.raises(ss.SourceChangedError, match="not declared") as caught:
             part.status["v"].read(0, 2)
         assert caught.value.array == spec.tables[0].parts[0].status["v"]

@@ -29,7 +29,7 @@ def _doc(file, check=None):
 
 def _read(spec):
     with spec.open() as recording:
-        part = next(recording.table("t").parts())
+        part = next(recording.tables["t"].parts())
         return part.arrays["x"].read(0, part.row_count)
 
 
@@ -212,7 +212,7 @@ def _joins(tmp_path, xs, x_column=None, gap_over=None, t=None):
         columns.insert(0, x_column)
     spec = ss.RecordingSpec("r", tables=[ss.Table("t", columns=columns, parts=parts, x="t" if x_column else None, gap_over=gap_over)])
     with spec.open() as recording:
-        return [p.joins_previous for p in recording.table("t").parts()]
+        return [p.joins_previous for p in recording.tables["t"].parts()]
 
 
 def test_joins_previous_ranges(tmp_path):

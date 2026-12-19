@@ -503,6 +503,12 @@ limelight's `ArraySchema`, `name`, `dtype`, and optional `label`, `unit`,
 `description`, `nullable`, default false; a calendar column's `timeZone` and
 `renderAnchor`, 7.2), `parts`, and `firstPosition` (optional, section 7.3).
 Python: `ss.Table(name, *, columns, parts=(), x=, gap_over=, first_position=)`.
+`spec.tables`, `spec.images` and a table's `columns` are tuples found by
+name as well as by place (`spec.tables["fast"]`, `table.columns["force"]`);
+`spec.table_of("x", "force")` is the one table holding every column named
+(a `SpecError` naming the tables when they are in more than one), and
+`spec.column(name)` a column. `table.row_count` is the sum of its parts'
+`row_count`, or None when one is not known.
 Column names are unique across the recording, so a reference names a column
 without its table: two tables each with an x column of times name them
 apart (`"time_fast"`, `"time_slow"`). A recording sampled at two rates has

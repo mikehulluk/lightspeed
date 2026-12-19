@@ -273,6 +273,10 @@ class Images(Columns):
     name."""
 
 
+class Tables(Columns):
+    """A recording's tables, in order; `tables["fast"]` finds one by name."""
+
+
 # --- parts and tables ------------------------------------------------------------
 
 
@@ -392,6 +396,13 @@ class Table:
     def x_column(self) -> Column | None:
         """The column its rows are ordered along, or None."""
         return None if self.x is None else self.columns[self.x]
+
+    @property
+    def row_count(self) -> int | None:
+        """Its rows, the sum of its parts' `row_count`; None when a part's is
+        not known (a spec not checked)."""
+        counts = [part.row_count for part in self.parts]
+        return None if None in counts else sum(counts)
 
     def range_x(self, part: int) -> RangeX | None:
         """Part `part`'s x range, exactly, or None if its x is stored or it
@@ -658,7 +669,7 @@ class RecordingSpec:
         check_id(self.id, "a recording")
         if isinstance(self.tables, Table) or isinstance(self.images, Image):
             raise SpecError("tables and images are lists")
-        tables = tuple(self.tables)
+        tables = Tables(self.tables)
         if not all(isinstance(t, Table) for t in tables):
             raise SpecError("a recording's tables are each an ss.Table")
         images = Images(self.images)
@@ -726,26 +737,27 @@ class RecordingSpec:
 
     # -- finding
 
-    def table(self, name: str) -> Table:
-        for table in self.tables:
-            if table.name == name:
-                return table
-        raise KeyError(name)
-
-    def table_of(self, column: str) -> Table:
-        """The table holding `column` (column names are unique)."""
+    def table_of(self, *columns: str) -> Table:
+        """The one table holding every column named (column names are
+        unique); a `SpecError` naming the tables when they are in more than
+        one, and `KeyError` for a column the recording does not have."""
         try:
             tables = self.__dict__["_table_of"]
         except KeyError:
             tables = {c.name: table for table in self.tables for c in table.columns}
             self.__dict__["_table_of"] = tables  # made once: the spec is frozen
-        return tables[column]
+        if not columns:
+            raise TypeError("table_of names at least one column")
+        found: dict[str, list[str]] = {}
+        for column in columns:
+            found.setdefault(tables[column].name, []).append(column)
+        if len(found) > 1:
+            said = "; ".join(f"table {t!r} has {', '.join(map(repr, c))}" for t, c in found.items())
+            raise SpecError(f"the columns are in more than one table: {said}")
+        return tables[columns[0]]
 
     def column(self, name: str) -> Column:
         return self.table_of(name).columns[name]
-
-    def image(self, name: str) -> Image:
-        return self.images[name]
 
     # -- JSON
 
@@ -1028,7 +1040,7 @@ class RecordingSpec:
                 # One part's readers open at a time (and the part before's
                 # last row, for the order of times).
                 with Recording(self) as reading:
-                    reader = reading.table(table.name)
+                    reader = reading.tables[table.name]
                     for kind, name, _ in table.table.parts[number].all_arrays():
                         source = reader._source(number, kind, name)
                         for start in range(0, count, BLOCK_ROWS):
