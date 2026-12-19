@@ -2522,6 +2522,40 @@ Decisions beyond the proposal, made while building:
   each part placed by its own range; a range of moments or numbers stores no
   x and is not in the cache key, which became schema 6.
 
+### 16.13 limelight on the x column (batch 2, 2026-12-19)
+
+limelight's branch `seriessource`, 4 commits after `118dc01` (856 tests; 230
+fewer lines in `src`). Corrections to section 15:
+
+- **Datasets** take `x=` (a column, or an `ss.Range` with `x_column=`); the
+  `Index` wrapper is gone; data in no order is a table with no x, and a
+  figure names its x column as before, so scatter and phase plots of any
+  columns are unchanged.
+- **One set of x coordinates:** limelight uses only lightspeed's
+  `axis_kind` and `axis_x`. Capture writes whole days as a `date` x column
+  (a `"1 day"` range, or stored when uneven), so `plot(large=True)` over
+  days works; monthly data stays month ordinals on the months axis, and
+  `large=True` over months is refused (deferred: a months-axis decision).
+  Dates are placed at their period start (`renderAnchor` `periodStart`), not
+  the middle, which 15.4's "Done" paragraph said.
+- **One bundling path:** `save_dataset(spec, folder, stem, bundle=)` over
+  `ss.bundle`, used by `project.write`, `.pfig` writing and `LL bundle`; a
+  `.limelight` or `.pfig` is never written from data that fails its checks.
+  `LL bundle` leaves a url-only dataset as a url; a dataset mixing urls and
+  local files is refused.
+- **Signatures:** the payload field is `signedDigest`, holding
+  `signing_digest()` (row 20 said `contentSha256`).
+- **Columns** handed out (`dataset[column]`) are `ColumnValues`, holding
+  their dataset; no registry keeps datasets alive.
+- **Baseline:** all 11 PDFs keep identical text; 9 match pixel for pixel.
+  example30 (1 px) and example40 (2,936 px) differ because lightspeed now
+  draws an envelope bucket at the middle of its first and last row (16.10),
+  where it was half a bucket off. Builds stay byte-identical; a null build
+  runs only example50's scan.
+- **Asked of seriessource later:** a public type for a range x column (the
+  writer's `_range_type`, copied by limelight), a Url array from a local
+  copy, and `ss.bundle` naming its copies after the stem.
+
 ## 17. Open questions
 
 1. **Growing HDF5 files** (written with SWMR) and log rotation by renaming:
