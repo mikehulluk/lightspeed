@@ -23,6 +23,7 @@ from .arrays import (
     StringSource,
     array_from_json,
 )
+from .arrays2d import Array2D, Array2DReader, ValueBlock, ValueCheck
 from .bundling import bundle
 from .colors import is_color
 from .canonical import canonical, digest
@@ -70,5 +71,5 @@ __all__ = [
     "from_raw", "load",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
-    "is_color",
+    "is_color", "Array2D", "Array2DReader", "ValueBlock", "ValueCheck",
 ]

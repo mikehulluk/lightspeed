@@ -18,9 +18,10 @@ dependencies = [
 [project.optional-dependencies]
 hdf5 = ["h5py>=3.10"]
 signin = ["keyring>=24", "publicsuffixlist>=0.10"]
+images = ["Pillow>=10"]
 
 [dependency-groups]
-dev = ["pytest>=8.0", "h5py>=3.10", "keyring>=24", "publicsuffixlist>=0.10", "hypothesis>=6.100"]
+dev = ["pytest>=8.0", "h5py>=3.10", "keyring>=24", "publicsuffixlist>=0.10", "hypothesis>=6.100", "Pillow>=10"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

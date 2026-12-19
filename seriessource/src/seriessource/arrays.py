@@ -703,6 +703,7 @@ class _Core:
     stored_dtype: np.dtype  # as in the file
     file_rows: int
     may_grow = True  # an array with an extent may see its file grow (HDF5: never)
+    _counted = "rows"  # what a block counts: rows, or an Array2D's values
 
     def __init__(self, spec: ArraySpec, path: str) -> None:
         self.spec = spec
@@ -793,13 +794,13 @@ class _Core:
 
         def bad(mask: np.ndarray, what: str) -> SourceChangedError:
             at = int(np.argmax(mask))
-            return SourceChangedError(f"{self._where()}, row {row + at}: {values[at]!r} is not {what}")
+            return SourceChangedError(f"{self._where()}, {self._place(row + at)}: {values[at]!r} is not {what}")
 
         def no_value(mask: np.ndarray) -> None:
             if not nullable and mask.any():
                 at = int(np.argmax(mask))
-                raise SourceChangedError(f"{self._where()}, row {row + at} has no value, and the column is not "
-                                         "nullable")
+                raise SourceChangedError(f"{self._where()}, {self._place(row + at)} has no value, and the column is "
+                                         "not nullable")
 
         if dtype in ("text", "calendarPeriod"):
             out = values.copy()
@@ -856,6 +857,10 @@ class _Core:
             return days.view("datetime64[D]")
         raise AssertionError(dtype)
 
+    def _place(self, index: int) -> str:
+        """Where value `index` of the array is, for an error."""
+        return f"row {index}"
+
     # Kind-specific; the defaults are for binary files, addressed by row.
     def _extent(self) -> tuple[int, int]:
         """The file rows the spec reads, checked against the file."""
@@ -895,7 +900,7 @@ class _Core:
         check = self.spec.check
         block = check.blocks[number - check.first_block]
         block_start = number * BLOCK_ROWS
-        where = f"block {number} of {self._where()} (rows {block_start} to {block_start + block.rows})"
+        where = f"block {number} of {self._where()} ({self._counted} {block_start} to {block_start + block.rows})"
         try:
             values = self.read_exact(block_start, block_start + block.rows)
         except SourceChangedError as error:
