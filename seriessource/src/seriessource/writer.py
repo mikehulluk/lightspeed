@@ -188,20 +188,27 @@ class _Temporary:
 
 
 class _TableState:
-    """A table being written: its columns, which carry status, its x range
-    if it has one, and how far the run has got (for each file's range, the
-    order of x and rollover)."""
+    """A table being written: its columns, which carry status, the range of
+    its current part's x if it has one, and how far the run has got (for
+    each file's range, the order of x and rollover)."""
 
     def __init__(self, table: Table, status: tuple[str, ...], x_range: Range | None) -> None:
         self.table = table
         self.status = status
-        self.x_range = x_range
-        self.resolved: RangeX | None = None if x_range is None else resolve_range(
-            x_range, table.x_column, f"table {table.name!r}")
-        # The columns written: all but a range x.
-        self.written = [name for name in table.columns.names() if x_range is None or name != table.x]
+        self.begin(x_range)
         self.run_rows = 0
         self.last: Any = None  # the last stored x written, for the order of x
+
+    def begin(self, x_range: Range | None) -> None:
+        """Begins a part, its x the range `x_range`, or stored if None."""
+        self.x_range = x_range
+        self.resolved: RangeX | None = None if x_range is None else resolve_range(
+            x_range, self.table.x_column, f"table {self.table.name!r}")
+
+    @property
+    def written(self) -> list[str]:
+        """The columns written in the current part: all but a range x."""
+        return [name for name in self.table.columns.names() if self.x_range is None or name != self.table.x]
 
     @property
     def name(self) -> str:
@@ -238,6 +245,19 @@ class _Hdf5Column:
         self.pending_rows = 0
         self.rows = 0
         self.blocks: list[Block] = []
+
+    @property
+    def length(self) -> int:
+        """The rows given it so far, written or not."""
+        return self.rows + self.pending_rows
+
+    def tail(self) -> Block | None:
+        """The block of the rows given since the last whole block: the last
+        block of a check of an extent ending here (section 6.1)."""
+        if not self.pending_rows:
+            return None
+        data = self.pending[0] if len(self.pending) == 1 else np.concatenate(self.pending)
+        return Block(self.pending_rows, hash_values(data))
 
     def _create(self, stored: np.dtype) -> None:
         h5py = _h5py()
@@ -327,6 +347,14 @@ def _empty_type(column: Column | None) -> np.dtype:
     return np.dtype(object)
 
 
+def _within(check: BlockCheck, rows: tuple[int, int], tail: Block | None) -> BlockCheck:
+    """The check of a dataset's rows `rows`, given the check of the whole
+    dataset and `tail`, the block ending where they end if that is not a
+    whole block: every block they overlap, the last ending with them."""
+    first, whole = rows[0] // BLOCK_ROWS, rows[1] // BLOCK_ROWS
+    return BlockCheck(check.dtype, first, (*check.blocks[first:whole], *([tail] if tail is not None else [])))
+
+
 def _check_of(values: np.ndarray) -> BlockCheck:
     """The check of 1-D `values` (a 2-D array's in C order), whole."""
     return BlockCheck(type_name(values.dtype), 0, tuple(
@@ -336,7 +364,8 @@ def _check_of(values: np.ndarray) -> BlockCheck:
 
 class _Hdf5File:
     """One HDF5 file: a dataset per column, `/<table>/<column>`, and its
-    status codes at `/<table>/<column>.status`."""
+    status codes at `/<table>/<column>.status`. Each part of a table is an
+    extent of those datasets."""
 
     def __init__(self, final: str, options: Hdf5Options) -> None:
         h5py = _h5py()
@@ -350,6 +379,11 @@ class _Hdf5File:
             raise
         self.columns: dict[tuple[str, str, str], _Hdf5Column] = {}
         self.rows: dict[str, int] = {}
+        # For each table, its parts ended so far (x range, row count, and
+        # each dataset's extent and last block), and where its rows and
+        # datasets stood when its current part began.
+        self.ended: dict[str, list[tuple[Range | None, int, dict[tuple[str, str], tuple[tuple[int, int], Block | None]]]]] = {}
+        self.begun: dict[str, tuple[int, dict[tuple[str, str], int]]] = {}
 
     def _column(self, state: _TableState, kind: str, name: str) -> _Hdf5Column:
         key = (state.name, kind, name)
@@ -368,19 +402,47 @@ class _Hdf5File:
             self._column(state, "status", name).push(status[name], where)
         self.rows[state.name] = self.rows.get(state.name, 0) + len(next(iter(arrays.values())))
 
-    def parts(self, states: list[_TableState]) -> dict[str, tuple[Part, int]]:
-        """Each table's part (unplaced) and row count, its data written."""
+    def part_rows(self, state: _TableState) -> int:
+        """The rows of the table's current part."""
+        return self.rows.get(state.name, 0) - self.begun.get(state.name, (0, {}))[0]
+
+    def _current(self, state: _TableState) -> tuple[Range | None, int, dict[tuple[str, str], tuple[tuple[int, int], Block | None]]]:
+        """The table's current part: its x range, rows, and each dataset's extent and last block."""
+        begun = self.begun.get(state.name, (0, {}))[1]
+        extents = {}
+        for kind, names in (("arrays", state.written), ("status", state.status)):
+            for name in names:
+                column = self._column(state, kind, name)
+                extents[kind, name] = ((begun.get((kind, name), 0), column.length), column.tail())
+        return state.x_range, self.part_rows(state), extents
+
+    def end_part(self, state: _TableState) -> None:
+        """Ends the table's current part; the next begins where its datasets stand."""
+        self.ended.setdefault(state.name, []).append(self._current(state))
+        self.begun[state.name] = (self.rows.get(state.name, 0), {
+            (kind, name): column.length for (table, kind, name), column in self.columns.items() if table == state.name})
+
+    def parts(self, states: list[_TableState]) -> dict[str, list[tuple[Part, Range | None]]]:
+        """Each table's parts (unplaced), each with its x range, its data written."""
         out = {}
         path = Path(self.final)
         for state in states:
-            arrays, status = {}, {}
-            for kind, names, target in (("arrays", state.written, arrays), ("status", state.status, status)):
-                for name in names:
-                    column = self._column(state, kind, name)
-                    rows, check = column.finish(_empty_type(column.column))
-                    target[name] = Hdf5(path, f"/{state.name}/{column.name}", rows=rows, check=check)
-            count = self.rows.get(state.name, 0)
-            out[state.name] = (Part(arrays, status or None, row_count=count), count)
+            parts = self.ended.get(state.name, [])
+            current = self._current(state)
+            if current[1] or not parts:  # a last part begun but given no rows is no part
+                parts = [*parts, current]
+            checks = {(kind, name): column.finish(_empty_type(column.column))[1]
+                      for (table, kind, name), column in self.columns.items() if table == state.name}
+            made = []
+            for x_range, count, extents in parts:
+                arrays: dict[str, Hdf5] = {}
+                status: dict[str, Hdf5] = {}
+                for (kind, name), (rows, tail) in extents.items():
+                    column = self.columns[state.name, kind, name]
+                    (arrays if kind == "arrays" else status)[name] = Hdf5(
+                        path, f"/{state.name}/{column.name}", rows=rows, check=_within(checks[kind, name], rows, tail))
+                made.append((Part(arrays, status or None, row_count=count), x_range))
+            out[state.name] = made
         return out
 
     def write_image(self, name: str, values: np.ndarray, axes: Mapping[str, np.ndarray]) -> tuple[Array2D, dict]:
@@ -540,7 +602,7 @@ class _CsvFile:
         self.pending = [rest] if len(rest[0]) else []
         self.pending_rows = len(rest[0])
 
-    def parts(self, states: list[_TableState]) -> dict[str, tuple[Part, int]]:
+    def parts(self, states: list[_TableState]) -> dict[str, list[tuple[Part, Range | None]]]:
         if self.pending_rows:
             self._flush(self.pending_rows, self.final)
         check = CsvCheck(0, self.first_start, self.header, tuple(self.blocks))
@@ -553,7 +615,7 @@ class _CsvFile:
         state = self.state
         part = Part({name: column(name) for name in state.written},
                     {name: column(name + ".status") for name in state.status} or None, row_count=self.rows)
-        return {state.name: (part, self.rows)}
+        return {state.name: [(part, state.x_range)]}
 
     def finish(self, spec: RecordingSpec) -> None:
         """Renames the CSV into place, then writes its spec beside it: so a
@@ -786,6 +848,31 @@ class RecordingWriter:
                 raise SpecError("rows written without status get the first code meaning valid: these status codes "
                                 "have none")
         self._tables[name] = state
+
+    def part(self, table: str, *, x: Range | None = None) -> None:
+        """Ends `table`'s current part, which has rows, and begins its next:
+        its x the range `x`, or, left out, stored x written with its rows
+        (section 7.3). A plot breaks the line between two parts unless the
+        second runs straight on from the first. Parts are written to one
+        HDF5 file: a CSV writer or one with rollover raises."""
+        self._check_open()
+        try:
+            state = self._tables[table]
+        except KeyError:
+            raise ValueError(f"no table {table!r} is declared: out.table({table!r}, ...) first") from None
+        where = f"table {table!r}"
+        if self.format != "hdf5" or self.rollover is not None:
+            raise ValueError(f"{where}: parts are written to one HDF5 file, not with a CSV writer or rollover=")
+        if x is not None and not isinstance(x, Range):
+            raise TypeError(f"{where}: a part's x is an ss.Range, or left out for stored x, not {type(x).__name__}")
+        if state.table.x is None and x is not None:
+            raise ValueError(f"{where} has no x column, so a part has no x range")
+        if self._file is None or not self._file.part_rows(state):
+            raise ValueError(f"{where}: its current part has no rows; write them before beginning the next part")
+        if x is not None:
+            resolve_range(x, state.table.x_column, where)  # raises before the part is ended
+        self._file.end_part(state)
+        state.begin(x)
 
     # -- images (section 18.3)
 
@@ -1040,11 +1127,13 @@ class RecordingWriter:
             made = file.parts(states)
             tables = []
             for state in states:
-                part, _count = made[state.name]
-                if state.x_range is not None:  # this file's rows go on from the run's rows before it
-                    placed = replace(state.x_range, start_row=state.x_range.start_row + self._starts.get(state.name, 0))
-                    part = replace(part, arrays={state.table.x: placed, **part.arrays})
-                tables.append(replace(state.table, parts=[part]))
+                parts = []
+                for part, x_range in made[state.name]:
+                    if x_range is not None:  # a rolled file's rows go on from the run's rows before it
+                        placed = replace(x_range, start_row=x_range.start_row + self._starts.get(state.name, 0))
+                        part = replace(part, arrays={state.table.x: placed, **part.arrays})
+                    parts.append(part)
+                tables.append(replace(state.table, parts=parts))
             spec = self._signed(self._recording(tables))
             file.finish(spec)
         except BaseException:

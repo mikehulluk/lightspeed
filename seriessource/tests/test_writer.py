@@ -660,3 +660,81 @@ def test_a_range_in_json(tmp_path):
     (tmp_path / "bad.ssrec").write_text(json.dumps(doc))
     with pytest.raises(ss.SpecError, match="range"):
         ss.load(tmp_path / "bad.ssrec")
+
+
+# --- several parts of a table (out.part) --------------------------------------------------
+
+
+def test_parts_each_with_their_own_x(tmp_path):
+    """A range part, a stored part, then a range part again, over more than one block."""
+    first = np.arange(70_000.0)
+    stored = np.array(["2026-12-18T10:00:00", "2026-12-18T10:00:00.5", "2026-12-18T10:00:03"], dtype="datetime64[ns]")
+    with ss.RecordingWriter(tmp_path / "run.h5") as out:
+        out.table("t", x=ss.Range("2026-12-18T09:00:00Z", "1 ms"), columns=[ss.Column("v", "double")],
+                  status=["v"])
+        out.write("t", {"v": first})
+        out.part("t")
+        out.write("t", {"time": stored, "v": [1.0, 2.0, 3.0]}, status={"v": [0, 1, 0]})
+        out.part("t", x=ss.Range("2026-12-18T11:00:00Z", "1 s", start_row=5))
+        out.write("t", {"v": [7.0, 8.0]})
+    spec = out.spec
+    # Each part is an extent of the datasets, and its check is what a fresh check of that extent gives.
+    bare = replace(spec, tables=[replace(t, parts=[replace(p, row_count=None, arrays={
+        k: v if isinstance(v, ss.Range) else replace(v, check=None) for k, v in p.arrays.items()},
+        status={k: replace(v, check=None) for k, v in p.status.items()}) for p in t.parts]) for t in spec.tables])
+    assert bare.checked() == spec
+    spec.verify()
+    assert ss.load(tmp_path / "run.h5") == spec
+    parts = spec.tables[0].parts
+    assert [p.row_count for p in parts] == [70_000, 3, 2]
+    assert isinstance(parts[0].arrays["time"], ss.Range) and isinstance(parts[2].arrays["time"], ss.Range)
+    assert parts[1].arrays["time"].rows == (0, 3)
+    assert [p.arrays["v"].rows for p in parts] == [(0, 70_000), (70_000, 70_003), (70_003, 70_005)]
+    assert parts[1].arrays["v"].check.first_block == 1 and len(parts[0].arrays["v"].check.blocks) == 2
+    assert column(spec, "v").tolist() == [*first, 1.0, 2.0, 3.0, 7.0, 8.0]
+    times = column(spec, "time")
+    assert times[70_000:70_003].tolist() == stored.tolist()
+    assert times[-2:].tolist() == np.array(["2026-12-18T11:00:05", "2026-12-18T11:00:06"], dtype="datetime64[ns]").tolist()
+    with spec.open() as recording:
+        readers = list(recording.table("t").parts())
+        assert [p.joins_previous for p in readers] == [False, True, False]
+        assert readers[1].status["v"].read_range(0, 3).tolist() == [0, 1, 0]
+        assert readers[2].status["v"].read_range(0, 2).tolist() == [0, 0]
+
+
+def test_parts_are_refused_where_they_cannot_be_written(tmp_path):
+    with ss.RecordingWriter(tmp_path / "run.h5") as out:
+        out.table("t", x=ss.Range("0", "1"), columns=[ss.Column("v", "double")])
+        out.table("rows", columns=[ss.Column("w", "double")])
+        with pytest.raises(ValueError, match="no rows"):
+            out.part("t", x=ss.Range("10", "1"))
+        out.write("t", {"v": [1.0]})
+        out.write("rows", {"w": [1.0]})
+        with pytest.raises(ValueError, match="no x column"):
+            out.part("rows", x=ss.Range("0", "1"))
+        with pytest.raises(TypeError, match="ss.Range"):
+            out.part("t", x="time")
+        with pytest.raises(ss.SpecError):
+            out.part("t", x=ss.Range("2026-12-18T09:00:00Z", "1 s"))  # a moment for a column of numbers
+        out.part("rows")
+        out.write("rows", {"w": [2.0]})
+    assert [p.row_count for p in out.spec.tables[1].parts] == [1, 1]
+    assert out.spec.tables[0].parts[0].row_count == 1
+    for options in ({"path": tmp_path / "a.csv"}, {"path": tmp_path / "rolled", "rollover": ss.EveryRows(2)}):
+        writer = ss.RecordingWriter(options.pop("path"), **options)
+        writer.table("t", columns=[ss.Column("v", "double")])
+        writer.write("t", {"v": [1.0]})
+        with pytest.raises(ValueError, match="one HDF5 file"):
+            writer.part("t")
+        writer.close()
+
+
+def test_parts_that_overlap_leave_no_file(tmp_path):
+    out = ss.RecordingWriter(tmp_path / "run.h5")
+    out.table("t", x=ss.Range("0", "1"), columns=[ss.Column("v", "double")])
+    out.write("t", {"v": [1.0, 2.0]})
+    out.part("t", x=ss.Range("1", "1"))
+    out.write("t", {"v": [3.0]})
+    with pytest.raises(ss.SpecError, match="overlap|before"):
+        out.close()
+    assert list(tmp_path.iterdir()) == []

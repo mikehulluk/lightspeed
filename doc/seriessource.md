@@ -1341,6 +1341,16 @@ spec = out.spec                                             # checked; also stor
   `x_name` names one of `columns`, which then is the range's. A range named
   `"time"` while `columns` has a `"time"` raises `ValueError`, saying to give
   `x_name=`. `gap_over=` is the table's `gapOver`.
+- **Parts** (decided 2026-12-19, step 8, 16.14): `out.part(name, x=None)`
+  ends a table's current part, which must have rows, and begins its next:
+  its x the `ss.Range` `x`, or, left out, stored x written with its rows.
+  So a recording with pauses, or one whose blocks each have their own rate,
+  is one table of several parts in one file. Each part is an extent
+  (`rows`) of the table's datasets, its check the blocks that extent
+  overlaps, the last ending with it (6.1); a stored x column's dataset holds
+  the rows of its stored parts only. Parts are written to one HDF5 file:
+  with a CSV, or with rollover (each file its own part), `part()` raises. A
+  last part begun but given no rows is left out.
 - **Tables** (decided 2026-12-18, while building step 7): a CSV file holds one table, and so does every file of a
   rolled writer; a second `table()` raises. HDF5 without rollover may hold
   any number, declared at any time. Status columns are declared with the
@@ -2586,6 +2596,9 @@ Built on the branches `step8` of lightspeed and timeseries.basis.
   which gives `(pyramid, source, x_source)`, the first three fields of a
   `SeriesPiece` (`x_source` is now its third). A piece places a coordinate
   `c` at `x0 + c * dx` either way.
+- **The writer writes several parts of a table** into one HDF5 file
+  (`out.part`, 12.1), as timeseries.basis needs for a channel of several
+  segments; until now only rollover made parts, one per file.
 
 ## 17. Open questions
 
