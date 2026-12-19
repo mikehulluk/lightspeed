@@ -61,7 +61,7 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], stem: str) -> Re
         raise SpecError(f"bundle takes a RecordingSpec, not {type(spec).__name__}")
     if not isinstance(stem, str) or not stem or stem in (".", "..") or "/" in stem or "\\" in stem:
         raise SpecError(f"the stem is a file name without folders, such as \"trial-07\", not {stem!r}")
-    spec._require_checked("a bundle copies what its block checks cover")
+    spec.require_checked("a bundle copies what its block checks cover")
     spec.files()  # an ss.SELF not yet given its file raises
     folder = os.path.abspath(os.fspath(folder))
     document = os.path.join(folder, stem + EXTENSIONS["recording"])

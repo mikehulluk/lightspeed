@@ -918,10 +918,10 @@ class RecordingSpec:
         b"seriessource-signature-v1\\0" and `contentSha256`'s 32 bytes, so a
         signature over a spec is never one over anything else. Every array
         needs block checks and an extent, so the signature covers the data."""
-        self._require_checked("a signed spec has block checks on every array")
+        self.require_checked("a signed spec has block checks on every array")
         return hashlib.sha256(SIGNATURE_DOMAIN + bytes.fromhex(self.content_sha256())).digest()
 
-    def _require_checked(self, why: str) -> None:
+    def require_checked(self, why: str) -> None:
         """Every array has block checks (and an extent), or SpecError."""
         for where, array in self._every_array():
             if array.check is None or not array._has_extent():
@@ -995,7 +995,7 @@ class RecordingSpec:
         and its axes' stored coordinates."""
         from .reading import Recording
 
-        self._require_checked("verify() reads block checks")
+        self.require_checked("verify() reads block checks")
         with Recording(self) as recording:
             # Every part's count, and range parts checked not to overlap.
             parts = [(table, [(p.number, p.row_count) for p in table.parts()]) for table in recording.tables]

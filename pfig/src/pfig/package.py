@@ -183,7 +183,7 @@ def _read(package_path: Path, root: Path, *, confine: bool | str,
             spec = ss.load(root / relative, confine=confine)
             if not isinstance(spec, ss.RecordingSpec):
                 raise PackageError(f"datasets[{index}]", f"{where} holds a {type(spec).__name__}, not a recording")
-            spec._require_checked("a package's recordings have block checks on every array")
+            spec.require_checked("a package's recordings have block checks on every array")
             files = spec.files()
         except ss.Error as error:
             raise PackageError(f"datasets[{index}]", f"{where}: {error}") from error
@@ -247,7 +247,7 @@ def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Ma
     held = [recordings[dataset.id] for dataset in package.datasets if isinstance(dataset, m.HeldDataset)]
     for spec in held:
         try:
-            spec._require_checked("a package's recordings have block checks on every array")
+            spec.require_checked("a package's recordings have block checks on every array")
         except ss.Error as error:
             raise PackageError("", f"{target}: dataset {spec.id!r}: {error}") from error
     with _replacing(target, folder=kind == "folder", overwrite=overwrite) as staged:
