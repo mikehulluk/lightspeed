@@ -1,5 +1,5 @@
-"""`ss.bundle`: a recording's files copied into one folder beside its
-`.ssrec` (doc/seriessource.md, section 15.2).
+"""`ss.bundle`: a recording's files copied into one folder, and the
+`.ssrec` naming the copies (doc/seriessource.md, section 15.2).
 
 Each file is copied up to its extent's end, so the copy holds exactly the
 blocks the spec checks, and the copies are verified against those checks
@@ -20,16 +20,17 @@ from .arrays import Hdf5, Raw, _h5py, _os_error, npy_header
 from .arrays2d import Array2D
 from .csvarrays import Csv
 from .errors import Error, NotDownloaded, SourceChangedError, SpecError
-from .files import EXTENSIONS, Path, Url, create_temporary
+from .files import Path, Url, create_temporary, require_extension
 from .hashing import BLOCK_ROWS
 from .recordings import RecordingSpec
 
 _CHUNK = 16 << 20
 
 
-def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], stem: str) -> RecordingSpec:
+def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | os.PathLike[str]) -> RecordingSpec:
     """Copies every file `spec` reads into `folder` (made if need be) and
-    writes `<folder>/<stem>.ssrec` naming the copies by relative paths;
+    writes the `.ssrec` `document` naming the copies by paths relative to
+    its own folder (`folder / "trial-07.ssrec"` puts it beside them);
     returns that spec, which reads the copies.
 
     - Every array needs block checks and an extent (`spec.checked()`), or
@@ -51,20 +52,20 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], stem: str) -> Re
       a path.
     - A copy is named as its source (a `url` by the last part of its path);
       two sources of one name are told apart as `name-2.ext`, `name-3.ext`.
-    - A file already in `folder` under a name the bundle would write raises
-      (`ss.Error`), before anything is copied: nothing is overwritten.
+    - A file already in `folder` under a name the bundle would write, or at
+      `document`, raises (`ss.Error`), before anything is copied: nothing is
+      overwritten.
     - Every file is written under a temporary name and renamed once all are
       written and verified, the `.ssrec` last; on any error, every file the
       bundle wrote is removed.
     """
     if not isinstance(spec, RecordingSpec):
         raise SpecError(f"bundle takes a RecordingSpec, not {type(spec).__name__}")
-    if not isinstance(stem, str) or not stem or stem in (".", "..") or "/" in stem or "\\" in stem:
-        raise SpecError(f"the stem is a file name without folders, such as \"trial-07\", not {stem!r}")
+    document = os.path.abspath(os.fspath(document))
+    require_extension(document, "recording", "a bundle's document")
     spec.require_checked("a bundle copies what its block checks cover")
     spec.files()  # an ss.SELF not yet given its file raises
     folder = os.path.abspath(os.fspath(folder))
-    document = os.path.join(folder, stem + EXTENSIONS["recording"])
 
     readers: dict[Any, list[Any]] = {}
     for _, array in spec._every_array():
@@ -73,7 +74,7 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], stem: str) -> Re
         kinds = sorted({array.kind for array in arrays})
         if len(kinds) > 1:
             raise SpecError(f"{file} is read as {' and as '.join(kinds)}: a bundle copies a file read one way")
-    used = {os.path.basename(document).lower()}
+    used = {os.path.basename(document).lower()} if os.path.dirname(document) == folder else set()
     finals: dict[Any, str] = {}
     for file in readers:
         finals[file] = os.path.join(folder, _unique(_name_of(file), used))

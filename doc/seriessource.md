@@ -1943,8 +1943,10 @@ Decided 2026-12-18, after the cross-project review.
   refused with "rebuild".
 - **Growing data.** Bundling copies a file a spec names only up to its
   extent's end, so the copy holds exactly the blocks the spec checks.
-- **`ss.bundle(spec, folder, stem)`** (decided in the re-review, 16.10)
-  does it, and writes `<folder>/<stem>.ssrec` with relative paths,
+- **`ss.bundle(spec, folder, document)`** (decided in the re-review, 16.10;
+  `document` in place of a stem on 2026-12-19) does it, copying into
+  `folder` and writing the `.ssrec` `document` with paths relative to its
+  own folder,
   returning the spec that reads the copies (as `ss.load` of it would). Each
   file a checked spec reads is copied once, however many arrays read it,
   from its start to the furthest extent's end of those arrays: a CSV or raw
@@ -2423,7 +2425,7 @@ be wrong"; as simple as possible; no backward compatibility).
 - every error reading an array carries its spec as `error.array`;
 - `Table.array_identity(part, kind, name)`;
 - `spec.files()` and `spec.relocated({old: new})`;
-- `ss.bundle(spec, folder, stem)`;
+- `ss.bundle(spec, folder, document)`;
 - `PartReader.index_values(start, stop)`;
 - index fields take datetimes, `datetime64`s, timedeltas, dates, floats and
   fractions, written as the same text (a naive `datetime` raises);

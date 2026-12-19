@@ -112,7 +112,7 @@ def test_a_folder_may_hold_its_own_files(tmp_path, readings):
     """A folder may also hold the files its recordings name, inside it."""
     path = pfig.write(tmp_path / "fig.pfigf", figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
     (path / "datasets" / "readings.ssrec").unlink()
-    ss.bundle(readings, path / "datasets", "readings")
+    ss.bundle(readings, path / "datasets", path / "datasets" / "readings.ssrec")
     pfig.open(path).close()
 
 
@@ -121,7 +121,7 @@ def test_a_folder_replaced_cannot_hold_the_files_its_recordings_read(tmp_path, r
     path = tmp_path / "fig.pfigf"
     pfig.write(path, value, {"readings": readings}, preview_png=PREVIEW)
     (path / "datasets" / "readings.ssrec").unlink()
-    inside = ss.bundle(readings, path / "datasets", "readings")
+    inside = ss.bundle(readings, path / "datasets", path / "datasets" / "readings.ssrec")
     with pytest.raises(pfig.PackageError, match="inside the package it would replace"):
         pfig.write(path, value, {"readings": inside}, preview_png=PREVIEW, overwrite=True)
     pfig.open(path).close()                                             # as it was
@@ -283,7 +283,7 @@ def _ssrec(members: dict, change) -> None:
 
 def test_a_held_recording_is_the_one_listed(written):
     path = rezip(written[0], lambda m: _ssrec(m, lambda v: v.update(id="renamed")))
-    with pytest.raises(pfig.PackageError, match="is recording 'renamed', not 'readings'"):
+    with pytest.raises(pfig.DataError, match="the recording given for 'readings' is 'renamed'"):
         pfig.open(path)
 
 
@@ -293,7 +293,7 @@ def test_a_held_recording_has_the_data_listed(written):
         table["columns"].append({"name": "c2", "dtype": "double"})
         table["parts"][0]["arrays"]["c2"] = table["parts"][0]["arrays"]["c"]
     path = rezip(written[0], lambda m: _ssrec(m, drop_a_column))
-    with pytest.raises(pfig.PackageError, match="dataSha256 differs"):
+    with pytest.raises(pfig.DataError, match="is not the data the figure was drawn from"):
         pfig.open(path)
 
 

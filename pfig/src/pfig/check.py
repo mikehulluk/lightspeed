@@ -43,8 +43,12 @@ def check_held(package: m.FigurePackage, held: Mapping[str, ss.RecordingSpec]) -
     _check(package, held, partial=True)
 
 
-def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec], *, partial: bool) -> None:
-    rules.validate(package)
+def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec], *, partial: bool,
+           validated: bool = False) -> None:
+    """`check` (`partial`: `check_held`); `validated` when `package` has
+    just been checked against the format (by `loads` or `dumps`)."""
+    if not validated:
+        rules.validate(package)
     found: dict[str, ss.RecordingSpec] = {}
     for index, dataset in enumerate(package.datasets):
         spec = recordings.get(dataset.id)

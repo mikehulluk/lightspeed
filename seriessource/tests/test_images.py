@@ -315,7 +315,7 @@ def test_bundle_copies_images_whole(files, tmp_path):
         ss.Image("frame", ss.Array2D.raw(files / "frame.bin", "<u2", (2, 3), offset=4), dtype="natural"),
         ss.Image("photo", ss.Array2D.image(files / "photo.png"), dtype="natural"),
     ]).checked()
-    bundled = ss.bundle(spec, tmp_path / "bundle", "b")
+    bundled = ss.bundle(spec, tmp_path / "bundle", tmp_path / "bundle" / "b.ssrec")
     assert bundled.identity() == spec.identity()
     with h5py.File(tmp_path / "bundle" / "maps.h5") as f:
         assert sorted(f) == ["edges", "power"]
@@ -324,7 +324,7 @@ def test_bundle_copies_images_whole(files, tmp_path):
         assert recording.images["photo"].read().tolist() == np.arange(12).reshape(3, 4).tolist()
         np.testing.assert_array_equal(recording.images["power"].column_axis.edges(), np.arange(7.0))
     with pytest.raises(ss.SpecError, match="a bundle copies what its block checks cover: image 'map', values"):
-        ss.bundle(_spec(files, _full(files)), tmp_path / "other", "b")
+        ss.bundle(_spec(files, _full(files)), tmp_path / "other", tmp_path / "other" / "b.ssrec")
 
 
 def test_a_templates_file_holding_images_is_refused(tmp_path):

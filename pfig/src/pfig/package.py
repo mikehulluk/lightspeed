@@ -36,7 +36,7 @@ from typing import Any, Iterator, Mapping
 import seriessource as ss
 
 from . import model as m
-from .check import check, check_held
+from .check import _check
 from .codec import dumps, loads
 from .errors import DataError, FormatError, PackageError
 
@@ -187,11 +187,6 @@ def _read(package_path: Path, root: Path, *, confine: bool | str,
             files = spec.files()
         except ss.Error as error:
             raise PackageError(f"datasets[{index}]", f"{where}: {error}") from error
-        if spec.id != dataset.id:
-            raise PackageError(f"datasets[{index}]", f"{where} is recording {spec.id!r}, not {dataset.id!r}")
-        if spec.identity() != dataset.data_sha256:
-            raise PackageError(f"datasets[{index}].dataSha256", f"{where} is not the data the document lists "
-                                                                "(its dataSha256 differs)")
         held[dataset.id] = spec
         allowed.add(relative)
         for file in files:
@@ -203,7 +198,7 @@ def _read(package_path: Path, root: Path, *, confine: bool | str,
             raise PackageError("", f"{package_path}: {entry!r} is not an entry of a figure package (spec.json, "
                                    f"preview.png, each held dataset's .ssrec and the files it names)")
     try:
-        check_held(package, held)
+        _check(package, held, partial=True, validated=True)  # each held recording's id and dataSha256 too
     except (DataError, FormatError) as error:
         raise type(error)(error.path, f"{error.text} (in {package_path})") from None
     return OpenedPackage(package_path, package, held, preview_png, scratch)
@@ -243,13 +238,11 @@ def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Ma
         if given not in listed:
             raise PackageError("", f"{target}: recording {given!r} is given, and the package lists no dataset of "
                                    "that id")
-    check(package, recordings)
+    _check(package, recordings, partial=False, validated=True)  # dumps checked the format
     held = [recordings[dataset.id] for dataset in package.datasets if isinstance(dataset, m.HeldDataset)]
     for spec in held:
-        try:
-            spec.require_checked("a package's recordings have block checks on every array")
-        except ss.Error as error:
-            raise PackageError("", f"{target}: dataset {spec.id!r}: {error}") from error
+        if kind == "folder" or not spec.files():  # ss.bundle requires it of the rest
+            _require_checked(spec, target)
     with _replacing(target, folder=kind == "folder", overwrite=overwrite) as staged:
         if kind == "folder":
             _write_folder(staged, target, document, preview_png, held)
@@ -260,6 +253,13 @@ def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Ma
                     members.update(_bundled(spec, Path(scratch), target))
                 _write_zip(staged, members)
     return target
+
+
+def _require_checked(spec: ss.RecordingSpec, target: Path) -> None:
+    try:
+        spec.require_checked("a package's recordings have block checks on every array")
+    except ss.Error as error:
+        raise PackageError("", f"{target}: dataset {spec.id!r}: {error}") from error
 
 
 def _write_folder(staged: Path, target: Path, document: bytes, preview_png: bytes,
@@ -288,13 +288,10 @@ def _bundled(spec: ss.RecordingSpec, scratch: Path, target: Path) -> dict[str, P
     if not spec.files():
         spec.save(document)
     else:
-        folder = datasets / spec.id
         try:
-            bundled = ss.bundle(spec, folder, spec.id)
+            ss.bundle(spec, datasets / spec.id, document)
         except ss.Error as error:
             raise PackageError("", f"{target}: dataset {spec.id!r}: {error}") from error
-        os.unlink(folder / f"{spec.id}.ssrec")
-        bundled.save(document)
     found: dict[str, Path | bytes] = {}
     for item in sorted(datasets.rglob("*")):
         relative = item.relative_to(scratch).as_posix()
