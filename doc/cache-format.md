@@ -1,7 +1,7 @@
 # The lightspeed cache format
 
 This is lightspeed's pyramid cache: what a cache directory holds, so that
-several processes can read, extend and share one while they run. It describes **schema version 6**, what the Python package
+several processes can read, extend and share one while they run. It describes **schema version 7**, what the Python package
 writes as of `lightspeed-series` 0.1.0.
 
 Anything here that the code does differently is a bug in one or the other;
@@ -89,7 +89,7 @@ lower-case hex digits, and `.h5`.
 
 | Attribute | HDF5 type | Value |
 |---|---|---|
-| `schema_version` | 64-bit signed integer | `6` |
+| `schema_version` | 64-bit signed integer | `7` |
 | `key` | variable-length string | the key; must equal the file name's stem |
 | `source_length` | 64-bit signed integer | `N`, the number of samples |
 | `chunk_size` | 64-bit signed integer | samples per level-0 bucket; a power of two |
@@ -199,13 +199,13 @@ canonical JSON, doc/seriessource.md) of this object:
 
 ```json
 {
-  "lightspeedCache": 6,
+  "lightspeedCache": 7,
   "chunkSize": 512,
   "y": "<identity of the y array, read as the column's type>",
   "x": "<identity of the x column's array in the part, read as its type> | null",
   "xFrom": {"from": "values | ns | calendar", ...} | null,
   "status": "<identity of the status array, read as integer> | null",
-  "statusMap": "<the status map's fingerprint (section 5.2)> | null"
+  "statusMap": [[code, number], ...] (the status map, section 5.2) | null
 }
 ```
 
@@ -268,15 +268,9 @@ are not part of it. No code may be declared twice, and at most 30 may be
 `absent`.
 
 Each code gets a number: `-1` for valid, `-2` for skip, and its bit for
-absent (2 for the first absent code declared, and so on). The
-**fingerprint** names the whole map:
-
-1. Sort the codes in ascending numeric order.
-2. Write each as `<code>:<number>` in decimal (`0:-1`, `2:2`, `-5:-2`) and
-   join them with `,`.
-3. SHA-256 of that ASCII text; the first 16 lower-case hex digits.
-
-So the map `[(0, valid), (1, skip), (2, absent)]` is `0:-1,1:-2,2:2`.
+absent (2 for the first absent code declared, and so on). The key holds
+the map as a list of `[code, number]` pairs in ascending order of code: the
+map `[(0, valid), (1, skip), (2, absent)]` is `[[0, -1], [1, -2], [2, 2]]`.
 
 ## 6. Locks
 
@@ -322,7 +316,7 @@ one open while another process writes a new cache for the same source.
 
 ## 8. Open issues
 
-Things in schema version 6 that work for Python alone and get in the way of a
+Things in schema version 7 that work for Python alone and get in the way of a
 second implementation. Each is a candidate for a later schema version. (Schema 3's
 issues of the content hash - chunk size, block size and element type not in
 it - went with it: the key holds all three.)

@@ -19,7 +19,6 @@ declared missing codes take the bits from 2, in the order they are declared.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,10 +65,9 @@ class _StatusMap:
         positions = np.searchsorted(np.asarray(self.codes, dtype=np.int64), np.asarray(status, dtype=np.int64))
         return np.asarray(self.kinds, dtype=np.int8)[positions]
 
-    def fingerprint(self) -> str:
-        """Stable text naming this mapping, for cache identity."""
-        text = ",".join(f"{code}:{kind}" for code, kind in zip(self.codes, self.kinds))
-        return hashlib.sha256(text.encode("ascii")).hexdigest()[:16]
+    def to_json(self) -> list[list[int]]:
+        """The mapping as a cache key holds it: [[code, kind], ...], by code."""
+        return [[code, kind] for code, kind in zip(self.codes, self.kinds)]
 
 
 def sample_kinds(y: np.ndarray, status: np.ndarray | None, status_map: _StatusMap | None) -> np.ndarray:

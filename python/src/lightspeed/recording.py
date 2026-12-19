@@ -89,7 +89,7 @@ def _key(table: ss.Table, number: int, column: str, status_map: _StatusMap | Non
         "x": table.array_identity(number, "arrays", table.x) if x_from is not None else None,
         "xFrom": x_from,
         "status": table.array_identity(number, "status", column) if status is not None else None,
-        "statusMap": status_map.fingerprint() if status is not None else None,
+        "statusMap": status_map.to_json() if status is not None else None,
     }
     return ss.digest(obj)[:32], obj
 

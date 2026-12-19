@@ -50,7 +50,7 @@ def test_the_file_is_named_by_its_key_and_has_no_memo(tmp_path: Path, view_of) -
     assert pyramid.path == tmp_path / "cache" / f"{key}.h5" and len(key) == 32
     assert sorted(p.name for p in (tmp_path / "cache").iterdir() if p.is_file()) == [f"{key}.h5"]
     with h5py.File(pyramid.path, "r") as file:
-        assert file.attrs["schema_version"] == SCHEMA_VERSION == 6 and file.attrs["key"] == key
+        assert file.attrs["schema_version"] == SCHEMA_VERSION == 7 and file.attrs["key"] == key
         assert file.attrs["source_path_hint"].endswith("y.npy")
 
 
@@ -69,11 +69,11 @@ def test_a_corrupt_or_old_file_is_built_again(tmp_path: Path, view_of) -> None:
         file["/buckets"] = buckets
     assert open_pyramid(tmp_path / "cache", key) is None
     with h5py.File(path, "a") as file:
-        file.attrs["schema_version"] = 5
+        file.attrs["schema_version"] = 6
     assert open_pyramid(tmp_path / "cache", key) is None
     view_of(spec, chunk_size=8)
     with h5py.File(path, "r") as file:
-        assert file.attrs["schema_version"] == 6
+        assert file.attrs["schema_version"] == 7
     path.write_bytes(b"not an HDF5 file at all")
     assert open_pyramid(tmp_path / "cache", key) is None
     path.write_bytes(b"")

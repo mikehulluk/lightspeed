@@ -13,7 +13,9 @@ MIN_LEVEL_BUCKETS: int = 8
 # 5: the key's `xFrom` holds only what shapes the stored coordinates.
 # 6: the key follows the table's x column: a part whose x is a range of
 #    moments or numbers stores no x, and its start and step are not in the key.
-SCHEMA_VERSION: int = 6
+# 7: the key's statusMap is the map itself, [[code, number], ...], not a
+#    fingerprint of it.
+SCHEMA_VERSION: int = 7
 # Rows read at a time while a pyramid is built.
 STREAM_BLOCK: int = 1 << 20
 MINMAX_DTYPE = np.float64

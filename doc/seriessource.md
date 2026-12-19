@@ -1586,9 +1586,9 @@ view's range may come in either order.
 
 **Cache key; no memo.** A spec series' pyramid file is `<key>.h5`: `key` is
 the first 32 hex digits of SHA-256 over the canonical JSON of
-`{"lightspeedCache": 6, "chunkSize": 512, "y": <identity>, "x": <identity
+`{"lightspeedCache": 7, "chunkSize": 512, "y": <identity>, "x": <identity
 or null>, "xFrom": <what shapes the stored coordinates, or null>, "status":
-<identity or null>, "statusMap": <the map's fingerprint or null>}`
+<identity or null>, "statusMap": <the map as [[code, number], ...], or null>}`
 (cache-format.md, section 4). Each identity is `Table.array_identity`,
 computed without opening the file. `x` and `xFrom` are null when the part
 stores no coordinates (no x, or a range of moments or numbers), so a range's
@@ -1603,7 +1603,7 @@ the file. No memo is read or written for spec series: the memo existed
 because a content hash meant reading the file, and an identity does not.
 Building, or opening a reader for raw samples, checks the reader's
 `identity()` equals the key's, or `SourceChangedError`. The build lock is
-`locks/build-<key[:16]>.lock`. Cache files are schema 6: an attribute `key`,
+`locks/build-<key[:16]>.lock`. Cache files are schema 7: an attribute `key`,
 equal to the file's stem, and every level's buckets in one compound
 dataset (`/buckets`, and `/x` for irregular series; `level_starts` says
 where each level begins), so a pyramid opens in one read or two. The chunk
@@ -1625,7 +1625,7 @@ files) is raised.
 
 **Status.** A private status map over the spec's codes in listed order
 (seriessource checks the codes, and each code read, so lightspeed does not
-again); the map's fingerprint is in the key, since two specs listing the same codes
+again); the map is in the key, since two specs listing the same codes
 in another order share `dataSha256` but not mask bits. Each absent code's
 style defaults to `MissingStyle(label=c.label, marker=c.marker or "cross",
 color=c.color or MISSING_MARK_COLOR)`; a caller's `missing_styles` overrides
