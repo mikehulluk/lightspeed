@@ -1,11 +1,12 @@
-"""Where a seriessource index puts each row on the x axis (doc/seriessource.md, section 13.2).
+"""Where a seriessource table's x column puts each row on the x axis
+(doc/seriessource.md, section 13.2).
 
-A part's rows have **coordinates**, what its pyramid is built over: none for
-a regular index (row `i` is at `i`), the index column's values (date-times
-as int64 nanoseconds), or for a calendar the day (since 1970) its
-`renderAnchor` names. The axis places a coordinate `c` at `x0 + c * dx`,
-and a calendar with a `timeZone` at the UTC moment that day begins there.
-`axis_x` does both, as plots place rows.
+A part's rows have **coordinates**, what its pyramid is built over: none
+when its x is a range of moments or numbers, or there is no x (row `i` is
+at `i`); the stored x values (date-times as int64 nanoseconds); or for a
+calendar the day (since 1970) its `renderAnchor` names. The axis places a
+coordinate `c` at `x0 + c * dx`, and a calendar with a `timeZone` at the
+UTC moment that day begins there. `axis_x` does both, as plots place rows.
 """
 
 from __future__ import annotations
@@ -17,112 +18,113 @@ from typing import Any
 
 import numpy as np
 import seriessource as ss
-from seriessource.timeindex import SECONDS, parse_calendar_step, parse_duration, parse_period, parse_start
+from seriessource.ranges import SECONDS, parse_period
 
 _EPOCH = datetime.datetime(1970, 1, 1)
 _EPOCH_ORDINAL = _EPOCH.toordinal()
 _MONTHS = {"month": 1, "quarter": 3, "year": 12}
+_CALENDARS = ("date", "calendarPeriod")
+_DAY = Fraction(86400)
 
 
-def axis_kind(index: Any) -> str:
-    """The kind of x axis a seriessource index draws on: `utc` (days since
-    1970, UTC, as matplotlib's dates), `elapsed <unit>` (numbers in the
-    start's unit), `dates` (days, no time zone) or `number`. Two series
-    share an axis only if their kinds are equal."""
-    if isinstance(index, ss.RegularTime) or (isinstance(index, ss.IrregularTime) and index.unit is not None):
-        unit = _clock_or_unit(index)
-        return "utc" if unit is None else f"elapsed {unit}"
-    if isinstance(index, ss.IrregularTime):
+def axis_kind(table: ss.Table) -> str:
+    """The kind of x axis a table draws on, from its x column: `utc` (days
+    since 1970, UTC, as matplotlib's dates) for datetimes and for calendar
+    periods with a time zone, `dates` (days, no time zone) for calendar
+    periods without one, `elapsed <unit>` for numbers in a time unit, and
+    `number` for other numbers and for a table with no x (row numbers). Two
+    series share an axis only if their kinds are equal."""
+    column = table.x_column
+    if column is None:
+        return "number"
+    if column.dtype == "datetime":
         return "utc"
-    if isinstance(index, (ss.RegularCalendar, ss.IrregularCalendar)):
-        return "utc" if index.time_zone is not None else "dates"
-    return "number"
+    if column.dtype in _CALENDARS:
+        return "utc" if column.time_zone is not None else "dates"
+    return f"elapsed {column.unit}" if column.unit in SECONDS else "number"
 
 
-def axis_x(index: Any, part_index: ss.PartIndex, count: int, column: np.ndarray | None = None) -> np.ndarray:
-    """The x of a part's `count` rows, as float64, exactly where plots put
-    them: `part_index` is the `PartReader`'s `index`, and `column` the
-    index column's values for an index with a column (for `irregularArray`
-    they are the x)."""
-    if (column is None) != (index.column is None):
-        raise ValueError(f"a {index.kind} index takes {'its column' if index.column else 'no column'}")
-    if column is not None and len(column) != count:
-        raise ValueError(f"{count} rows were given {len(column)} index values")
-    x0, dx, zone = placement(index, part_index)
-    if index.column is None and not isinstance(index, ss.RegularCalendar):
-        coordinates = np.arange(count, dtype=np.float64)
-    else:
-        coordinates = stored_x(index, part_index, 0, count, column)
-    return place(coordinates, x0, dx, zone)
+def axis_x(part: ss.PartReader, start: int = 0, stop: int | None = None) -> np.ndarray:
+    """The x of a part's rows `start` to `stop` (default its last), as
+    float64, exactly where plots put them."""
+    stop = part.row_count if stop is None else stop
+    x0, dx, zone = placement(part)
+    if stored_dtype(part) is None:  # placed by row
+        return place(np.arange(start, stop, dtype=np.float64), x0, dx, zone)
+    return place(stored_x(part.table, part.x, start, stop), x0, dx, zone)
 
 
 # --- the pyramid's coordinates ------------------------------------------------------
 
 
-def x_from(index: Any) -> dict[str, Any] | None:
-    """What shapes the coordinates a pyramid stores, for its key: None for a
-    regular index (it stores none)."""
-    if isinstance(index, ss.IrregularTime):
-        return {"from": "ns" if index.unit is None else "values"}
-    if isinstance(index, ss.IrregularArray):
-        return {"from": "values"}
-    if isinstance(index, (ss.RegularCalendar, ss.IrregularCalendar)):
-        anchor = index.render_anchor or "periodStart"
+def x_from(table: ss.Table, number: int) -> dict[str, Any] | None:
+    """What shapes the coordinates a part's pyramid stores, for its key: None
+    when it stores none (no x, or a range of moments or numbers)."""
+    column = table.x_column
+    if column is None:
+        return None
+    is_range = isinstance(table.parts[number].arrays[table.x], ss.Range)
+    if column.dtype in _CALENDARS:
+        anchor = column.render_anchor or "periodStart"
         obj: dict[str, Any] = {"from": "calendar", "renderAnchor": anchor}
-        if isinstance(index, ss.RegularCalendar):
-            obj["step"] = parse_calendar_step(index.step, "step")[0]
-        elif anchor != "periodStart" and index.unit is not None:
-            obj["unit"] = index.unit  # the period each date starts, so where it ends
+        if column.dtype == "date" and anchor != "periodStart" and not is_range:
+            obj["unit"] = column.unit or "day"  # the period each date starts, so where it ends
         return obj
-    return None
+    if is_range:
+        return None
+    return {"from": "ns" if column.dtype == "datetime" else "values"}
 
 
-def stored_dtype(index: Any, column_dtype: np.dtype | None) -> np.dtype | None:
-    """The type a pyramid's coordinates are stored as; None for none."""
-    if isinstance(index, (ss.RegularCalendar, ss.IrregularCalendar)) or (
-            isinstance(index, ss.IrregularTime) and index.unit is None):
+def stored_dtype(part: ss.PartReader) -> np.dtype | None:
+    """The type a part's pyramid stores its coordinates as; None for none."""
+    column = part.table.x_column
+    if column is None:
+        return None
+    if column.dtype in _CALENDARS or column.dtype == "datetime":
+        if isinstance(part.x, ss.RangeSource) and column.dtype == "datetime":
+            return None
         return np.dtype(np.int64)
-    return None if index.column is None else np.dtype(column_dtype)
+    return None if isinstance(part.x, ss.RangeSource) else np.dtype(part.x.dtype)
 
 
-def stored_x(index: Any, part_index: ss.PartIndex, start: int, stop: int, column: np.ndarray | None) -> np.ndarray:
-    """The coordinates of rows `start` to `stop`; `column` is the index
-    column's values of those rows."""
-    if isinstance(index, ss.RegularCalendar):
-        first = parse_period(part_index.first, "a period")
-        ordinals = first.ordinal + np.arange(start, stop, dtype=np.int64) * part_index.step
-        return _anchored(*_period_days(first.kind, ordinals), index.render_anchor)
-    if isinstance(index, ss.IrregularCalendar):
-        if index.unit is None:  # calendarPeriod text
-            kind, ordinals = _parse_periods(column)
-            return _anchored(*_period_days(kind, ordinals), index.render_anchor)
-        days = np.asarray(column).astype("datetime64[D]").view(np.int64)
-        return _anchored(days, _after(days, index.unit), index.render_anchor)
-    if isinstance(index, ss.IrregularTime) and index.unit is None:
-        return np.asarray(column).astype("datetime64[ns]").view(np.int64)
-    return np.asarray(column)
+def stored_x(table: ss.Table, x: Any, start: int, stop: int) -> np.ndarray:
+    """The coordinates of rows `start` to `stop` of a part whose x source
+    (its `PartReader.x`) is `x`."""
+    column = table.x_column
+    anchor = column.render_anchor
+    if isinstance(x, ss.RangeSource):  # a calendar range: periods, worked out
+        first = parse_period(x.start, "a period")
+        ordinals = first.ordinal + np.arange(start, stop, dtype=np.int64) * x.step
+        return _anchored(*_period_days(first.kind, ordinals), anchor)
+    values = x.read_range(start, stop)
+    if column.dtype == "calendarPeriod":
+        kind, ordinals = _parse_periods(values)
+        return _anchored(*_period_days(kind, ordinals), anchor)
+    if column.dtype == "date":
+        days = np.asarray(values).astype("datetime64[D]").view(np.int64)
+        return _anchored(days, _after(days, column.unit or "day"), anchor)
+    if column.dtype == "datetime":
+        return np.asarray(values).astype("datetime64[ns]").view(np.int64)
+    return np.asarray(values)
 
 
 # --- placing coordinates ------------------------------------------------------------
 
 
-def placement(index: Any, part_index: ss.PartIndex) -> tuple[float, float, str | None]:
-    """(x0, dx, zone) placing a part's coordinates on its axis."""
-    if isinstance(index, ss.RegularTime):
-        scale = _seconds_per_unit(index)
-        return float(part_index.first / scale), float(part_index.step / scale), None
-    if isinstance(index, ss.IrregularTime):
-        if index.unit is None:  # int64 nanoseconds since 1970
-            return 0.0, 1 / 86_400e9, None
-        scale = _seconds_per_unit(index)
-        return float(part_index.start / scale), float(SECONDS[index.unit] / scale), None
-    if isinstance(index, (ss.RegularInt, ss.RegularFloat)):
-        return float(part_index.first), float(part_index.step), None
-    if isinstance(index, ss.NoIndex):
-        return float(part_index.first), 1.0, None
-    if isinstance(index, (ss.RegularCalendar, ss.IrregularCalendar)):
-        return 0.0, 1.0, index.time_zone
-    return 0.0, 1.0, None  # irregularArray: the values
+def placement(part: ss.PartReader) -> tuple[float, float, str | None]:
+    """(x0, dx, zone) placing a part's coordinates (or, storing none, its
+    rows) on its axis: each part exactly at its own range's start and step."""
+    column, x = part.table.x_column, part.x
+    if column is None:
+        return float(part.positions[0]), 1.0, None
+    if column.dtype in _CALENDARS:
+        return 0.0, 1.0, column.time_zone
+    if isinstance(x, ss.RangeSource):
+        scale = _DAY if column.dtype == "datetime" else 1
+        return float(x.start / scale), float(x.step / scale), None
+    if column.dtype == "datetime":  # int64 nanoseconds since 1970
+        return 0.0, 1 / 86_400e9, None
+    return 0.0, 1.0, None
 
 
 def place(coordinates: np.ndarray, x0: float, dx: float, zone: str | None) -> np.ndarray:
@@ -130,24 +132,13 @@ def place(coordinates: np.ndarray, x0: float, dx: float, zone: str | None) -> np
     return local_days_to_utc(x, zone) if zone is not None else x
 
 
-def gap_over(index: Any) -> float | None:
-    """An irregularTime index's `gapOver` in its axis' units; else None."""
-    if not isinstance(index, ss.IrregularTime) or index.gap_over is None:
+def gap_over(table: ss.Table) -> float | None:
+    """A table's `gapOver` in its axis' units (days for datetimes and
+    calendars); else None."""
+    gap = table.gap()
+    if gap is None:
         return None
-    scale = Fraction(86400) if index.unit is None else _seconds_per_unit(index)
-    return float(parse_duration(index.gap_over, "gapOver") / scale)
-
-
-def _clock_or_unit(index: Any) -> str | None:
-    """None for a moment start; the unit of an elapsed one ("0 us" is "us")."""
-    start = index.start or "0 s"
-    return None if parse_start(start, "start").clock else start.split(" ")[1]
-
-
-def _seconds_per_unit(index: Any) -> Fraction:
-    """Seconds in one unit of a time index's axis: a day on a clock."""
-    unit = _clock_or_unit(index)
-    return Fraction(86400) if unit is None else SECONDS[unit]
+    return float(gap / _DAY) if table.x_column.dtype == "datetime" else float(gap)
 
 
 # --- calendars, vectorised ----------------------------------------------------------

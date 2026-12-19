@@ -2,7 +2,7 @@
 
 This is the contract between the Python and Haskell implementations. A cache
 directory written by one must be read, extended and shared by the other, while
-both are running. It describes **schema version 5**, what the Python package
+both are running. It describes **schema version 6**, what the Python package
 writes as of `lightspeed-series` 0.1.0.
 
 Anything here that the Python code does differently is a bug in one or the
@@ -33,17 +33,19 @@ without a rebuild.
 
 ### 1.1 Coordinates
 
-How the index of the column's table gives x:
+How the x column of the column's table (doc/seriessource.md, section 7.2)
+gives x, for one part: the x column's array in that part is a **range**
+(`start + n × step`, nothing stored) or **stored** in a file.
 
-| Index | Series | x stored |
+| x column, in this part | Series | x stored |
 |---|---|---|
-| `regularTime`, `regularInt`, `regularFloat`, `none` | uniform | none |
-| `irregularTime` with a `unit` | irregular | the time column's values, in their own type |
-| `irregularTime` of date-times | irregular | nanoseconds since 1970, UTC, as 64-bit integers |
-| `irregularArray` (numbers only) | irregular | the index column's values, in their own type |
-| `regularCalendar`, `irregularCalendar` | irregular | the day its `renderAnchor` names, as days since 1970-01-01, 64-bit integers |
+| none (the table has no x) | uniform | none |
+| a range of `datetime`s or numbers | uniform | none |
+| stored numbers (`double`, `integer`, `natural`) | irregular | the column's values, in their own type |
+| stored `datetime`s | irregular | nanoseconds since 1970, UTC, as 64-bit integers |
+| `date` or `calendarPeriod`, a range or stored | irregular | the day its `renderAnchor` names, as days since 1970-01-01, 64-bit integers |
 
-For a calendar index, the `midpoint` anchor is the period's first day plus
+For a calendar column, the `midpoint` anchor is the period's first day plus
 half its length in days, rounded down to a whole day.
 
 A cache holds a **pyramid** of levels. Level 0 has one bucket per
@@ -89,7 +91,7 @@ lower-case hex digits, and `.h5`.
 
 | Attribute | HDF5 type | Value |
 |---|---|---|
-| `schema_version` | 64-bit signed integer | `5` |
+| `schema_version` | 64-bit signed integer | `6` |
 | `key` | variable-length string | the key; must equal the file name's stem |
 | `source_length` | 64-bit signed integer | `N`, the number of samples |
 | `chunk_size` | 64-bit signed integer | samples per level-0 bucket; a power of two |
@@ -199,29 +201,29 @@ canonical JSON, doc/seriessource.md) of this object:
 
 ```json
 {
-  "lightspeedCache": 5,
+  "lightspeedCache": 6,
   "chunkSize": 512,
   "y": "<identity of the y array, read as the column's type>",
-  "x": "<identity of the index column's array, read as its type> | null",
+  "x": "<identity of the x column's array in the part, read as its type> | null",
   "xFrom": {"from": "values | ns | calendar", ...} | null,
   "status": "<identity of the status array, read as integer> | null",
   "statusMap": "<the status map's fingerprint (section 5.2)> | null"
 }
 ```
 
-- `x` is null when the index has no column; `xFrom` is null for a uniform
-  series (section 1.1), and otherwise holds only what shapes the stored
-  coordinates, so that what only places them (a part's `start`, a
-  `timeZone`, `gapOver`, the column's name) shares a cache:
-  - `{"from": "values"}`: the column's values (`irregularArray`, and
-    `irregularTime` with a `unit`);
-  - `{"from": "ns"}`: date-times as nanoseconds (`irregularTime` without one);
-  - `{"from": "calendar", "renderAnchor": a}` for an `irregularCalendar`,
-    with `"unit": u` too when it has a `unit` and the anchor is not
-    `periodStart` (where a period ends depends on its kind);
-  - `{"from": "calendar", "renderAnchor": a, "step": n, "first": p}` for a
-    `regularCalendar`: the number of periods per row and the part's first
-    period, as text (`"2024-01"`).
+- `x` and `xFrom` are null for a uniform series (section 1.1): its place
+  on the axis (a range's start and step) is not in the key. Otherwise `x` is
+  the x array's identity (for a calendar range, the range's identity:
+  doc/seriessource.md, section 7.5, so its first period, step and row count)
+  and `xFrom` holds only what else shapes the stored coordinates, so that
+  what only places them (a `timeZone`, `gapOver`, the column's name or
+  unit) shares a cache:
+  - `{"from": "values"}`: a stored number column's values;
+  - `{"from": "ns"}`: stored date-times as nanoseconds;
+  - `{"from": "calendar", "renderAnchor": a}` for a `date` or
+    `calendarPeriod` column, with `"unit": u` too for stored dates when the
+    anchor is not `periodStart` (where a period ends depends on its kind; a
+    range's identity already holds its kind).
   `renderAnchor` is `periodStart` when the spec leaves it out.
 - `status` and `statusMap` are null for a series with no status array.
 
@@ -322,8 +324,8 @@ one open while another process writes a new cache for the same source.
 
 ## 8. Open issues
 
-Things in schema version 5 that work for Python alone and get in the way of a
-second implementation. Each is a candidate for schema version 5. (Schema 3's
+Things in schema version 6 that work for Python alone and get in the way of a
+second implementation. Each is a candidate for a later schema version. (Schema 3's
 issues of the content hash - chunk size, block size and element type not in
 it - went with it: the key holds all three.)
 

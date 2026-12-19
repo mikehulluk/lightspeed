@@ -16,7 +16,6 @@ import seriessource as ss
 from conftest import irregular_spec, npy_spec
 
 import lightspeed
-from lightspeed import NonMonotonicXError
 from lightspeed.cache import get_or_build, open_pyramid
 from lightspeed.constants import SCHEMA_VERSION
 from lightspeed.pyramid import _OnDisk
@@ -51,7 +50,7 @@ def test_the_file_is_named_by_its_key_and_has_no_memo(tmp_path: Path, view_of) -
     assert pyramid.path == tmp_path / "cache" / f"{key}.h5" and len(key) == 32
     assert sorted(p.name for p in (tmp_path / "cache").iterdir() if p.is_file()) == [f"{key}.h5"]
     with h5py.File(pyramid.path, "r") as file:
-        assert file.attrs["schema_version"] == SCHEMA_VERSION == 5 and file.attrs["key"] == key
+        assert file.attrs["schema_version"] == SCHEMA_VERSION == 6 and file.attrs["key"] == key
         assert file.attrs["source_path_hint"].endswith("y.npy")
 
 
@@ -70,11 +69,11 @@ def test_a_corrupt_or_old_file_is_built_again(tmp_path: Path, view_of) -> None:
         file["/buckets"] = buckets
     assert open_pyramid(tmp_path / "cache", key) is None
     with h5py.File(path, "a") as file:
-        file.attrs["schema_version"] = 4
+        file.attrs["schema_version"] = 5
     assert open_pyramid(tmp_path / "cache", key) is None
     view_of(spec, chunk_size=8)
     with h5py.File(path, "r") as file:
-        assert file.attrs["schema_version"] == 5
+        assert file.attrs["schema_version"] == 6
     path.write_bytes(b"not an HDF5 file at all")
     assert open_pyramid(tmp_path / "cache", key) is None
     path.write_bytes(b"")
@@ -111,7 +110,8 @@ def test_progress_counts_the_rows_built_and_a_hit_reports_nothing(tmp_path: Path
 def test_x_that_goes_back_is_refused_at_build(tmp_path: Path, view_of, monkeypatch) -> None:
     x = np.arange(40, dtype=np.float64)
     x[25] = 3.0
-    with pytest.raises(NonMonotonicXError, match="row 25's x is less than"):
+    # seriessource refuses an x column that decreases, as it is read.
+    with pytest.raises(ss.SourceChangedError, match="the x at row 25 is before"):
         view_of(irregular_spec(tmp_path, x, np.arange(40.0)), "y", chunk_size=4)
     # Nothing half-built is left for a later call to pick up.
     assert not list((tmp_path / "cache").glob("*.h5"))
@@ -119,7 +119,7 @@ def test_x_that_goes_back_is_refused_at_build(tmp_path: Path, view_of, monkeypat
     monkeypatch.setattr("lightspeed.pyramid.STREAM_BLOCK", 32)
     x = np.arange(64, dtype=np.float64)
     x[32] = 30.5  # the first row of the second block steps back
-    with pytest.raises(NonMonotonicXError, match="row 32's"):
+    with pytest.raises(ss.SourceChangedError, match="the x at row 32 is before"):
         view_of(irregular_spec(tmp_path, x, np.arange(64.0)), "y", chunk_size=4)
 
 
@@ -151,8 +151,10 @@ def test_the_cache_limit(tmp_path: Path, view_of) -> None:
 def _parts(folder: Path, count: int, rows: int) -> ss.RecordingSpec:
     for k in range(count):
         np.save(folder / f"{k}.npy", np.arange(float(rows)) + k)
-    return ss.RecordingSpec(id="r", tables=[ss.Table("t", ss.RegularTime(step="1 s"), [ss.Column("y", "double")], [
-        ss.Part(arrays={"y": ss.Npy(folder / f"{k}.npy")}, start=f"{k * rows} s") for k in range(count)])])
+    return ss.RecordingSpec(id="r", tables=[ss.Table("t", [ss.Column("time", "double", unit="s"),
+                                                           ss.Column("y", "double")], [
+        ss.Part(arrays={"time": ss.Range(k * rows, 1), "y": ss.Npy(folder / f"{k}.npy")}) for k in range(count)],
+        x="time")])
 
 
 def test_what_a_view_opens_is_kept_even_over_the_limit(tmp_path: Path, view_of) -> None:
@@ -209,8 +211,9 @@ if sys.argv[3] == "on disk":
     lightspeed.pyramid._IN_MEMORY_BUCKETS = 0
 for k in range(parts):
     np.save(folder / f"y{k}.npy", np.arange(100.0) + k)
-spec = ss.RecordingSpec(id="m", tables=[ss.Table("t", ss.RegularTime(step="1 s"), [ss.Column("y", "double")],
-    [ss.Part(arrays={"y": ss.Npy(folder / f"y{k}.npy")}, start=f"{k * 100} s") for k in range(parts)])])
+spec = ss.RecordingSpec(id="m", tables=[ss.Table("t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
+    [ss.Part(arrays={"time": ss.Range(k * 100, 1), "y": ss.Npy(folder / f"y{k}.npy")}) for k in range(parts)],
+    x="time")])
 resource.setrlimit(resource.RLIMIT_NOFILE, (128, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 for attempt in ("built", "opened"):
     with lightspeed.RecordingView(spec, cache_dir=folder / "cache") as view:

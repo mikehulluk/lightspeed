@@ -44,7 +44,7 @@ def build_synthetic_source() -> None:
 def main() -> None:
     build_synthetic_source()
 
-    # Samples at x = 0, 1, 2, ...: no index.
+    # Samples at x = 0, 1, 2, ...: no x column, so x is the row number.
     spec = ss.from_hdf5(SOURCE_PATH, "/y")
 
     print("Building or reusing the pyramid...")

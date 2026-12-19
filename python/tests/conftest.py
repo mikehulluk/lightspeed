@@ -28,23 +28,28 @@ def npy_spec(folder: Path, values: np.ndarray, *, name: str = "y", step: str | N
              status: np.ndarray | None = None, codes=None) -> ss.RecordingSpec:
     """A one-column spec of `values` in a .npy file (and their status codes)."""
     np.save(folder / f"{name}.npy", np.asarray(values))
-    part = ss.Part(arrays={name: ss.Npy(folder / f"{name}.npy")},
+    arrays = {name: ss.Npy(folder / f"{name}.npy")}
+    columns = [ss.Column(name, {"f": "double", "i": "integer", "u": "natural", "b": "boolean"}[
+        np.asarray(values).dtype.kind])]
+    if step is not None:  # an x range of elapsed time: "1 ms" is 0, 1, 2... ms
+        number, unit = step.split(" ")
+        arrays["time"] = ss.Range(0, number)
+        columns.insert(0, ss.Column("time", "double", unit=unit))
+    part = ss.Part(arrays=arrays,
                    status={name: ss.Npy(folder / f"{name}-status.npy")} if status is not None else None)
     if status is not None:
         np.save(folder / f"{name}-status.npy", np.asarray(status))
-    dtype = {"f": "double", "i": "integer", "u": "natural", "b": "boolean"}[np.asarray(values).dtype.kind]
-    index = ss.RegularTime(step=step) if step is not None else ss.NoIndex()
-    return ss.RecordingSpec(id=name, tables=[ss.Table("t", index, [ss.Column(name, dtype)], [part])],
+    return ss.RecordingSpec(id=name, tables=[ss.Table("t", columns, [part], x="time" if step else None)],
                             status_codes=codes if status is not None else None)
 
 
 def irregular_spec(folder: Path, x: np.ndarray, y: np.ndarray) -> ss.RecordingSpec:
-    """A spec of `y` placed by `x` (an irregularArray index of numbers)."""
+    """A spec of `y` placed by `x`, a stored x column of numbers."""
     np.save(folder / "x.npy", np.asarray(x))
     np.save(folder / "y.npy", np.asarray(y))
     return ss.RecordingSpec(id="xy", tables=[ss.Table(
-        "t", ss.IrregularArray(column="x"), [ss.Column("x", "double"), ss.Column("y", "double")],
-        [ss.Part(arrays={"x": ss.Npy(folder / "x.npy"), "y": ss.Npy(folder / "y.npy")})])])
+        "t", [ss.Column("x", "double"), ss.Column("y", "double")],
+        [ss.Part(arrays={"x": ss.Npy(folder / "x.npy"), "y": ss.Npy(folder / "y.npy")})], x="x")])
 
 
 @pytest.fixture

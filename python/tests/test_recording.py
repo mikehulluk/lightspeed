@@ -135,16 +135,20 @@ def test_an_undeclared_code_raises(tmp_path: Path, view_of) -> None:
 # --- parts and joins ---------------------------------------------------------------
 
 
-def _parts_spec(folder: Path, parts: list[tuple[str, int, dict]], index) -> ss.RecordingSpec:
+def _parts_spec(folder: Path, parts: list[tuple[str, int, dict]]) -> ss.RecordingSpec:
+    """Parts of `y` on x ranges of elapsed seconds, 1 ms apart: each part's
+    range from `start` (default 0) and `start_row`."""
     for name, rows, _ in parts:
         np.save(folder / name, np.arange(rows, dtype=np.float64) + 1)
-    return ss.RecordingSpec(id="r", tables=[ss.Table("t", index, [ss.Column("y", "double")], [
-        ss.Part(arrays={"y": ss.Npy(folder / name)}, **where) for name, _, where in parts])])
+    return ss.RecordingSpec(id="r", tables=[ss.Table(
+        "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
+        [ss.Part(arrays={"time": ss.Range(where.get("start", 0), "0.001", start_row=where.get("start_row", 0)),
+                         "y": ss.Npy(folder / name)}) for name, _, where in parts], x="time")])
 
 
 def test_parts_running_on_are_joined_and_a_pause_breaks(tmp_path: Path) -> None:
     spec = _parts_spec(tmp_path, [("a.npy", 1000, {}), ("b.npy", 500, {"start_row": 1000}),
-                                  ("c.npy", 600, {"start": "2 s"})], ss.RegularTime(step="1 ms"))
+                                  ("c.npy", 600, {"start": 2})])
     fig, ax = plt.subplots()
     plot = lightspeed.plot_series(ax, spec)
     assert [p.joins_previous for p in plot.view.pieces] == [False, True, False]
@@ -162,15 +166,14 @@ def test_parts_running_on_are_joined_and_a_pause_breaks(tmp_path: Path) -> None:
 
 
 def test_a_part_after_another_breaks_unless_it_joins(tmp_path: Path) -> None:
-    # Two trials of an irregular index each counting from 0, one after the other.
-    for n in (1, 2):
-        np.save(tmp_path / f"t{n}.npy", np.array([0.0, 0.5, 1.0, 4.0, 4.5]))
+    # Two trials of stored elapsed seconds, the second 10 s after the first.
+    for n, s in ((1, 0), (2, 10)):
+        np.save(tmp_path / f"t{n}.npy", s + np.array([0.0, 0.5, 1.0, 4.0, 4.5]))
         np.save(tmp_path / f"y{n}.npy", np.full(5, float(n)))
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", ss.IrregularTime(column="time", unit="s", gap_over="1 s"),
-        [ss.Column("time", "double"), ss.Column("y", "double")],
-        [ss.Part(arrays={"time": ss.Npy(tmp_path / f"t{n}.npy"), "y": ss.Npy(tmp_path / f"y{n}.npy")},
-                 start=f"{s} s") for n, s in ((1, 0), (2, 10))])])
+        "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
+        [ss.Part(arrays={"time": ss.Npy(tmp_path / f"t{n}.npy"), "y": ss.Npy(tmp_path / f"y{n}.npy")})
+         for n in (1, 2)], x="time", gap_over="1")])
     plot = lightspeed.plot_series(plt.subplots()[1], spec, "y")
     x, y = np.asarray(plot.lines[0].get_xdata()), np.asarray(plot.lines[0].get_ydata())
     np.testing.assert_allclose(x[np.isnan(y)], [2.5, 7.25, 12.5])
@@ -182,10 +185,10 @@ def test_one_series_per_part_and_column(tmp_path: Path) -> None:
         f["u"], f["v"] = np.arange(100.0), -np.arange(100.0)
     with h5py.File(tmp_path / "b.h5", "w") as f:
         f["u"], f["v"] = np.arange(50.0), -np.arange(50.0)
-    spec = ss.RecordingSpec(id="r", tables=[ss.Table("t", ss.RegularTime(step="1 s"),
-        [ss.Column("u", "double"), ss.Column("v", "double")],
-        [ss.Part(arrays={c: ss.Hdf5(tmp_path / f, f"/{c}") for c in "uv"}, **w)
-         for f, w in (("a.h5", {}), ("b.h5", {"start": "200 s"}))])])
+    spec = ss.RecordingSpec(id="r", tables=[ss.Table(
+        "t", [ss.Column("time", "double", unit="s"), ss.Column("u", "double"), ss.Column("v", "double")],
+        [ss.Part(arrays={"time": ss.Range(start, 1), **{c: ss.Hdf5(tmp_path / f, f"/{c}") for c in "uv"}})
+         for f, start in (("a.h5", 0), ("b.h5", 200))], x="time")])
     keys = {c: lightspeed.pyramid_keys(spec, c) for c in "uv"}
     assert len(set(keys["u"] + keys["v"])) == 4
     with pytest.raises(ValueError, match="more than one column"):
@@ -199,7 +202,7 @@ def test_one_series_per_part_and_column(tmp_path: Path) -> None:
 
 
 def test_a_part_with_no_rows_has_no_piece(tmp_path: Path, view_of) -> None:
-    spec = _parts_spec(tmp_path, [("a.npy", 100, {}), ("b.npy", 0, {"start": "1 s"})], ss.RegularTime(step="1 ms"))
+    spec = _parts_spec(tmp_path, [("a.npy", 100, {}), ("b.npy", 0, {"start": 1})])
     assert len(view_of(spec).pieces) == 1
 
 
@@ -207,15 +210,18 @@ def test_a_part_with_no_rows_has_no_piece(tmp_path: Path, view_of) -> None:
 
 
 def test_axis_kinds() -> None:
-    assert lightspeed.axis_kind(ss.RegularTime(step="1 ms")) == "elapsed s"
-    assert lightspeed.axis_kind(ss.RegularTime(step="1 ms", start="0 ms")) == "elapsed ms"
-    assert lightspeed.axis_kind(ss.RegularTime(step="1 ms", start="2024-01-01T00:00:00Z")) == "utc"
-    assert lightspeed.axis_kind(ss.IrregularTime(column="t")) == "utc"
-    assert lightspeed.axis_kind(ss.IrregularTime(column="t", unit="s")) == "elapsed s"
-    assert lightspeed.axis_kind(ss.RegularCalendar(step="1 day", start="2024-01-01")) == "dates"
-    assert lightspeed.axis_kind(ss.RegularCalendar(step="1 day", start="2024-01-01", time_zone="UTC")) == "utc"
-    assert lightspeed.axis_kind(ss.IrregularArray(column="x")) == "number"
-    assert lightspeed.axis_kind(ss.NoIndex()) == "number"
+    def kind(column: ss.Column | None) -> str:
+        columns = [ss.Column("y", "double")] + ([column] if column is not None else [])
+        return lightspeed.axis_kind(ss.Table("t", columns, x=column.name if column is not None else None))
+
+    assert kind(ss.Column("t", "double", unit="s")) == "elapsed s"
+    assert kind(ss.Column("t", "integer", unit="ms")) == "elapsed ms"
+    assert kind(ss.Column("t", "datetime")) == "utc"
+    assert kind(ss.Column("t", "date")) == "dates"
+    assert kind(ss.Column("t", "calendarPeriod", time_zone="UTC")) == "utc"
+    assert kind(ss.Column("t", "double", unit="Hz")) == "number"
+    assert kind(ss.Column("t", "double")) == "number"
+    assert kind(None) == "number"  # row numbers
 
 
 def test_one_axes_draws_one_kind_of_x(tmp_path: Path) -> None:
@@ -249,21 +255,21 @@ def test_a_utc_axis_draws_dates(tmp_path: Path) -> None:
 def test_date_times_as_nanoseconds(tmp_path: Path) -> None:
     times = np.array(["2024-01-01T00:00", "2024-01-01T06:00", "2024-01-02T00:00"], dtype="datetime64[ns]")
     (tmp_path / "d.csv").write_text("t,y\n" + "".join(f"{t}Z,{k}\n" for k, t in enumerate(times.astype(str))))
-    spec = ss.from_csv(tmp_path / "d.csv", time="t")
-    assert lightspeed.axis_kind(spec.tables[0].index) == "utc"
+    spec = ss.from_csv(tmp_path / "d.csv", x="t", types={"t": "datetime"})
+    assert lightspeed.axis_kind(spec.tables[0]) == "utc"
     plot = lightspeed.plot_series(plt.subplots()[1], spec, "y")
     np.testing.assert_allclose(plot.lines[0].get_xdata(), mdates.date2num(times.astype("datetime64[us]").astype(object)))
 
 
-def test_calendar_indexes(tmp_path: Path) -> None:
+def test_calendar_x(tmp_path: Path) -> None:
     (tmp_path / "monthly.csv").write_text("month,rain\n2024-01,81.2\n2024-02,60.4\n2024-03,55.0\n")
-    spec = ss.from_csv(tmp_path / "monthly.csv", time="month", types={"month": "calendarPeriod"})
+    spec = ss.from_csv(tmp_path / "monthly.csv", x="month", types={"month": "calendarPeriod"})
     plot = lightspeed.plot_series(plt.subplots()[1], spec)
     assert [mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()] == [
         "2024-01-01", "2024-02-01", "2024-03-01"]
 
     (tmp_path / "daily.csv").write_text("value\n" + "".join(f"{i}\n" for i in range(5)))
-    london = ss.from_csv(tmp_path / "daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
+    london = ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
     plot = lightspeed.plot_series(plt.subplots()[1], london)
     assert [mdates.num2date(x).isoformat() for x in plot.lines[0].get_xdata()[:3]] == [
         "2024-03-30T00:00:00+00:00", "2024-03-31T00:00:00+00:00", "2024-03-31T23:00:00+00:00"]
@@ -272,13 +278,14 @@ def test_calendar_indexes(tmp_path: Path) -> None:
     ax.set_xlim(mdates.date2num(np.datetime64("2024-03-31T12:00")), mdates.date2num(np.datetime64("2024-04-02T12:00")))
     assert list(_rows_drawn(plot)) == [2.0, 3.0]
 
-    tokyo = ss.from_csv(tmp_path / "daily.csv", step="1 day", start="2024-03-30", time_zone="Asia/Tokyo")
+    tokyo = ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-30", time_zone="Asia/Tokyo")
     plot = lightspeed.plot_series(plt.subplots()[1], tokyo)
     assert mdates.num2date(plot.lines[0].get_xdata()[0]).isoformat() == "2024-03-29T15:00:00+00:00"
 
-    anchored = ss.RecordingSpec(id="m", tables=[ss.Table("t", ss.RegularCalendar(
-        step="1 month", start="2024-01", render_anchor="periodEnd"), [ss.Column("v", "double")],
-        [ss.Part(arrays={"v": ss.CsvColumn(tmp_path / "monthly.csv", "rain")})])])
+    anchored = ss.RecordingSpec(id="m", tables=[ss.Table(
+        "t", [ss.Column("month", "calendarPeriod", render_anchor="periodEnd"), ss.Column("v", "double")],
+        [ss.Part(arrays={"month": ss.Range("2024-01", "1 month"), "v": ss.Csv(tmp_path / "monthly.csv", "rain")})],
+        x="month")])
     plot = lightspeed.plot_series(plt.subplots()[1], anchored)
     assert [mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()] == [
         "2024-02-01", "2024-03-01", "2024-04-01"]
@@ -288,8 +295,8 @@ def test_calendar_indexes(tmp_path: Path) -> None:
 
 
 def test_at_most_64_readers_are_open(tmp_path: Path) -> None:
-    parts = [(f"p{k}.npy", 10, {"start": f"{k} s"}) for k in range(150)]
-    spec = _parts_spec(tmp_path, parts, ss.RegularTime(step="1 ms"))
+    parts = [(f"p{k}.npy", 10, {"start": k}) for k in range(150)]
+    spec = _parts_spec(tmp_path, parts)
     fig, ax = plt.subplots()
     plot = lightspeed.plot_series(ax, spec)
     recording = plot.view._recording
@@ -302,7 +309,7 @@ def test_at_most_64_readers_are_open(tmp_path: Path) -> None:
 
 def test_columns_of_one_csv_share_a_handle(tmp_path: Path) -> None:
     (tmp_path / "data.csv").write_text("t,a,b\n" + "".join(f"{i},{i},{-i}\n" for i in range(1000)))
-    spec = ss.from_csv(tmp_path / "data.csv", time="t", unit="s").checked()
+    spec = ss.from_csv(tmp_path / "data.csv", x="t", units={"t": "s"}).checked()
     fig, ax = plt.subplots()
     a = lightspeed.plot_series(ax, spec, "a")
     b = lightspeed.plot_series(ax, spec, "b")
@@ -418,8 +425,8 @@ def test_message_for_a_url_not_downloaded() -> None:
 
 
 def test_zoomed_out_a_whole_part_is_drawn_from_its_pyramid(tmp_path: Path, view_of) -> None:
-    parts = [(f"p{k}.npy", 5000, {"start": f"{10 * k} s"}) for k in range(20)]
-    view = view_of(_parts_spec(tmp_path, parts, ss.RegularTime(step="1 ms")), chunk_size=8)
+    parts = [(f"p{k}.npy", 5000, {"start": 10 * k}) for k in range(20)]
+    view = view_of(_parts_spec(tmp_path, parts), chunk_size=8)
     for piece in view.pieces:
         object.__setattr__(piece, "source", None)  # any read of a value would fail
     frame = view.frame(*view.full_x_range(), width_px=40)
@@ -460,8 +467,7 @@ def test_a_closed_view_raises_a_lightspeed_error(tmp_path: Path, view_of) -> Non
 
 def test_a_file_gone_says_it_is_missing(tmp_path: Path) -> None:
     # 70 parts: the first part's reader is closed to keep 64 open, and opened again when it is read.
-    spec = _parts_spec(tmp_path, [(f"p{k}.npy", 10, {"start": f"{k} s"}) for k in range(70)],
-                       ss.RegularTime(step="1 ms"))
+    spec = _parts_spec(tmp_path, [(f"p{k}.npy", 10, {"start": k}) for k in range(70)])
     fig, ax = plt.subplots()
     plot = lightspeed.plot_series(ax, spec)
     (tmp_path / "p0.npy").unlink()

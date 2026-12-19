@@ -430,7 +430,7 @@ def plot_series(
     Builds the pyramid of each part that has none (`cache_dir`;
     `progress(done, total)` counts their rows) and raises what a build
     raises. `column` may be left out when the spec has one column that is
-    not an index column. Status codes are drawn as the spec says;
+    not an x column. Status codes are drawn as the spec says;
     `missing_styles` maps a status code to a `MissingStyle` to draw it
     otherwise. `target_buckets` caps the buckets across the axes. `label`
     names the series in a legend.
@@ -451,7 +451,7 @@ def plot_series(
     if not isinstance(spec, ss.RecordingSpec):
         raise TypeError(f"lightspeed plots a seriessource RecordingSpec, not {type(spec).__name__}")
     column = choose_column(spec, column)
-    kind = axis_kind(spec.table_of(column).index)
+    kind = axis_kind(spec.table_of(column))
     check_axis_kind(ax, kind)  # before anything is built
     view = RecordingView(spec, column, cache_dir=cache_dir, target_buckets=target_buckets, progress=progress,
                          timing=timing)

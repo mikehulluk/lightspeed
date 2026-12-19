@@ -3,13 +3,14 @@
 `RecordingView(spec, column)` follows one column of a recording through the
 views a plot shows of it, with no plotting library: each (part, column) is a
 `SeriesPiece` over a pyramid of its own, `<key>.h5` in the cache folder,
-placed on x by the part's index (lightspeed.axis). `lightspeed.plot_series`
+placed on x by the part's x (lightspeed.axis). `lightspeed.plot_series`
 draws one with matplotlib.
 
 The key is worked out from the spec alone, never by opening a file: the
 arrays' seriessource identities (block checks for a checked file, so a moved
 file keeps its pyramid; path, size and times for an unchecked one), what
-shapes the stored coordinates, and what the status codes mean. Each reader
+shapes the stored coordinates (none for a range of moments or numbers: it is
+placed, not stored), and what the status codes mean. Each reader
 is then checked to have the identity its key was made from.
 """
 
@@ -37,21 +38,19 @@ from .view import DEFAULT_MISSING_STYLES, MISSING_MARK_COLOR, Frame, MissingStyl
 
 # The column types lightspeed draws; a category is drawn as its codes.
 Y_TYPES = ("double", "integer", "natural", "boolean", "category")
-_NUMBERS = ("double", "integer", "natural")
 
 
 class _StoredX:
-    """A part's coordinates, as its pyramid stores them: made from its
-    index, or read from the index column and converted."""
+    """A part's coordinates, as its pyramid stores them: its x values,
+    converted, or a calendar range's days."""
 
-    def __init__(self, index: Any, at: ss.PartIndex, column: Any, length: int) -> None:
-        self._index, self._at, self._column = index, at, column
-        self.dtype = axis.stored_dtype(index, column.dtype if column is not None else None)
-        self.length = length
+    def __init__(self, part: ss.PartReader, x: Any) -> None:
+        self._table, self._x = part.table, x
+        self.dtype = axis.stored_dtype(part)
+        self.length = part.row_count
 
     def read_range(self, start: int, stop: int) -> np.ndarray:
-        values = self._column.read_range(start, stop) if self._column is not None else None
-        return axis.stored_x(self._index, self._at, start, stop, values)
+        return axis.stored_x(self._table, self._x, start, stop)
 
 
 # --- which column, and its key -------------------------------------------------
@@ -59,10 +58,10 @@ class _StoredX:
 
 def choose_column(spec: ss.RecordingSpec, column: str | None) -> str:
     """`column`, checked to be in `spec`; or, left out, the one column that
-    is not an index column. Otherwise ValueError, naming the columns."""
+    is not an x column. Otherwise ValueError, naming the columns."""
     names = [c.name for table in spec.tables for c in table.columns]
     if column is None:
-        data = [c.name for table in spec.tables for c in table.columns if c.name != table.index.column]
+        data = [c.name for table in spec.tables for c in table.columns if c.name != table.x]
         if len(data) == 1:
             return data[0]
         many = "more than one column" if data else "no column"
@@ -80,16 +79,14 @@ def _status_map(spec: ss.RecordingSpec) -> _StatusMap | None:
 def _key(table: ss.Table, number: int, column: str, status_map: _StatusMap | None) -> tuple[str, dict[str, Any]]:
     """(the pyramid's name, the object it hashes) for one (part, column):
     from the spec alone, opening no file."""
-    index, part = table.index, table.parts[number]
-    x_from = axis.x_from(index)
-    if isinstance(index, ss.RegularCalendar):
-        x_from["first"] = index.first_json(part.start, part.start_row)["period"]
+    part = table.parts[number]
+    x_from = axis.x_from(table, number)
     status = (part.status or {}).get(column)
     obj = {
         "lightspeedCache": SCHEMA_VERSION,
         "chunkSize": constants._CHUNK_SIZE,
         "y": table.array_identity(number, "arrays", column),
-        "x": table.array_identity(number, "arrays", index.column) if index.column is not None else None,
+        "x": table.array_identity(number, "arrays", table.x) if x_from is not None else None,
         "xFrom": x_from,
         "status": table.array_identity(number, "status", column) if status is not None else None,
         "statusMap": status_map.fingerprint() if status is not None else None,
@@ -110,11 +107,6 @@ def _check_types(table: ss.Table, column: str) -> None:
     dtype = table.columns[column].dtype
     if dtype not in Y_TYPES:
         raise ValueError(f"column {column!r} is {dtype}; lightspeed draws {', '.join(Y_TYPES)} columns")
-    index = table.index
-    if isinstance(index, ss.IrregularArray) and table.columns[index.column].dtype not in _NUMBERS:
-        raise ValueError(f"table {table.name!r} is placed by {index.column!r}, a "
-                         f"{table.columns[index.column].dtype} column; lightspeed draws an irregularArray index of "
-                         "numbers only")
 
 
 # --- the view ---------------------------------------------------------------------
@@ -132,8 +124,8 @@ class RecordingView(PiecewiseView):
     or width changes; it returns what to draw, or None if that is what was
     drawn last. Close it (or use it in a `with`) to close its files.
 
-    `column` may be left out when the spec has one column that is not an
-    index column. `target_buckets` caps the buckets across a view.
+    `column` may be left out when the spec has one column that is not an x
+    column. `target_buckets` caps the buckets across a view.
     """
 
     def __init__(
@@ -153,7 +145,7 @@ class RecordingView(PiecewiseView):
         self.column = choose_column(spec, column)
         self.table = spec.table_of(self.column)
         _check_types(self.table, self.column)
-        self.axis_kind = axis_kind(self.table.index)
+        self.axis_kind = axis_kind(self.table)
         self.status_map = _status_map(spec)
         self.closed = False
         self._pyramids: list[Pyramid] = []
@@ -163,10 +155,10 @@ class RecordingView(PiecewiseView):
         except BaseException:
             self.close()
             raise
-        super().__init__(pieces, target_buckets=target_buckets, timing=timing, gap_over=axis.gap_over(self.table.index))
+        super().__init__(pieces, target_buckets=target_buckets, timing=timing, gap_over=axis.gap_over(self.table))
 
     def _open(self, cache_dir: Path, progress: Callable[[int, int], None] | None) -> list[SeriesPiece]:
-        table, column, index = self.table, self.column, self.table.index
+        table, column = self.table, self.column
         found = []  # (part reader, key, sources) for each part with rows
         for part in self._recording.table(table.name).parts():
             key, obj = _key(table, part.number, column, self.status_map)
@@ -205,7 +197,7 @@ class RecordingView(PiecewiseView):
 
         pieces = []
         for part, key, (y, x, status) in found:
-            x0, dx, zone = axis.placement(index, part.index)
+            x0, dx, zone = axis.placement(part)
             pieces.append(SeriesPiece(pyramids[key], y, x0=x0, dx=dx, x_source=x, status=status,
                                       status_map=self.status_map if status is not None else None, zone=zone,
                                       joins_previous=part.joins_previous))
@@ -214,7 +206,7 @@ class RecordingView(PiecewiseView):
     def _sources(self, part: ss.PartReader, key: dict[str, Any]) -> tuple[Any, Any, Any]:
         """The part's y, x and status readers, opened, each checked to have
         the identity its key was made from."""
-        table, column, index = self.table, self.column, self.table.index
+        table, column = self.table, self.column
         spec_part = table.parts[part.number]
         where = f"table {table.name!r}, part {part.number}"
 
@@ -231,11 +223,10 @@ class RecordingView(PiecewiseView):
         y = opened(y, spec_part.arrays[column], key["y"], repr(column))
         x = None
         if key["xFrom"] is not None:
-            source = None
-            if index.column is not None:
-                source = opened(part.arrays[index.column], spec_part.arrays[index.column], key["x"],
-                                repr(index.column))
-            x = _StoredX(index, part.index, source, part.row_count)
+            source = part.x
+            if not isinstance(source, ss.RangeSource):
+                source = opened(source, spec_part.arrays[table.x], key["x"], repr(table.x))
+            x = _StoredX(part, source)
         status = None
         if column in (spec_part.status or {}):
             status = opened(part.status[column], spec_part.status[column], key["status"], f"status of {column!r}")

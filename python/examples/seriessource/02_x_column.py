@@ -1,18 +1,18 @@
-"""Where each row goes on x comes from the spec's index.
+"""Where each row goes on x comes from the table's x column.
 
-See doc/seriessource.md, sections 7.2 and 13.2 (x for each index).
+See doc/seriessource.md, sections 7.2 and 13.2 (x for each x column).
 
-- A start that is an elapsed time ("0 s", "0 us") is a stopwatch: x is
-  plain numbers in the start's unit.
-- A start that is a moment is a clock: x is days since 1970, UTC, as
-  matplotlib's dates are, and the axis gets date ticks.
-- regularInt, regularFloat and irregularArray of numbers draw their values;
-  no index at all draws the row's position.
+- Numbers in a time unit ("s", "us") are a stopwatch: x is plain numbers in
+  the column's unit.
+- Datetimes are a clock: x is days since 1970, UTC, as matplotlib's dates
+  are, and the axis gets date ticks.
+- Other numbers draw their values; a table with no x draws the row's
+  position.
 
 Each Axes takes one kind of x, the first drawn on it: a series of another
 kind on it (or on Axes sharing its x) raises, naming both.
 
-Run: uv run python examples/seriessource/02_x_from_the_index.py
+Run: uv run python examples/seriessource/02_x_column.py
 """
 
 import tempfile
@@ -35,16 +35,18 @@ with tempfile.TemporaryDirectory() as folder:
 
     # A stopwatch in microseconds: x counts microseconds.
     spec = ss.from_npy(folder / "y.npy", step="2500 us", start="0 us")
-    print(lightspeed.axis_kind(spec.tables[0].index))       # elapsed us
+    print(spec.tables[0].columns["time"])                    # Column('time', 'double', unit='us')
+    print(lightspeed.axis_kind(spec.tables[0]))              # elapsed us
     fig, ax = plt.subplots()
     lightspeed.plot_series(ax, spec, cache_dir=cache)
     print(ax.get_xlim())                                     # (0.0, 24997500.0)
 
-    # A clock: x is a matplotlib date. Time is not in the pyramid, so the
-    # pyramid above is used again; nothing is built.
+    # A clock: x is a matplotlib date. A range of times is placed, not
+    # stored in the pyramid, so the pyramid above is used again; nothing is
+    # built.
     built = []
     spec = ss.from_npy(folder / "y.npy", step="1 s", start="2026-12-18T09:00:00Z")
-    print(lightspeed.axis_kind(spec.tables[0].index))       # utc
+    print(lightspeed.axis_kind(spec.tables[0]))              # utc
     fig, ax = plt.subplots()
     lightspeed.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append(done))
     print(mdates.num2date(ax.get_xlim()[0]), built)         # 2026-12-18 09:00:00+00:00 []
@@ -58,13 +60,17 @@ with tempfile.TemporaryDirectory() as folder:
     # Times from a column of date-times: x is again a date, now irregular.
     (folder / "log.csv").write_text("time,value\n2026-12-18T09:00:00Z,1\n2026-12-18T09:00:00.5Z,4\n"
                                     "2026-12-18T09:00:03Z,2\n")
-    spec = ss.from_csv(folder / "log.csv", time="time", types={"time": "datetime"})
+    spec = ss.from_csv(folder / "log.csv", x="time", types={"time": "datetime"})
     lightspeed.plot_series(ax, spec, cache_dir=cache)         # utc too: it may share these Axes
     print(mdates.num2date(ax.get_xlim()[1]))                 # 2026-12-18 11:46:39+00:00 (both series)
 
-    # Plain numbers: regularInt, and no index (the row's position).
-    print(lightspeed.axis_kind(ss.RegularInt(start=10, step=2)))   # number
-    spec = ss.from_npy(folder / "y.npy")                     # neither step= nor time=: the position
+    # Plain numbers: a column in another unit, and no x (the row's position).
+    np.save(folder / "hz.npy", np.linspace(0, 500, 10_000))
+    spectrum = ss.RecordingSpec(id="psd", tables=[ss.Table(
+        "psd", x="frequency", columns=[ss.Column("frequency", "double", unit="Hz"), ss.Column("power", "double")],
+        parts=[ss.Part(arrays={"frequency": ss.Npy(folder / "hz.npy"), "power": ss.Npy(folder / "y.npy")})])])
+    print(lightspeed.axis_kind(spectrum.tables[0]))          # number
+    spec = ss.from_npy(folder / "y.npy")                     # neither step= nor x=: the position
     fig, ax = plt.subplots()
     lightspeed.plot_series(ax, spec, cache_dir=cache)
     print(ax.get_xlim())                                     # (0.0, 9999.0)

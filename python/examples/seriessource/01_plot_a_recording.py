@@ -31,21 +31,22 @@ with tempfile.TemporaryDirectory() as folder:
     (folder / "trial.csv").write_text(
         "Time (s),Position (mm),Force (N)\n" + "".join(f"{i / 100},{i},{i % 7}\n" for i in range(500)))
 
-    # One column, a sample every 1 ms from "0 s": x is seconds.
+    # One column, a sample every 1 ms: the helper adds an x column of elapsed
+    # seconds, a range, so x is seconds.
     spec = ss.from_hdf5(folder / "run.h5", "/force", step="1 ms")
     fig, ax = plt.subplots()
     plot = lightspeed.plot_series(ax, spec, cache_dir=cache)
     print(ax.get_xlim())                         # (0.0, 999.999)
-    print(plot.badge.get_text())                 # min/max · ~2,016 samples/bucket
+    print(plot.badge.get_text())                 # min/max · ~1,024 samples/bucket
 
     # Zoomed in, the raw samples are read: only the rows in view.
     ax.set_xlim(10.0, 10.2)
     print(plot.lines[0].get_xdata()[:3])         # [10.    10.001 10.002]
     print(plot.badge.get_text())                 # raw · 201 samples
 
-    # A CSV with a time column. That column is the index, so two columns are
-    # left, and one must be named.
-    spec = ss.from_csv(folder / "trial.csv", time="Time (s)", unit="s")
+    # A CSV with a time column. That column is the table's x, so two columns
+    # are left, and one must be named.
+    spec = ss.from_csv(folder / "trial.csv", x="Time (s)", units={"Time (s)": "s"})
     fig, ax = plt.subplots()
     try:
         lightspeed.plot_series(ax, spec, cache_dir=cache)

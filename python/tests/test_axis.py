@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import seriessource as ss
 from conftest import irregular_spec
-from seriessource.timeindex import Period, PartIndex, parse_period
+from seriessource.ranges import Period, parse_period
 
 import lightspeed
 from lightspeed import axis
@@ -28,26 +29,54 @@ def _reference_days(periods: list[Period], anchor: str) -> list[int]:
     return out
 
 
+def _part(tmp_path: Path, column: ss.Column, x: Any, rows: int) -> tuple[ss.RecordingSpec, Any]:
+    """A one-part spec of `v` on x column `column`, its array `x` (a Range,
+    or values saved to a file)."""
+    np.save(tmp_path / "v.npy", np.zeros(rows))
+    if not isinstance(x, ss.Range):
+        if np.asarray(x).dtype == object:
+            (tmp_path / "x.csv").write_text("x\n" + "".join(f"{value}\n" for value in x))
+            x = ss.Csv(tmp_path / "x.csv", "x")
+        else:
+            np.save(tmp_path / "x.npy", np.asarray(x))
+            x = ss.Npy(tmp_path / "x.npy")
+    spec = ss.RecordingSpec(id="r", tables=[ss.Table(
+        "t", [column, ss.Column("v", "double")], [ss.Part({column.name: x, "v": ss.Npy(tmp_path / "v.npy")})],
+        x=column.name)])
+    return spec
+
+
+def _stored(spec: ss.RecordingSpec, start: int, stop: int) -> list[int]:
+    with spec.open() as recording:
+        part = next(recording.table("t").parts())
+        return axis.stored_x(spec.tables[0], part.x, start, stop).tolist()
+
+
 @pytest.mark.parametrize("anchor", ["periodStart", "periodEnd", "periodMidpoint"])
 @pytest.mark.parametrize("first, step", [("2019-12-30", 3), ("2015-W50", 1), ("1999-11", 2), ("2023-Q3", 1),
                                          ("1996", 1)])
-def test_calendar_periods_without_a_loop_match_seriessources(first: str, step: int, anchor: str) -> None:
+def test_calendar_periods_without_a_loop_match_seriessources(tmp_path: Path, first: str, step: int,
+                                                             anchor: str) -> None:
     start = parse_period(first, "first")
     periods = [Period(start.kind, start.ordinal + row * step) for row in range(400)]
     expected = _reference_days(periods, anchor)
-    index = ss.RegularCalendar(start=first, step=f"{step} {start.kind}", render_anchor=anchor)
-    at = PartIndex("regularCalendar", first=first, step=step)
-    assert axis.stored_x(index, at, 0, 400, None).tolist() == expected
-    assert axis.stored_x(index, at, 150, 170, None).tolist() == expected[150:170]
+    column = ss.Column("p", "calendarPeriod", render_anchor=anchor)
+    spec = _part(tmp_path, column, ss.Range(first, f"{step} {start.kind}"), 400)
+    assert _stored(spec, 0, 400) == expected
+    assert _stored(spec, 150, 170) == expected[150:170]
     # The same periods as calendarPeriod text in a column.
-    column = np.array([str(period) for period in periods], dtype=object)
-    text = ss.IrregularCalendar(column="p", render_anchor=anchor)
-    assert axis.stored_x(text, PartIndex("irregularCalendar"), 0, 400, column).tolist() == expected
+    text = _part(tmp_path, column, np.array([str(period) for period in periods], dtype=object), 400)
+    assert _stored(text, 0, 400) == expected
     # And as dates, each the first day of its period.
     if start.kind != "week":
         dates = np.array([period.first_day() for period in periods], dtype="datetime64[D]")
-        unit = ss.IrregularCalendar(column="d", unit=start.kind, render_anchor=anchor)
-        assert axis.stored_x(unit, PartIndex("irregularCalendar"), 0, 400, dates).tolist() == expected
+        (tmp_path / "x.csv").write_text("x\n" + "".join(f"{d}\n" for d in dates.astype(str)))
+        np.save(tmp_path / "v.npy", np.zeros(400))
+        unit = ss.Column("d", "date", unit=start.kind, render_anchor=anchor)
+        spec = ss.RecordingSpec(id="r", tables=[ss.Table(
+            "t", [unit, ss.Column("v", "double")],
+            [ss.Part({"d": ss.Csv(tmp_path / "x.csv", "x"), "v": ss.Npy(tmp_path / "v.npy")})], x="d")])
+        assert _stored(spec, 0, 400) == expected
 
 
 def test_iso_weeks_at_the_ends_of_years() -> None:
@@ -78,45 +107,48 @@ def _rows_drawn_x(plot) -> np.ndarray:
 def test_axis_x_is_where_plots_put_each_row(tmp_path: Path) -> None:
     (tmp_path / "daily.csv").write_text("value\n" + "".join(f"{i}\n" for i in range(40)))
     cases = [
-        ss.from_csv(tmp_path / "daily.csv", step="1 day", start="2024-03-20", time_zone="Europe/London"),
-        ss.from_csv(tmp_path / "daily.csv", step="1 week", start="2024-W10"),
-        ss.from_csv(tmp_path / "daily.csv", step="250 ms", start="2024-03-20T10:00:00Z"),
-        ss.from_csv(tmp_path / "daily.csv", step="250 ms", start="3 s"),
+        ss.from_csv(tmp_path / "daily.csv", x_step="1 day", x_start="2024-03-20", time_zone="Europe/London"),
+        ss.from_csv(tmp_path / "daily.csv", x_step="1 week", x_start="2024-W10"),
+        ss.from_csv(tmp_path / "daily.csv", x_step="250 ms", x_start="2024-03-20T10:00:00Z"),
+        ss.from_csv(tmp_path / "daily.csv", x_step="250 ms", x_start="3 s"),
+        ss.from_csv(tmp_path / "daily.csv"),
     ]
     for spec in cases:
         plot = lightspeed.plot_series(plt.subplots(figsize=(12, 3))[1], spec)
         with spec.open() as recording:
             part = next(recording.table(spec.tables[0].name).parts())
-            x = lightspeed.axis_x(spec.tables[0].index, part.index, part.row_count)
+            x = lightspeed.axis_x(part)
+            np.testing.assert_array_equal(lightspeed.axis_x(part, 3, 7), x[3:7])
         np.testing.assert_array_equal(_rows_drawn_x(plot), x)
         plt.close("all")
 
 
-def test_axis_x_of_a_column(tmp_path: Path) -> None:
+def test_axis_x_of_a_stored_column(tmp_path: Path) -> None:
     times = np.array([0.0, 0.5, 1.0, 4.0])
-    index = ss.IrregularTime(column="t", unit="ms", start="0 s")
-    np.testing.assert_array_equal(axis.axis_x(index, PartIndex("irregularTime", start=10, unit="ms"), 4, times),
-                                  10 + times / 1000)
-    np.testing.assert_array_equal(axis.axis_x(ss.IrregularArray(column="x"), PartIndex("irregularArray"), 4, times),
-                                  times)
-    moments = np.array(["2024-01-01T00:00", "2024-01-01T06:00"], dtype="datetime64[s]")
-    np.testing.assert_array_equal(axis.axis_x(ss.IrregularTime(column="t"), PartIndex("irregularTime"), 2, moments),
-                                  [19723.0, 19723.25])
-    with pytest.raises(ValueError, match="takes its column"):
-        axis.axis_x(index, PartIndex("irregularTime", start=0, unit="ms"), 4)
-    with pytest.raises(ValueError, match="4 rows were given 3"):
-        axis.axis_x(index, PartIndex("irregularTime", start=0, unit="ms"), 4, times[:3])
-
-
-def test_irregular_time_with_a_unit_is_placed_from_its_part_start(tmp_path: Path) -> None:
-    np.save(tmp_path / "t.npy", np.array([0.0, 250.0, 500.0, 4000.0]))
-    np.save(tmp_path / "y.npy", np.arange(4.0))
+    for column in (ss.Column("t", "double", unit="ms"), ss.Column("t", "double", unit="Hz")):
+        with _part(tmp_path, column, times, 4).open() as recording:
+            np.testing.assert_array_equal(axis.axis_x(next(recording.table("t").parts())), times)
+    # Numbers counted from a moment are datetimes.
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", ss.IrregularTime(column="t", unit="ms", start="0 s"), [ss.Column("t", "double"), ss.Column("y", "double")],
-        [ss.Part(arrays={"t": ss.Npy(tmp_path / "t.npy"), "y": ss.Npy(tmp_path / "y.npy")}, start="60 s")])])
-    assert lightspeed.axis_kind(spec.tables[0].index) == "elapsed s"
+        "t", [ss.Column("t", "datetime"), ss.Column("v", "double")],
+        [ss.Part({"t": ss.Npy(tmp_path / "s.npy", unit="h", origin="2024-01-01T00:00:00Z"),
+                  "v": ss.Npy(tmp_path / "v.npy")})], x="t")])
+    np.save(tmp_path / "s.npy", np.array([0.0, 6.0]))
+    np.save(tmp_path / "v.npy", np.zeros(2))
+    with spec.open() as recording:
+        np.testing.assert_array_equal(axis.axis_x(next(recording.table("t").parts())), [19723.0, 19723.25])
+
+
+def test_each_part_is_placed_by_its_own_range(tmp_path: Path) -> None:
+    np.save(tmp_path / "y.npy", np.arange(4.0))
+    parts = [ss.Part({"t": ss.Range("60", "0.25"), "y": ss.Npy(tmp_path / "y.npy")}),
+             ss.Part({"t": ss.Range("70", "1/3"), "y": ss.Npy(tmp_path / "y.npy")})]
+    spec = ss.RecordingSpec(id="r", tables=[ss.Table(
+        "t", [ss.Column("t", "double", unit="s"), ss.Column("y", "double")], parts, x="t")])
+    assert lightspeed.axis_kind(spec.tables[0]) == "elapsed s"
     plot = lightspeed.plot_series(plt.subplots()[1], spec, "y")
-    np.testing.assert_array_equal(_rows_drawn_x(plot), [60.0, 60.25, 60.5, 64.0])
+    np.testing.assert_array_equal(_rows_drawn_x(plot)[:4], [60.0, 60.25, 60.5, 60.75])
+    np.testing.assert_allclose(_rows_drawn_x(plot)[4:], [70, 70 + 1 / 3, 70 + 2 / 3, 71], rtol=0, atol=1e-12)
     plt.close("all")
 
 
@@ -132,9 +164,8 @@ def test_a_column_of_dates_starting_periods(tmp_path: Path, unit: str, anchor: s
 
     (tmp_path / "m.csv").write_text("d,v\n2024-01-01,1\n2024-04-01,2\n2024-07-01,3\n")
     spec = ss.RecordingSpec(id="m", tables=[ss.Table(
-        "t", ss.IrregularCalendar(column="d", unit=unit, render_anchor=anchor),
-        [ss.Column("d", "date"), ss.Column("v", "double")],
-        [ss.Part(arrays={c: ss.CsvColumn(tmp_path / "m.csv", c) for c in "dv"})])])
+        "t", [ss.Column("d", "date", unit=unit, render_anchor=anchor), ss.Column("v", "double")],
+        [ss.Part(arrays={c: ss.Csv(tmp_path / "m.csv", c) for c in "dv"})], x="d")])
     plot = lightspeed.plot_series(plt.subplots()[1], spec, "v")
     assert [mdates.num2date(x).date().isoformat() for x in _rows_drawn_x(plot)] == expected
     plt.close("all")
@@ -161,26 +192,35 @@ def test_the_key_holds_only_what_shapes_the_stored_coordinates(tmp_path: Path) -
     np.save(tmp_path / "t.npy", np.arange(100.0))
     np.save(tmp_path / "y.npy", np.ones(100))
 
-    def spec(index=None, start=None, x_name="t", **table) -> ss.RecordingSpec:
-        index = index or ss.IrregularTime(column=x_name, unit="s")
-        return ss.RecordingSpec(id="a", tables=[ss.Table("t", index, [ss.Column(x_name, "double"),
-                                                                       ss.Column("y", "double")],
-            [ss.Part(arrays={x_name: ss.Npy(tmp_path / "t.npy"), "y": ss.Npy(tmp_path / "y.npy")}, start=start)])])
+    def spec(x_name="t", unit="s", x=None, **table) -> ss.RecordingSpec:
+        x = x or ss.Npy(tmp_path / "t.npy")
+        return ss.RecordingSpec(id="a", tables=[ss.Table(
+            "t", [ss.Column(x_name, "double", unit=unit), ss.Column("y", "double")],
+            [ss.Part(arrays={x_name: x, "y": ss.Npy(tmp_path / "y.npy")})], x=x_name, **table)])
 
     key = lightspeed.pyramid_keys(spec(), "y")
-    assert lightspeed.pyramid_keys(spec(ss.IrregularTime(column="t", unit="s", gap_over="5 s")), "y") == key
-    assert lightspeed.pyramid_keys(spec(ss.IrregularTime(column="t", unit="s", start="2020-01-01T00:00:00Z")), "y") == key
-    assert lightspeed.pyramid_keys(spec(start="10 s"), "y") == key
+    assert lightspeed.pyramid_keys(spec(gap_over="5"), "y") == key
     assert lightspeed.pyramid_keys(spec(x_name="time"), "y") == key
-    assert lightspeed.pyramid_keys(spec(ss.IrregularArray(column="t")), "y") == key  # the same values stored
-    assert lightspeed.pyramid_keys(spec(ss.IrregularTime(column="t", unit="ms")), "y") == key
+    assert lightspeed.pyramid_keys(spec(unit="ms"), "y") == key
+    assert lightspeed.pyramid_keys(spec(unit="Hz"), "y") == key  # the same values stored
+    np.save(tmp_path / "u.npy", np.arange(100.0) * 2)
+    assert lightspeed.pyramid_keys(spec(x=ss.Npy(tmp_path / "u.npy")), "y") != key
 
+    # A range of numbers or moments stores no coordinates: it is placed, so
+    # its start and step are not in the key.
+    ranged = lightspeed.pyramid_keys(spec(x=ss.Range(0, 1)), "y")
+    assert ranged != key
+    assert lightspeed.pyramid_keys(spec(x=ss.Range(10, "0.5")), "y") == ranged
+    assert lightspeed.pyramid_keys(spec(x=ss.Range(0, 1, start_row=50)), "y") == ranged
     (tmp_path / "d.csv").write_text("v\n" + "".join(f"{i}\n" for i in range(10)))
+    moments = lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", x_step="1 s", x_start="2024-01-01T00:00:00Z"))
+    assert lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", x_step="2 ms", x_start="2025-01-01T00:00:00Z")) \
+        == moments == lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", x_step="1 s"))
 
-    def calendar(**index) -> list[str]:
-        return lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", **index))
+    def calendar(**x) -> list[str]:
+        return lightspeed.pyramid_keys(ss.from_csv(tmp_path / "d.csv", **x))
 
-    london = calendar(step="1 day", start="2024-03-30", time_zone="Europe/London")
-    assert calendar(step="1 day", start="2024-03-30", time_zone="Asia/Tokyo") == london
-    assert calendar(step="1 day", start="2024-03-31", time_zone="Asia/Tokyo") != london
-    assert calendar(step="2 day", start="2024-03-30", time_zone="Asia/Tokyo") != london
+    london = calendar(x_step="1 day", x_start="2024-03-30", time_zone="Europe/London")
+    assert calendar(x_step="1 day", x_start="2024-03-30", time_zone="Asia/Tokyo") == london
+    assert calendar(x_step="1 day", x_start="2024-03-31", time_zone="Asia/Tokyo") != london
+    assert calendar(x_step="2 day", x_start="2024-03-30", time_zone="Asia/Tokyo") != london

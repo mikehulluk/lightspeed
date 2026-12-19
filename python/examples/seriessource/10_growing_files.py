@@ -28,9 +28,10 @@ with tempfile.TemporaryDirectory() as folder:
 
     template = ss.RecordingSpecTemplate(
         files=ss.Glob(folder / "log-*.csv"), id="logs", updates="append",
-        tables=[ss.TableTemplate("t", index=ss.RegularTime(start="0 s", step="10 ms"),
-                                 columns=[ss.Column("value", "double")],
-                                 part=ss.Part(arrays={"value": ss.CsvColumn(ss.FILE, "value")}))])
+        tables=[ss.TableTemplate("t", x="time",
+                                 columns=[ss.Column("time", "double", unit="s"), ss.Column("value", "double")],
+                                 part=ss.Part(arrays={"time": ss.Range(0, "0.01"),
+                                                      "value": ss.Csv(ss.FILE, "value")}))])
 
     def plot(spec):
         built = [(0, 0)]
