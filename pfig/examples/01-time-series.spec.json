@@ -31,7 +31,7 @@
     "title": "A day at the rig"
   },
   "kind": "figurePackage",
-  "limelightFigure": 3,
+  "pfig": 3,
   "parameters": [],
   "views": [
     {"actions": [], "id": "rig-day"},

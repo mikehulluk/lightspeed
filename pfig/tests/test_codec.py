@@ -32,7 +32,7 @@ def at(value: Any, path: str) -> Any:
 
 EVERY_OBJECT = [(doc.name, path) for doc in DOCUMENTS for path, _ in objects(document(doc.name))]
 EVERY_FIELD = [(doc.name, path, key) for doc in DOCUMENTS for path, obj in objects(document(doc.name))
-               for key in obj if key not in ("kind", "limelightFigure")]
+               for key in obj if key not in ("kind", "pfig")]
 
 
 @pytest.mark.parametrize("name", [doc.name for doc in DOCUMENTS])
@@ -93,22 +93,22 @@ def test_the_document_kind_is_checked():
 
 @pytest.mark.parametrize("version", [2, 4, "3", 3.0, True, None, [3]])
 def test_any_other_version_is_refused_first(version):
-    value = {"limelightFigure": version, "nothing": "else"}
-    error = refused(value, "limelightFigure", "rebuild the package")
+    value = {"pfig": version, "nothing": "else"}
+    error = refused(value, "pfig", "rebuild the package")
     assert "made by another version of pfig" in error.text
 
 
 def test_a_document_without_a_version_is_refused():
-    refused({"kind": "figurePackage"}, "", "has no 'limelightFigure'")
+    refused({"kind": "figurePackage"}, "", "has no 'pfig'")
     with pytest.raises(pfig.FormatError, match="has no"):
         pfig.loads("[]")
 
 
 @pytest.mark.parametrize("text, said", [
-    ('{"limelightFigure": 3, "limelightFigure": 3}', "given twice"),
-    ('{"limelightFigure": NaN}', "NaN is not a JSON number"),
-    ('{"limelightFigure": Infinity}', "Infinity is not a JSON number"),
-    ('{"limelightFigure": 3', "not JSON"),
+    ('{"pfig": 3, "pfig": 3}', "given twice"),
+    ('{"pfig": NaN}', "NaN is not a JSON number"),
+    ('{"pfig": Infinity}', "Infinity is not a JSON number"),
+    ('{"pfig": 3', "not JSON"),
     ("", "not JSON"),
 ])
 def test_text_that_is_not_json_this_format_reads_is_refused(text, said):
@@ -182,7 +182,7 @@ def test_dumps_is_canonical():
     text = data.decode()
     assert text == json.dumps(json.loads(text), sort_keys=True, indent=2, ensure_ascii=False) + "\n"
     assert "°C" in text                                  # UTF-8, not escaped
-    assert '"limelightFigure": 3' in text
+    assert '"pfig": 3' in text
 
 
 def test_only_fields_that_were_set_are_written():
@@ -191,7 +191,7 @@ def test_only_fields_that_were_set_are_written():
                                                                  y=pfig.ContinuousAxis())]),
         views=[pfig.View(id="f")])
     assert json.loads(pfig.dumps(package)) == {
-        "limelightFigure": 3, "kind": "figurePackage", "datasets": [], "parameters": [],
+        "pfig": 3, "kind": "figurePackage", "datasets": [], "parameters": [],
         "figure": {"id": "f", "title": "T", "panels": [{"id": "p", "x": {"kind": "continuous"},
                                                        "y": {"kind": "continuous"}, "artists": []}],
                    "tables": [], "maps": [], "forms": []},

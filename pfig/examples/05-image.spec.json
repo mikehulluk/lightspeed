@@ -22,7 +22,7 @@
     "title": "Camera, 18 December"
   },
   "kind": "figurePackage",
-  "limelightFigure": 3,
+  "pfig": 3,
   "parameters": [],
   "views": [{"actions": [], "id": "camera-frame"}]
 }

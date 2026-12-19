@@ -25,7 +25,7 @@
     "title": "Predators against prey"
   },
   "kind": "figurePackage",
-  "limelightFigure": 3,
+  "pfig": 3,
   "parameters": [],
   "views": [{"actions": [], "id": "phase-plot"}]
 }

@@ -100,7 +100,7 @@ holds `\`, `:`, an empty part, `.` or `..`.
 
 ```json
 {
-  "limelightFigure": 3,
+  "pfig": 3,
   "kind": "figurePackage",
   "datasets": [...],
   "parameters": [...],
@@ -111,7 +111,7 @@ holds `\`, `:`, an empty part, `.` or `..`.
 
 | Field | Type | Required | Rule |
 |---|---|---|---|
-| `limelightFigure` | integer | yes | the format version, `3`. Any other is refused before anything else is read: "made by another version of pfig; rebuild it" |
+| `pfig` | integer | yes | the format version, `3`. Any other is refused before anything else is read: "made by another version of pfig; rebuild it" |
 | `kind` | `"figurePackage"` | yes | |
 | `datasets` | list of dataset entries (4) | yes, may be empty | each id once |
 | `parameters` | list of parameters (11) | yes, may be empty | exactly those the figure uses: one named by no control and no `visibleWhen` is refused, as is a use of one not listed |
@@ -550,7 +550,7 @@ and a view action is `{"type": "AxesAction", "fields": {"expression":
 
 | Version 2 | Version 3 |
 |---|---|
-| `manifest.json` (`format`, `formatVersion: 2`, `figureId`, `datasets`, `datasetReferences` with `columns`, `preview`) beside `spec.json` | one document, `spec.json`, headed `"limelightFigure": 3, "kind": "figurePackage"`; `figureId` is `figure.id`; the preview's name is fixed |
+| `manifest.json` (`format`, `formatVersion: 2`, `figureId`, `datasets`, `datasetReferences` with `columns`, `preview`) beside `spec.json` | one document, `spec.json`, headed `"pfig": 3, "kind": "figurePackage"`; `figureId` is `figure.id`; the preview's name is fixed |
 | objects tagged with Python class names, fields with Python attribute names (`color_by`) | `kind` tags where there are kinds, camelCase names, defined here |
 | `{"tuple": …}`, `{"dict": …}` wrappers | plain JSON lists and objects |
 | unset fields written as `null` | left out; `null` refused |
@@ -632,9 +632,9 @@ recording's `images` (doc/seriessource.md, section 18).
 Made while `pfig` was built, each on the side of refusing what might be
 wrong. Each is a test.
 
-1. **The header stays `"limelightFigure": 3`**, as accepted, though the
-   package is `pfig`; a version other than 3, or a header that is not the
-   integer 3, is refused before anything else is read.
+1. **The header is `"pfig": 3`**, named after the package (it was
+   `pfig` in the draft); a version other than 3, or a header that
+   is not the integer 3, is refused before anything else is read.
 2. **x axes without a `shareGroup` are one group**: they are linked
    (section 7), so they must be alike as a group's are. A figure stacking a
    time panel with a continuous one gives one of them a group of its own.

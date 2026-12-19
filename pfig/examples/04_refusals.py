@@ -42,11 +42,11 @@ refused(lambda d: artists(d)[1].update(data="elsewhere"))
 # -> figure.panels[0].artists[1].data: 'elsewhere' is not one of the package's datasets
 refused(lambda d: d["figure"]["panels"][0]["x"].update(kind="time"))
 # -> figure.panels[0].decorations[0]: an arrow is only on a panel whose x and y axes are both continuous
-refused(lambda d: d.update(limelightFigure=2))
-# -> limelightFigure: format version 2, made by another version of pfig; ... rebuild the package
+refused(lambda d: d.update(pfig=2))
+# -> pfig: format version 2, made by another version of pfig; ... rebuild the package
 
 # A key given twice, NaN: not JSON this format reads.
-for text in ('{"limelightFigure": 3, "limelightFigure": 3}', '{"limelightFigure": NaN}'):
+for text in ('{"pfig": 3, "pfig": 3}', '{"pfig": NaN}'):
     try:
         pfig.loads(text)
     except pfig.FormatError as error:

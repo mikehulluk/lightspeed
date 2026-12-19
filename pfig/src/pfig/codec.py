@@ -20,7 +20,7 @@ from .model import FigurePackage
 from .schema import describe, fields_of, models, shape
 
 FORMAT_VERSION = 3
-VERSION_FIELD = "limelightFigure"
+VERSION_FIELD = "pfig"
 
 
 def join(path: str, name: str) -> str:

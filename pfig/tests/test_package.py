@@ -265,7 +265,7 @@ def test_a_zip_rewritten_by_another_tool_still_opens(written):
     (lambda m: m.update({"preview.png": b"GIF89a"}), "preview.png is not a PNG"),
     (lambda m: m.pop("spec.json"), "there is no spec.json"),
     (lambda m: m.pop("datasets/readings.ssrec"), "there is no datasets/readings.ssrec"),
-    (lambda m: m.update({"spec.json": m["spec.json"].replace(b'"limelightFigure": 3', b'"limelightFigure": 2')}),
+    (lambda m: m.update({"spec.json": m["spec.json"].replace(b'"pfig": 3', b'"pfig": 2')}),
      "rebuild the package"),
     (lambda m: m.update({"spec.json": m["spec.json"].replace(b'"y": "a"', b'"y": null')}), "null is never a value"),
 ])
