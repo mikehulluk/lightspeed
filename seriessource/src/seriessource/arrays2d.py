@@ -622,7 +622,8 @@ class _ImageCore(_Core2D, _Core):
         self.stored_dtype = values.dtype
         self.shape = (int(values.shape[0]), int(values.shape[1]))
         flat = values.reshape(-1)
-        flat = flat.view(np.uint8) if flat.dtype.kind == "b" else flat.astype(flat.dtype.newbyteorder("="))
+        # Pillow's booleans (mode 1) may be stored as 255: as 0 and 1, by value.
+        flat = flat.astype(np.uint8) if flat.dtype.kind == "b" else flat.astype(flat.dtype.newbyteorder("="))
         self._values = np.ascontiguousarray(flat)
         self.file_rows = self.shape[0] * self.shape[1]
 
