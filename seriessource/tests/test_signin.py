@@ -71,7 +71,7 @@ def _site(server, *, resource=RESOURCE, authorization_servers=None, issuer=None,
 
 def _need(server):
     with pytest.raises(ss.NeedsSignIn) as caught:
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     return caught.value
 
 
@@ -95,7 +95,7 @@ def test_the_whole_flow(server, isolated_downloads):
     assert token.account == "x@y" and sum(isolated_downloads.slept) == 5 + 5  # one wait per poll
     assert ss.signin.store().get(RESOURCE) is token  # kept, in memory
 
-    assert ss.fetch(_url())[0].read_bytes() == BODY
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
     # RFC 8707: the resource on the device authorization and every poll.
     posts = [seen for seen in server.seen if seen.method == "POST"]
     assert posts and all(seen.form["resource"] == RESOURCE and seen.form["client_id"] == "seriessource"
@@ -126,14 +126,14 @@ def test_without_the_extra_needs_sign_in_says_to_install_it(server, monkeypatch)
 def test_a_resource_that_does_not_cover_the_url_is_refused(server):
     _site(server, resource=f"{HOST}/api/v2")
     with pytest.raises(ss.SignInRefused, match="does not cover") as caught:
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     assert isinstance(caught.value, ss.SourceMissingError)
 
 
 def test_an_authorization_server_on_another_domain_is_refused(server):
     _site(server, authorization_servers=["https://sso.university.example.net"])
     with pytest.raises(ss.SignInRefused, match="sign in at example.net; seriessource does not allow that"):
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     assert not [seen for seen in server.seen if seen.host == "sso.university.example.net"]
 
 
@@ -234,7 +234,7 @@ def test_a_same_origin_redirect_keeps_the_token(server):
     server.route("GET", FILE_URL, Reply(302, b"", {"Location": moved}))
     server.route("GET", moved, _protected())
     _signed_in()
-    assert ss.fetch(_url())[0].read_bytes() == BODY
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
     [seen] = server.requests_to("/api/v1/files/node7/moved")
     assert seen.headers["Authorization"] == f"Bearer {TOKEN}"
 
@@ -243,7 +243,7 @@ def test_a_cross_origin_redirect_drops_the_token(server):
     server.route("GET", FILE_URL, Reply(307, b"", {"Location": "https://store.example.com/bucket/o?X-Sig=abc"}))
     server.route("GET", "https://store.example.com/bucket/o", Reply(200, BODY))
     _signed_in()
-    assert ss.fetch(_url())[0].read_bytes() == BODY
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
     [seen] = server.requests_to("/bucket/o")
     assert "Authorization" not in seen.headers
 
@@ -252,21 +252,21 @@ def test_a_401_from_a_redirect_target_never_starts_a_sign_in(server):
     server.route("GET", FILE_URL, Reply(302, b"", {"Location": "https://other.example.org/x"}))
     server.route("GET", "https://other.example.org/x", Reply(401, b"", {"WWW-Authenticate": CHALLENGE}))
     with pytest.raises(ss.NoAccess, match="does not sign in to a site it was redirected to") as caught:
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     assert caught.value.status == 401 and not isinstance(caught.value, ss.NeedsSignIn)
 
 
 def test_a_401_without_a_bearer_challenge_is_no_access(server):
     server.route("GET", FILE_URL, Reply(401, b"", {"WWW-Authenticate": 'Basic realm="x"'}))
     with pytest.raises(ss.NoAccess, match="cannot do"):
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
 
 
 def test_a_token_is_never_sent_outside_its_resource(server):
     url = f"{HOST}/elsewhere/file.h5"
     server.route("GET", url, Reply(200, BODY))
     _signed_in()
-    ss.fetch(_url(url))
+    ss.downloads.fetch(_url(url))
     [seen] = server.requests_to("/elsewhere/file.h5")
     assert "Authorization" not in seen.headers
 
@@ -276,7 +276,7 @@ def test_no_access_names_the_account(server, status):
     server.route("GET", FILE_URL, Reply(status))
     _signed_in(account="x@y")
     with pytest.raises(ss.NoAccess, match="does not let your account x@y read"):
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
 
 
 # ---------------------------------------------------------------- the device flow
@@ -331,7 +331,7 @@ def test_insufficient_scope_signs_in_again_for_that_scope(server):
         "WWW-Authenticate": 'Bearer error="insufficient_scope", scope="read export"'}))
     _signed_in()
     with pytest.raises(ss.NeedsSignIn, match="with more access") as caught:
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     assert caught.value.plan.scope == "read export"
     ss.signin.start(caught.value.plan)
     [device] = server.requests_to("/oauth/device_authorization")
@@ -358,7 +358,7 @@ def test_an_invalid_token_is_renewed_with_the_refresh_token(server, monkeypatch)
     stale = Token(resource=RESOURCE, access_token="stale-token-SECRET-0000", refresh_token="refresh-1-SECRET",
                   token_endpoint=f"{HOST}/oauth/token")
     ss.signin.store().put(stale, remember=True)
-    assert ss.fetch(_url())[0].read_bytes() == BODY
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
     [renewal] = server.requests_to("/oauth/token")
     assert renewal.form["grant_type"] == "refresh_token" and renewal.form["resource"] == RESOURCE
     assert "refresh-2-SECRET" in str(keychain.entries)
@@ -368,7 +368,7 @@ def test_an_expired_token_is_renewed_before_it_is_sent(server):
     _site(server)
     server.route("POST", f"{HOST}/oauth/token", Reply(200, {"access_token": TOKEN, "token_type": "Bearer"}))
     _signed_in(refresh_token="refresh-1-SECRET", token_endpoint=f"{HOST}/oauth/token", expires_at=0.0)
-    assert ss.fetch(_url())[0].read_bytes() == BODY
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
     assert len(server.requests_to(FILE_PATH)) == 1
 
 
@@ -378,7 +378,7 @@ def test_a_renewal_the_server_refuses_asks_for_a_sign_in(server):
     _signed_in(refresh_token="refresh-1-SECRET", token_endpoint=f"{HOST}/oauth/token")
     server.route("GET", FILE_URL, Reply(401, b"", {"WWW-Authenticate": CHALLENGE + ', error="invalid_token"'}))
     with pytest.raises(ss.NeedsSignIn):
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
 
 
 def test_tokens_never_reach_logs_or_errors_and_sign_out_revokes(server, caplog, monkeypatch):
@@ -391,11 +391,11 @@ def test_tokens_never_reach_logs_or_errors_and_sign_out_revokes(server, caplog, 
     texts = [repr(token), str(token), repr(ss.signin.store().sign_ins())]
     server.route("GET", FILE_URL, Reply(404, b""))
     with pytest.raises(ss.NoAccess) as caught:
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     texts += [str(caught.value), repr(caught.value)]
     server.route("GET", FILE_URL, Reply(302, b"", {"Location": "http://data.example.org/x"}))
     with pytest.raises(ss.DownloadRefused) as refused:
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     texts.append(str(refused.value))
     assert ss.signin.store().sign_out(RESOURCE)
     texts.append(caplog.text)
@@ -448,8 +448,8 @@ def test_the_environment_gives_one_token_for_one_resource(server, monkeypatch):
     server.route("GET", other, Reply(200, b"other"))
     monkeypatch.setenv(signin.TOKEN_ENV, TOKEN)
     monkeypatch.setenv(signin.RESOURCE_ENV, RESOURCE)
-    assert ss.fetch(_url())[0].read_bytes() == BODY
-    ss.fetch(_url(other, b"other"))
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
+    ss.downloads.fetch(_url(other, b"other"))
     assert server.requests_to(FILE_PATH)[0].headers["Authorization"] == f"Bearer {TOKEN}"
     assert "Authorization" not in server.requests_to("/elsewhere/file.h5")[0].headers
 
@@ -459,7 +459,7 @@ def test_the_environment_token_works_without_the_extra(server, monkeypatch):
     monkeypatch.setattr(signin, "installed", lambda: False)
     monkeypatch.setenv(signin.TOKEN_ENV, TOKEN)
     monkeypatch.setenv(signin.RESOURCE_ENV, RESOURCE)
-    assert ss.fetch(_url())[0].read_bytes() == BODY
+    assert ss.downloads.fetch(_url())[0].read_bytes() == BODY
 
 
 @pytest.mark.parametrize("env", [{signin.TOKEN_ENV: TOKEN}, {signin.RESOURCE_ENV: RESOURCE},
@@ -469,5 +469,5 @@ def test_environment_tokens_set_wrongly_raise(server, monkeypatch, env):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     with pytest.raises(ss.SignInError, match="SERIESSOURCE_BEARER"):
-        ss.fetch(_url())
+        ss.downloads.fetch(_url())
     assert server.seen == []

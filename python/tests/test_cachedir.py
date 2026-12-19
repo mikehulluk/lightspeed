@@ -48,7 +48,7 @@ def test_the_users_cache_folder_is_seriessources(tmp_path: Path, monkeypatch: py
     assert ss.user_cache_folder() == root
     assert resolve_cache_dir() == (root / "lightspeed").resolve()
     monkeypatch.delenv("SERIESSOURCE_DOWNLOADS", raising=False)
-    assert ss.download_folder() == root / "seriessource" / "downloads"
+    assert ss.downloads.folder() == root / "seriessource" / "downloads"
 
 
 def test_home_fallback_when_nothing_set(monkeypatch: pytest.MonkeyPatch) -> None:

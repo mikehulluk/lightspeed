@@ -30,7 +30,7 @@ from .colors import is_color
 from .canonical import canonical, digest
 from .csvarrays import DATA_TYPES, CsvBlock, CsvCheck, Csv, CsvFormat
 from . import signin
-from .fetching import MAX_TRIES, delete_downloads, download_folder, downloads, fetch, user_cache_folder
+from .fetching import downloads, user_cache_folder
 from .errors import (
     format_size,
     DownloadCancelled,
@@ -68,15 +68,15 @@ __all__ = [
     "ArrayReader", "ArraySource", "ArraySpec", "CsvBlock", "CsvCheck", "Csv", "CsvFormat", "DATA_TYPES", "BLOCK_ROWS", "Block", "BlockCheck", "Error", "FollowerConflictError", "Hdf5", "IdentifiedArray",
     "Npy", "Path", "Raw", "RowsLostError", "SELF", "SelfFile", "SourceChangedError", "SourceMissingError",
     "SourceRewrittenError", "SpecError", "Url", "array_from_json", "canonical",
-    "digest", "download_folder", "downloads",
+    "digest", "downloads",
     "DownloadCancelled", "DownloadRefused", "NeedsSignIn", "NoAccess", "NotDownloaded", "RetryLater", "SignInCancelled",
-    "SignInDenied", "SignInError", "SignInExpired", "SignInRefused", "delete_downloads", "fetch", "signin",
+    "SignInDenied", "SignInError", "SignInExpired", "SignInRefused", "signin",
     "Column", "ColumnReader", "ColumnSource", "Columns", "Images", "Tables", "Part", "PartReader", "Period", "Range", "RangeSource", "Recording", "RecordingSpec",
     "StatusCode", "Table", "TableReader", "VALID_ABSENT", "from_csv", "from_hdf5", "from_npy",
     "from_raw", "load", "load_template",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
-    "axis_kind", "is_color", "format_size", "MAX_TRIES",
+    "axis_kind", "is_color", "format_size",
     "JsonError", "read_json", "is_id", "is_sha256", "user_cache_folder",
 ]

@@ -47,7 +47,7 @@ def bundle(spec: RecordingSpec, folder: str | os.PathLike[str], document: str | 
     - The copies are verified against the checks before anything is named:
       a source that does not match raises SourceChangedError.
     - A `url` file is copied from its download, which must be there
-      (`ss.fetch(spec.urls())`), or NotDownloaded; the bundle names it by
+      (`ss.downloads.fetch(spec.urls())`), or NotDownloaded; the bundle names it by
       a path. A spec reading both `url` files and local files is refused
       (SpecError): a bundle is all local, and a spec of downloads alone
       can be kept as it is.

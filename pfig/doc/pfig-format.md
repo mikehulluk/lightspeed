@@ -149,7 +149,7 @@ type, unit or file.
 - **Remote data** is a held recording whose arrays are `url` files
   (seriessource 5.5): the package holds the `.ssrec`, with each file's
   `sha256` and block checks, not the file. Downloading is seriessource's
-  (`ss.fetch`); a file not downloaded leaves the figure undrawn with a
+  (`ss.downloads.fetch`); a file not downloaded leaves the figure undrawn with a
   Download action, never drawn from unchecked bytes.
 - **Signatures** are the recording's own (`signatures` in the `.ssrec`,
   each with `signedDigest`, the hex of the recording's signing digest,

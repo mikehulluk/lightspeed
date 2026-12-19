@@ -14,7 +14,7 @@ From there:
 - a token is sent only to URLs its resource covers;
 - signing out revokes the token (RFC 7009).
 
-`ss.fetch` raises `NeedsSignIn(url, plan)`; a GUI shows its own dialog
+`ss.downloads.fetch` raises `NeedsSignIn(url, plan)`; a GUI shows its own dialog
 around `start(plan)` and `poll(device)`, and fetches again. Nothing here is
 interactive. Tokens are kept in the keychain when remembered, else in memory;
 never in a file, a log or an exception's text. Discovery and the keychain

@@ -295,7 +295,7 @@ limelight keeps only its windows. The rest (decided 2026-12-18, after the cross-
   `$XDG_CACHE_HOME` or `~/.cache` elsewhere; lightspeed's pyramids go in its
   `lightspeed/`), as `<sha256>` (no extension), with
   `<sha256>.part` and `<sha256>.lock` while one is in progress, shared by
-  every tool on the computer. `ss.delete_downloads()` empties it of what
+  every tool on the computer. `ss.downloads.delete_all()` empties it of what
   seriessource put there.
 - **Trust.** A download is kept only if it is exactly the declared size and
   SHA-256, hashed as it arrives. A kept copy is then trusted by its size; its
@@ -307,12 +307,15 @@ limelight keeps only its windows. The rest (decided 2026-12-18, after the cross-
   and are changed with `ss.downloads.decide(host, "allow" | "block" | None)`.
   A blocked host is never contacted. `https` only, no user name or password,
   every redirect `https`, never to a blocked host.
-- **Modes**, for the process (`ss.downloads(mode=)`): `"auto"` (default:
+- **One way to reach them: `ss.downloads`**, with `mode()`, `decide()`,
+  `decisions()`, `fetch()`, `folder()`, `delete_all()` and `MAX_TRIES`; a
+  file says itself whether it is there (`url.downloaded()`).
+- **Modes**, for the process (`ss.downloads.mode(mode)`): `"auto"` (default:
   scripts just work) fetches from an allowed or undecided host when an array
   is opened; `"allowed"` only from allowed hosts; `"never"` fetches nothing
   while reading and raises `NotDownloaded`. GUIs use `"never"`, so reading
   never blocks or prompts.
-- **Fetching on purpose.** `ss.fetch(urls, *, progress=None, cancelled=None,
+- **Fetching on purpose.** `ss.downloads.fetch(urls, *, progress=None, cancelled=None,
   on_wait=None)` downloads in the calling thread (a GUI calls it from a
   worker): `progress(url, done, total)`; `cancelled()` polled between 1 MB
   chunks; `on_wait(url, seconds, attempt)` on `429`/`503` with
@@ -2011,7 +2014,7 @@ Decided 2026-12-18, after the cross-project review.
   remote: an unchecked array's identity is a stat on one computer, so a
   package extracted to a new folder would get new identities, and new
   pyramids, at every open. A remote file is downloaded once to be checked
-  and signed (`spec.checked()`, through `ss.fetch`).
+  and signed (`spec.checked()`, through `ss.downloads.fetch`).
 - **Confinement replaces the `.local` names.** limelight loads every `.ssrec`
   with `confine=True`; a package folder that names files outside it (a
   build's working folder) loads with `confine="checked"`; a zip may name only
@@ -2081,7 +2084,7 @@ Decided 2026-12-18, after the cross-project review.
   seriessource's `hosts.json`), `LIMELIGHT_DOWNLOAD_DIR`,
   `LIMELIGHT_BEARER_*` and its download folder, and keeps `qt_downloads.py`'s
   windows (consent, sign-in, the remote-data bar, settings), driven by
-  `spec.urls()`, `ss.fetch`, `ss.signin` and `ss.downloads.decide`. The app
+  `spec.urls()`, `ss.downloads.fetch`, `ss.signin` and `ss.downloads.decide`. The app
   reads with `mode="never"`: a series raising `NotDownloaded` is blanked with
   a Download action, and on a cache hit its overview draws without the file.
 - **Errors.** limelight catches `ss.Error` wherever it catches
@@ -2186,7 +2189,7 @@ kept alongside a new one.
   float32 values, NaN and infinities, empty text, and datetimes to the
   nanosecond), naive datetimes refused, gzip, rollover, `out.template`,
   `partsFromFiles`. Alongside D.
-- **Step D. Downloads** (5.5): one folder, hosts, modes, `ss.fetch`, sign-in moved
+- **Step D. Downloads** (5.5): one folder, hosts, modes, `ss.downloads.fetch`, sign-in moved
   from limelight. Alongside 7.
 - **Step P. seriessource 0.1 published** to PyPI.
 - **Step 5. lightspeed 0.1** (section 13.2): seriessource's reader cap and shared
@@ -2214,7 +2217,7 @@ kept alongside a new one.
   was read from.
 - **Downloads** (as built in step 1; step D replaces this with 5.5).
   Opening an array on a `url` downloads it if the reader allows
-  downloads (`ss.downloads("auto")`, the default, or `"never"`, which raises
+  downloads (`ss.downloads.mode("auto")`, the default, or `"never"`, which raises
   `SourceMissingError`), into `$SERIESSOURCE_DOWNLOADS` (default: the user's
   cache folder, `seriessource/downloads/<sha256>`). A download goes to
   `<sha256>.part` under a lock on `<sha256>.lock`, so concurrent processes
@@ -2430,10 +2433,10 @@ Built 2026-12-18 in parallel and merged into `seriessource-design`
 
 **Downloads (D).** `ss.downloads(mode=None)` sets and gives the mode;
 `ss.downloads.decide(host or url, ...)` and `ss.downloads.decisions()`;
-`ss.fetch(...)` gives the files' paths; `ss.delete_downloads()` gives how
+`ss.downloads.fetch(...)` gives the files' paths; `ss.downloads.delete_all()` gives how
 many it removed, skipping downloads in progress. `hosts.json` is
 `{"allowed": [...], "blocked": [...]}`, limelight's shape, exact hosts
-(punycode), blocked winning. `ss.fetch` ignores the mode and refuses only
+(punycode), blocked winning. `ss.downloads.fetch` ignores the mode and refuses only
 blocked hosts, so a consent dialog can download from an undecided one; a
 redirect to an undecided host is followed in every mode (presigned URLs).
 Reading in `"auto"` takes the same path as `fetch` (tokens, renewal,

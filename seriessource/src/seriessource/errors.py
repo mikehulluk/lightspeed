@@ -68,17 +68,17 @@ def format_size(size_bytes: int) -> str:
 
 class NotDownloaded(SourceMissingError):
     """A `url` file is not downloaded, and reading may not fetch it
-    (`ss.downloads("never")`): `ss.fetch` it."""
+    (`ss.downloads.mode("never")`): `ss.downloads.fetch` it."""
 
     def __init__(self, url: str, size_bytes: int, host: str) -> None:
         super().__init__(f"{url} ({format_size(size_bytes)} from {host}) is not downloaded: "
-                         "ss.fetch() it, or read with ss.downloads(\"auto\")")
+                         "ss.downloads.fetch() it, or read with ss.downloads.mode(\"auto\")")
         self.url, self.size_bytes, self.host = url, size_bytes, host
 
 
 class DownloadRefused(SourceMissingError):
     """A host may not be downloaded from. `reason` is "blocked" (the host is
-    blocked), "undecided" (`ss.downloads("allowed")` and the host is not
+    blocked), "undecided" (`ss.downloads.mode("allowed")` and the host is not
     allowed) or "not https" (a redirect off https)."""
 
     def __init__(self, url: str, reason: str, text: str) -> None:

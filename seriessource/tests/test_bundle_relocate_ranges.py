@@ -235,7 +235,7 @@ def test_bundle_copies_a_downloaded_url_and_refuses_one_not_downloaded(tmp_path)
     with pytest.raises(ss.NotDownloaded):
         ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "u.ssrec")
     assert not (tmp_path / "out").exists()
-    folder = ss.download_folder()
+    folder = ss.downloads.folder()
     folder.mkdir(parents=True, exist_ok=True)
     (folder / url.sha256).write_bytes(data)
     assert url.downloaded()

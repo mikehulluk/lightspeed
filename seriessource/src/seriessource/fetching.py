@@ -132,9 +132,14 @@ def _decision(host: str) -> str | None:
 
 
 class Downloads:
-    """`ss.downloads`: the process's mode, and the user's host decisions."""
+    """`ss.downloads`: the one way to reach downloads. The process's `mode`,
+    the user's host decisions (`decide`, `decisions`), fetching on purpose
+    (`fetch`), the download `folder` and emptying it (`delete_all`), and
+    `MAX_TRIES`."""
 
-    def __call__(self, mode: str | None = None) -> str:
+    MAX_TRIES = MAX_TRIES
+
+    def mode(self, mode: str | None = None) -> str:
         """Sets the mode for the process, if given; returns it. "auto" (the
         default) fetches a `url` file from an allowed or undecided host when
         it is opened, "allowed" only from an allowed host, and "never"
@@ -142,7 +147,7 @@ class Downloads:
         global _mode
         if mode is not None:
             if mode not in MODES:
-                raise SpecError(f"the downloads mode is one of {', '.join(map(repr, MODES))}, not {mode!r}")
+                raise ValueError(f"the downloads mode is one of {', '.join(map(repr, MODES))}, not {mode!r}")
             _mode = mode
         return _mode
 
@@ -150,10 +155,10 @@ class Downloads:
         """Remembers "allow" or "block" for exactly `host` (a host, or a URL
         to take it from), for every tool of this user; None forgets it."""
         if decision not in ("allow", "block", None):
-            raise SpecError(f"a host decision is 'allow', 'block' or None, not {decision!r}")
+            raise ValueError(f"a host decision is 'allow', 'block' or None, not {decision!r}")
         exact = normalize_host(host) if isinstance(host, str) else None
         if exact is None:
-            raise SpecError(f"{host!r} is not a host")
+            raise ValueError(f"{host!r} is not a host")
         hosts = _read_hosts()
         for key in ("allowed", "blocked"):
             hosts[key] = [h for h in hosts[key] if h != exact]
@@ -173,6 +178,17 @@ class Downloads:
         found = {host: "allow" for host in hosts["allowed"]}
         found.update({host: "block" for host in hosts["blocked"]})
         return dict(sorted(found.items()))
+
+    def fetch(self, urls: Url | Iterable[Url], *, progress: Callable[[str, int, int], None] | None = None,
+              cancelled: Callable[[], bool] | None = None,
+              on_wait: Callable[[str, float, int], None] | None = None) -> list[pathlib.Path]:
+        return fetch(urls, progress=progress, cancelled=cancelled, on_wait=on_wait)
+
+    def folder(self) -> pathlib.Path:
+        return download_folder()
+
+    def delete_all(self) -> int:
+        return delete_downloads()
 
 
 downloads = Downloads()
@@ -263,7 +279,7 @@ def local_copy(url: Url, *, whole: bool) -> pathlib.Path:
     if _mode == "allowed" and decision != "allow":
         reason = "blocked" if decision == "block" else "undecided"
         raise DownloadRefused(url.url, reason, f"{url.url}: {host} is {reason}, and only allowed hosts are fetched "
-                              f"from while reading (ss.downloads(\"allowed\")); ss.fetch() it, or "
+                              f"from while reading (ss.downloads.mode(\"allowed\")); ss.downloads.fetch() it, or "
                               f"ss.downloads.decide({host!r}, \"allow\")")
     return _get(url, whole, None, None, None)
 
@@ -281,7 +297,7 @@ def fetch(urls: Url | Iterable[Url], *, progress: Callable[[str, int, int], None
     urls = [urls] if isinstance(urls, Url) else list(urls)
     for url in urls:
         if not isinstance(url, Url):
-            raise SpecError(f"ss.fetch takes ss.Url files (spec.urls()), not {type(url).__name__}")
+            raise SpecError(f"ss.downloads.fetch takes ss.Url files (spec.urls()), not {type(url).__name__}")
     paths = []
     for url in urls:
         final = _trusted(url, whole=False)
@@ -510,3 +526,8 @@ def _attempt(url: Url, folder: pathlib.Path, token: signin.Token | None, progres
     if state is not None:
         _confirmed.add(state)
     return final
+
+
+Downloads.fetch.__doc__ = fetch.__doc__
+Downloads.folder.__doc__ = download_folder.__doc__
+Downloads.delete_all.__doc__ = delete_downloads.__doc__

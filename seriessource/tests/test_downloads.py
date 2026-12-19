@@ -1,5 +1,5 @@
 """Downloads (doc/seriessource.md, section 5.5): one folder, trust, hosts,
-modes, `ss.fetch` and its retries. Every request goes to the local server
+modes, `ss.downloads.fetch` and its retries. Every request goes to the local server
 (tests/localserver.py), which answers for any host over plain HTTP."""
 
 import hashlib
@@ -49,7 +49,7 @@ def test_a_download_is_kept_by_digest_and_fetched_once(tmp_path, server, isolate
         pass
     assert len(_gets(server)) == 1
     folder = isolated_downloads.folder
-    assert ss.download_folder() == folder
+    assert ss.downloads.folder() == folder
     assert sorted(p.name for p in folder.iterdir()) == [url.sha256, f"{url.sha256}.lock"]
     assert (folder / url.sha256).read_bytes() == data
     assert server.seen[0].headers["User-Agent"] == "seriessource"
@@ -61,7 +61,7 @@ def test_wrong_bytes_are_never_kept(server, isolated_downloads, served, match):
     url = _url(b"x" * 100)
     server.route("GET", URL, Reply(200, served))
     with pytest.raises(ss.SourceChangedError, match=match):
-        ss.fetch([url])
+        ss.downloads.fetch([url])
     assert [p.suffix for p in isolated_downloads.folder.iterdir()] == [".lock"]
 
 
@@ -112,20 +112,20 @@ def test_delete_downloads_empties_the_folder_but_for_one_in_progress(server, iso
     one, two = _url(b"one"), _url(b"two", "https://data.example.org/two")
     server.route("GET", URL, Reply(200, b"one"))
     server.route("GET", "https://data.example.org/two", Reply(200, b"two"))
-    ss.fetch([one, two])
+    ss.downloads.fetch([one, two])
     folder = isolated_downloads.folder
     (folder / f"{two.sha256}.part").write_bytes(b"t")
     (folder / "notes.txt").write_text("not ours")
     with FileLock(str(folder / f"{two.sha256}.lock")):
-        assert ss.delete_downloads() == 1
+        assert ss.downloads.delete_all() == 1
     assert sorted(p.name for p in folder.iterdir()) == sorted(
         [f"{one.sha256}.lock", two.sha256, f"{two.sha256}.part", f"{two.sha256}.lock", "notes.txt"])
-    assert ss.delete_downloads() == 2
+    assert ss.downloads.delete_all() == 2
     assert not one.downloaded() and not two.downloaded()
 
 
 def test_delete_downloads_without_a_folder():
-    assert ss.delete_downloads() == 0
+    assert ss.downloads.delete_all() == 0
 
 
 def test_two_processes_download_once(tmp_path, server, isolated_downloads):
@@ -154,14 +154,14 @@ def test_waiting_for_another_process_can_be_cancelled(server, isolated_downloads
     isolated_downloads.folder.mkdir()
     with FileLock(str(isolated_downloads.folder / f"{url.sha256}.lock")):
         with pytest.raises(ss.DownloadCancelled):
-            ss.fetch(url, cancelled=lambda: True)
+            ss.downloads.fetch(url, cancelled=lambda: True)
     assert server.seen == []
 
 
 def test_a_broken_connection_keeps_nothing(server, isolated_downloads):
     server.route("GET", URL, Reply(200, b"01", {"Content-Length": "10"}))
     with pytest.raises(ss.SourceMissingError, match="Could not download"):
-        ss.fetch(_url(b"0123456789"))
+        ss.downloads.fetch(_url(b"0123456789"))
     assert not list(isolated_downloads.folder.glob("*.part"))
 
 
@@ -205,7 +205,7 @@ def test_a_hosts_file_that_is_wrong_raises(isolated_downloads, text):
 
 @pytest.mark.parametrize(("host", "decision"), [("not a host", "allow"), ("a.example", "trust"), ("", None)])
 def test_a_wrong_decision_raises(host, decision):
-    with pytest.raises(ss.SpecError):
+    with pytest.raises(ValueError):
         ss.downloads.decide(host, decision)
 
 
@@ -213,10 +213,10 @@ def test_a_wrong_decision_raises(host, decision):
 
 
 def test_modes():
-    assert ss.downloads() == "auto"
-    assert ss.downloads("never") == "never" == ss.downloads()
-    with pytest.raises(ss.SpecError, match="mode"):
-        ss.downloads("sometimes")
+    assert ss.downloads.mode() == "auto"
+    assert ss.downloads.mode("never") == "never" == ss.downloads.mode()
+    with pytest.raises(ValueError, match="mode"):
+        ss.downloads.mode("sometimes")
 
 
 def test_auto_fetches_from_undecided_and_allowed_hosts_never_blocked_ones(server):
@@ -236,7 +236,7 @@ def test_auto_fetches_from_undecided_and_allowed_hosts_never_blocked_ones(server
 def test_allowed_fetches_only_from_allowed_hosts(server):
     data = b"0123456789"
     server.route("GET", URL, Reply(200, data))
-    ss.downloads("allowed")
+    ss.downloads.mode("allowed")
     for decision, reason in ((None, "undecided"), ("block", "blocked")):
         ss.downloads.decide("data.example.org", decision)
         with pytest.raises(ss.DownloadRefused) as caught:
@@ -252,14 +252,14 @@ def test_never_reads_what_is_downloaded_and_raises_for_the_rest(server):
     data = b"0123456789"
     url = _url(data)
     server.route("GET", URL, Reply(200, data))
-    ss.downloads("never")
+    ss.downloads.mode("never")
     with pytest.raises(ss.NotDownloaded, match="not downloaded") as caught:
         ss.Raw(url, "|u1").open()
     error = caught.value
     assert (error.url, error.size_bytes, error.host) == (URL, 10, "data.example.org")
     assert isinstance(error, ss.SourceMissingError) and server.seen == []
     # Fetching on purpose works in any mode, from an undecided host too.
-    assert ss.fetch([url]) == [ss.download_folder() / url.sha256]
+    assert ss.downloads.fetch([url]) == [ss.downloads.folder() / url.sha256]
     with ss.Raw(url, "|u1").open() as array:
         assert bytes(array.read(0, 10)) == data
 
@@ -267,13 +267,13 @@ def test_never_reads_what_is_downloaded_and_raises_for_the_rest(server):
 def test_fetch_never_contacts_a_blocked_host(server):
     ss.downloads.decide("data.example.org", "block")
     with pytest.raises(ss.DownloadRefused):
-        ss.fetch([_url(b"x")])
+        ss.downloads.fetch([_url(b"x")])
     assert server.seen == []
 
 
 def test_fetch_takes_urls_only():
     with pytest.raises(ss.SpecError, match="ss.Url"):
-        ss.fetch(["https://data.example.org/x"])
+        ss.downloads.fetch(["https://data.example.org/x"])
 
 
 # ---------------------------------------------------------------- redirects
@@ -283,14 +283,14 @@ def test_a_redirect_is_followed_to_an_https_host_that_is_not_blocked(server):
     data = b"0123456789"
     server.route("GET", URL, Reply(302, b"", {"Location": "https://store.example.com/o?sig=1"}))
     server.route("GET", "https://store.example.com/o", Reply(200, data))
-    assert ss.fetch(_url(data))[0].read_bytes() == data
+    assert ss.downloads.fetch(_url(data))[0].read_bytes() == data
 
 
 @pytest.mark.parametrize("target", ["http://data.example.org/plain", "https://user:pw@data.example.org/x"])
 def test_a_redirect_off_https_is_refused(server, target):
     server.route("GET", URL, Reply(302, b"", {"Location": target}))
     with pytest.raises(ss.DownloadRefused, match="not https") as caught:
-        ss.fetch(_url(b"x"))
+        ss.downloads.fetch(_url(b"x"))
     assert caught.value.reason == "not https" and caught.value.url == URL
 
 
@@ -298,7 +298,7 @@ def test_a_redirect_to_a_blocked_host_is_refused(server):
     ss.downloads.decide("evil.example.net", "block")
     server.route("GET", URL, Reply(307, b"", {"Location": "https://evil.example.net/x"}))
     with pytest.raises(ss.DownloadRefused, match="redirected to https://evil.example.net/x") as caught:
-        ss.fetch(_url(b"x"))
+        ss.downloads.fetch(_url(b"x"))
     assert caught.value.reason == "blocked"
     assert [seen.host for seen in server.seen] == ["data.example.org"]
 
@@ -310,20 +310,20 @@ def test_a_redirect_to_a_blocked_host_is_refused(server):
 def test_no_access(server, status):
     server.route("GET", URL, Reply(status))
     with pytest.raises(ss.NoAccess, match=f"does not let you read {URL}") as caught:
-        ss.fetch(_url(b"x"))
+        ss.downloads.fetch(_url(b"x"))
     assert caught.value.status == status and isinstance(caught.value, ss.SourceMissingError)
 
 
 def test_409_is_a_changed_source(server):
     server.route("GET", URL, Reply(409, {"error": "superseded"}))
     with pytest.raises(ss.SourceChangedError, match="has changed on data.example.org"):
-        ss.fetch(_url(b"x"))
+        ss.downloads.fetch(_url(b"x"))
 
 
 def test_other_failures_are_missing_sources(server):
     server.route("GET", URL, Reply(500))
     with pytest.raises(ss.SourceMissingError, match="HTTP 500"):
-        ss.fetch(_url(b"x"))
+        ss.downloads.fetch(_url(b"x"))
 
 
 @pytest.mark.parametrize("status", [429, 503])
@@ -332,7 +332,7 @@ def test_retry_after_is_waited_out(server, isolated_downloads, status):
     replies = [Reply(status, b"", {"Retry-After": "2"}), Reply(200, data)]
     server.route("GET", URL, lambda seen: replies.pop(0))
     waits = []
-    ss.fetch(_url(data), on_wait=lambda *args: waits.append(args))
+    ss.downloads.fetch(_url(data), on_wait=lambda *args: waits.append(args))
     assert waits == [(URL, 2.0, 1)]
     assert sum(isolated_downloads.slept) == pytest.approx(2.0)
 
@@ -346,7 +346,7 @@ def test_retry_after_as_an_http_date():
 def test_busy_gives_up_after_three_tries(server):
     server.route("GET", URL, Reply(503, b"", {"Retry-After": "1"}))
     with pytest.raises(ss.RetryLater, match="busy") as caught:
-        ss.fetch(_url(b"x"))
+        ss.downloads.fetch(_url(b"x"))
     assert caught.value.seconds == 1.0 and len(_gets(server)) == 3
 
 
@@ -354,7 +354,7 @@ def test_busy_gives_up_after_three_tries(server):
 def test_a_long_or_missing_retry_after_is_not_waited(server, isolated_downloads, header, seconds):
     server.route("GET", URL, Reply(429, b"", header))
     with pytest.raises(ss.RetryLater) as caught:
-        ss.fetch(_url(b"x"), on_wait=lambda *a: pytest.fail("waited"))
+        ss.downloads.fetch(_url(b"x"), on_wait=lambda *a: pytest.fail("waited"))
     assert caught.value.seconds == seconds and isolated_downloads.slept == []
     assert isinstance(caught.value, ss.SourceMissingError)
 
@@ -363,7 +363,7 @@ def test_a_wait_can_be_cancelled(server):
     server.route("GET", URL, Reply(429, b"", {"Retry-After": "5"}))
     asked = []
     with pytest.raises(ss.DownloadCancelled):
-        ss.fetch(_url(b"x"), cancelled=lambda: bool(asked.append(1)) or len(asked) > 3)
+        ss.downloads.fetch(_url(b"x"), cancelled=lambda: bool(asked.append(1)) or len(asked) > 3)
     assert len(_gets(server)) == 1
 
 
@@ -373,14 +373,14 @@ def test_progress_and_cancel_between_chunks(server, isolated_downloads):
     server.route("GET", URL, Reply(200, data))
     seen = []
     with pytest.raises(ss.DownloadCancelled):
-        ss.fetch(url, progress=lambda *args: seen.append(args), cancelled=lambda: len(seen) >= 1)
+        ss.downloads.fetch(url, progress=lambda *args: seen.append(args), cancelled=lambda: len(seen) >= 1)
     assert seen == [(URL, 1 << 20, len(data))]
     assert [p.suffix for p in isolated_downloads.folder.iterdir()] == [".lock"]
     seen.clear()
-    ss.fetch(url, progress=lambda *args: seen.append(args))
+    ss.downloads.fetch(url, progress=lambda *args: seen.append(args))
     assert seen[-1] == (URL, len(data), len(data)) and len(seen) == 3
     seen.clear()
-    ss.fetch(url, progress=lambda *args: seen.append(args))  # already here: once, complete
+    ss.downloads.fetch(url, progress=lambda *args: seen.append(args))  # already here: once, complete
     assert seen == [(URL, len(data), len(data))]
 
 
@@ -401,7 +401,7 @@ def test_spec_urls_list_each_file_once_with_its_size_and_host(tmp_path, server):
     assert ss.Csv(url, "x").urls() == [url] and ss.Csv(local, "x").urls() == []
     assert not found.downloaded()
     server.route("GET", url.url, Reply(200, data))
-    ss.fetch(spec.urls())
+    ss.downloads.fetch(spec.urls())
     assert found.downloaded()
 
 

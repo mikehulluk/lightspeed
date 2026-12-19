@@ -853,7 +853,7 @@ class RecordingSpec:
     def urls(self) -> "list[Url]":
         """Every `url` file its arrays read, once each, in order: each with
         its `size_bytes`, `host` and `downloaded()`, for a consent dialog
-        and `ss.fetch` (section 5.5)."""
+        and `ss.downloads.fetch` (section 5.5)."""
         found: dict[Url, None] = {}
         for _where, array in self._every_array():
             found.update(dict.fromkeys(array.urls()))
