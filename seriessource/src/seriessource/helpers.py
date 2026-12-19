@@ -151,7 +151,7 @@ def _build(source: str, found: list[tuple[str, ArraySpec, str]], status_found: M
     declared: dict[str, Column] = {}
     for column in columns or ():
         if not isinstance(column, Column):
-            raise TypeError(f"columns= lists ss.Column, not {type(column).__name__}")
+            raise SpecError(f"columns= lists ss.Column, not {type(column).__name__}")
         if column.name in declared:
             raise SpecError(f"columns= describes {column.name!r} twice")
         declared[column.name] = column
@@ -262,7 +262,7 @@ def from_hdf5(path: str | os.PathLike[str], datasets: str | Iterable[str] | Mapp
         for name, selected in named.items():
             dataset, column = selected if isinstance(selected, tuple) else (selected, None)
             if not isinstance(dataset, str) or not (column is None or _plain_int(column)):
-                raise TypeError(f"column {name!r}: a dataset is its path, or (path, column) for a column of a 2-D "
+                raise SpecError(f"column {name!r}: a dataset is its path, or (path, column) for a column of a 2-D "
                                 f"dataset, not {selected!r}")
             if dataset not in handle or not isinstance(handle[dataset], h5py.Dataset):
                 raise SpecError(f"{path} has no dataset {dataset}")
@@ -343,7 +343,7 @@ def from_csv(path: str | os.PathLike[str], headers: Iterable[str] | Mapping[str,
     are parsed when read, and one that does not parse raises."""
     path = os.path.abspath(os.fspath(path))
     if format is not None and not isinstance(format, CsvFormat):
-        raise TypeError(f"format is an ss.CsvFormat, not {type(format).__name__}")
+        raise SpecError(f"format is an ss.CsvFormat, not {type(format).__name__}")
     _, found_headers = read_header(path, format)
     if found_headers is None:
         raise SpecError(f"{path}: from_csv names columns by the header; for a file without one, build the spec "
@@ -355,7 +355,7 @@ def from_csv(path: str | os.PathLike[str], headers: Iterable[str] | Mapping[str,
     if headers is None:
         named = {h: h for h in found_headers if h not in status.values()}
     elif isinstance(headers, str):
-        raise TypeError("headers is a list of a CSV's headers, or a map {column: header}, not one text")
+        raise SpecError("headers is a list of a CSV's headers, or a map {column: header}, not one text")
     elif isinstance(headers, Mapping):
         named = dict(headers)
     else:

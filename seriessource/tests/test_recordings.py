@@ -732,7 +732,7 @@ def test_helpers_take_columns_a_table_name_and_a_column_of_a_2d_dataset(tmp_path
         ss.from_hdf5(path, {"force": ("/m", 3)})
     with pytest.raises(ss.SpecError, match="not a column"):
         ss.from_hdf5(path, {"force": ("/m", 0)}, columns=[ss.Column("other", "double")])
-    with pytest.raises(TypeError):
+    with pytest.raises(ss.SpecError, match="ss.Column"):
         ss.from_hdf5(path, {"force": ("/m", 0)}, columns=[("force", "double")])
 
 

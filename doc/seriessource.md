@@ -140,9 +140,26 @@ not fit (section 16.2), is a `SourceChangedError`: the file does not hold
 what the spec says it does.
 
 A file that cannot be read (no permission, a folder) is `SourceMissingError`;
-one that fails while being read is `SourceChangedError`. A caller's own
-mistake, such as rows outside an array, raises Python's `IndexError`,
-`ValueError` or `TypeError`, as any Python call would.
+one that fails while being read is `SourceChangedError`.
+
+**The rule.** Bad data, specs or files raise seriessource's own errors;
+bad arguments raise Python's.
+
+- **`SpecError`: anything that describes a spec**, however it is made: by
+  a constructor (`ss.Table`, `ss.Column`, `ss.Part`...), from JSON, by a
+  helper, or by the writer's `out.table` and `out.image`. Its tables,
+  columns, x, parts, ranges, images and status codes, and a field of the
+  wrong type. One rule raises one class whichever way the spec is made:
+  "column names are unique across a recording" is a `SpecError` from
+  `ss.RecordingSpec` and from `out.table` alike.
+- **`SourceMissingError`, `SourceChangedError` and the rest**: files, and the
+  values in them.
+- **`ValueError`, `TypeError`, `IndexError`: the call itself is wrong**, as
+  any Python call would raise: rows or positions outside an array, a writer
+  used out of order (closed, writing a table not declared, `out.spec`
+  before closing), values given to `out.write` that its columns cannot
+  hold, and options that are not part of a spec (`ss.EveryRows`,
+  `ss.Every`, `ss.Hdf5Options`, `ss.CsvOptions`, `overwrite=`).
 
 Every `ss.Error` raised opening or reading one of a recording's arrays
 (its values, their checks, categories, status codes and time order, and

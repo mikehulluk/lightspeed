@@ -469,7 +469,7 @@ def test_rollover_options_are_checked(tmp_path):
         ss.RecordingWriter(tmp_path / "f", rollover=ss.EveryRows(2), name="run")
     with pytest.raises(ValueError, match="rollover"):
         ss.RecordingWriter(tmp_path / "f.h5", name="run-{n}")
-    with pytest.raises(ss.SpecError):
+    with pytest.raises(ValueError):
         ss.Every("0 s")
 
 
@@ -767,3 +767,17 @@ def test_parts_that_overlap_leave_no_file(tmp_path):
     with pytest.raises(ss.SpecError, match="overlap|before"):
         out.close()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_the_writer_and_the_spec_raise_one_class_for_one_rule(tmp_path):
+    columns = [ss.Column("x", "double")]
+    with pytest.raises(ss.SpecError, match="unique across a recording"):
+        ss.RecordingSpec("r", tables=[ss.Table("a", columns=columns), ss.Table("b", columns=columns)])
+    out = ss.RecordingWriter(tmp_path / "a.h5")
+    out.table("a", columns=columns)
+    with pytest.raises(ss.SpecError, match="unique across a recording"):
+        out.table("b", columns=columns)
+    with pytest.raises(ss.SpecError, match="declared twice"):
+        out.table("a", columns=[ss.Column("y", "double")])
+    with pytest.raises(ValueError, match="no table"):  # the writer used wrongly: a ValueError
+        out.write("c", {"x": [1.0]})

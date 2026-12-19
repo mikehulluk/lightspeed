@@ -52,7 +52,7 @@ class EveryRows:
 
     def __post_init__(self) -> None:
         if not isinstance(self.rows, int) or isinstance(self.rows, bool) or self.rows < 1:
-            raise SpecError(f"EveryRows takes a whole number of rows from 1, not {self.rows!r}")
+            raise ValueError(f"EveryRows takes a whole number of rows from 1, not {self.rows!r}")
 
 
 @dataclass(frozen=True)
@@ -65,8 +65,12 @@ class Every:
     duration: str
 
     def __post_init__(self) -> None:
-        if parse_duration(self.duration, "Every's duration") <= 0:
-            raise SpecError("Every's duration must be more than 0")
+        try:
+            seconds = parse_duration(self.duration, "Every's duration")
+        except SpecError as error:
+            raise ValueError(str(error)) from None
+        if seconds <= 0:
+            raise ValueError("Every's duration must be more than 0")
 
     @property
     def seconds(self) -> Fraction:
@@ -84,10 +88,10 @@ class Hdf5Options:
 
     def __post_init__(self) -> None:
         if self.compression not in (None, "gzip"):
-            raise SpecError(f"compression is None or \"gzip\", not {self.compression!r}: other filters need "
-                            "plugins a reader may not have")
+            raise ValueError(f"compression is None or \"gzip\", not {self.compression!r}: other filters need "
+                             "plugins a reader may not have")
         if not isinstance(self.level, int) or isinstance(self.level, bool) or not 1 <= self.level <= 9:
-            raise SpecError(f"gzip's level is 1 to 9, not {self.level!r}")
+            raise ValueError(f"gzip's level is 1 to 9, not {self.level!r}")
 
 
 @dataclass(frozen=True)
@@ -105,8 +109,11 @@ class CsvOptions:
 
     def __post_init__(self) -> None:
         if not isinstance(self.units_row, bool):
-            raise SpecError("units_row is True or False")
-        self.format(1)  # checks the fields
+            raise ValueError("units_row is True or False")
+        try:
+            self.format(1)  # checks the fields
+        except SpecError as error:
+            raise ValueError(str(error)) from None
 
     def format(self, columns: int) -> CsvFormat | None:
         """The reader's format for a file of `columns` columns (None: all
@@ -807,33 +814,33 @@ class RecordingWriter:
         elif start is not None:
             raise ValueError(f"table {name!r}: start= is the first x of evenly spaced rows: give it with step=")
         elif x is not None and not isinstance(x, str):
-            raise TypeError(f"table {name!r}: x is a column's name, or None, not {type(x).__name__}")
+            raise SpecError(f"table {name!r}: x is a column's name, or None, not {type(x).__name__}")
         table = Table(name, columns=columns, x=x, gap_over=gap_over)
         status = tuple(status)
         if isinstance(status, str) or not all(isinstance(s, str) for s in status):
-            raise TypeError("status lists the names of columns that carry status codes")
+            raise SpecError("status lists the names of columns that carry status codes")
         for key in status:
             if key not in table.columns.names():
-                raise ValueError(f"table {name!r}: status names {key!r}, which is not one of its columns")
+                raise SpecError(f"table {name!r}: status names {key!r}, which is not one of its columns")
             if key == table.x:
-                raise ValueError(f"table {name!r}: the x column {key!r} has no status")
+                raise SpecError(f"table {name!r}: the x column {key!r} has no status")
         if len(set(status)) != len(status):
-            raise ValueError(f"table {name!r} names a status column twice")
+            raise SpecError(f"table {name!r} names a status column twice")
         names = set(table.columns.names()) | {s + ".status" for s in status}
         if len(names) != len(table.columns) + len(status):
-            raise ValueError(f"table {name!r}: a column named \"<column>.status\" would be the status of another")
+            raise SpecError(f"table {name!r}: a column named \"<column>.status\" would be the status of another")
         taken = {c for t in self._tables.values() for c in t.columns.names()}
         if taken & set(table.columns.names()):
-            raise ValueError(f"column names are unique across a recording: {sorted(taken & set(table.columns.names()))}")
+            raise SpecError(f"column names are unique across a recording: {sorted(taken & set(table.columns.names()))}")
         if {name, *table.columns.names()} & set(self._images):
-            raise ValueError(f"table {name!r}: an image is already called {sorted({name, *table.columns.names()} & set(self._images))[0]!r}; "
-                             "table, column and image names are unique across a recording")
+            raise SpecError(f"table {name!r}: an image is already called {sorted({name, *table.columns.names()} & set(self._images))[0]!r}; "
+                            "table, column and image names are unique across a recording")
         if self.format == "hdf5":
             for text in [name, *names]:
                 if "/" in text or text in (".", ".."):
-                    raise ValueError(f"{text!r} cannot name an HDF5 group or dataset (no '/', not '.' or '..')")
+                    raise SpecError(f"{text!r} cannot name an HDF5 group or dataset (no '/', not '.' or '..')")
             if name == SPEC_DATASET:
-                raise ValueError(f"a table may not be named {SPEC_DATASET!r}: the spec is stored there")
+                raise SpecError(f"a table may not be named {SPEC_DATASET!r}: the spec is stored there")
         if self._tables and (self.format == "csv" or self.rollover is not None):
             raise ValueError("a CSV holds one table, and a writer with rollover writes one table: write the others "
                              "with another writer")
@@ -895,15 +902,15 @@ class RecordingWriter:
             raise ValueError("an image is written to one HDF5 file: not with a CSV writer or rollover=")
         where = f"image {name!r}"
         if not isinstance(name, str) or not name:
-            raise ValueError("an image has a name")
+            raise SpecError("an image has a name")
         if "/" in name or name in (".", "..", SPEC_DATASET):
-            raise ValueError(f"{name!r} cannot name an image's HDF5 group (no '/', not '.', '..' or {SPEC_DATASET!r})")
+            raise SpecError(f"{name!r} cannot name an image's HDF5 group (no '/', not '.', '..' or {SPEC_DATASET!r})")
         taken = set(self._tables) | {c for t in self._tables.values() for c in t.columns.names()}
         if name in self._images:
-            raise ValueError(f"{where} is written once: a second image() of one name")
+            raise SpecError(f"{where} is written once: a second image() of one name")
         if name in taken:
-            raise ValueError(f"{where}: a table or column is already called {name!r}; table, column and image names are "
-                             "unique across a recording")
+            raise SpecError(f"{where}: a table or column is already called {name!r}; table, column and image names are "
+                            "unique across a recording")
         if isinstance(values, np.ma.MaskedArray):
             raise ValueError(f"{where} is a masked array: fill it with NaN (values.filled(np.nan)) for a double image")
         values = np.asarray(values)
@@ -917,7 +924,7 @@ class RecordingWriter:
         axes = {"row_axis": row_axis, "column_axis": column_axis}
         for key, axis in axes.items():
             if axis is not None and not isinstance(axis, ImageAxis):
-                raise TypeError(f"{where}: {key} is an ss.ImageAxis, not {type(axis).__name__}")
+                raise SpecError(f"{where}: {key} is an ss.ImageAxis, not {type(axis).__name__}")
         # Everything but the files, checked before anything is written.
         probe = {key: _probe_axis(axis, f"/{name}/{_AXIS_KEYS[key]}") for key, axis in axes.items()}
         shape = values.shape if values.size else None
@@ -1161,8 +1168,8 @@ class RecordingWriter:
             return
         if not self._tables and not self._images:
             self._abandon()
-            raise ValueError("a recording has at least one table or image: out.table(...) or out.image(...) before "
-                             "closing")
+            raise SpecError("a recording has at least one table or image: out.table(...) or out.image(...) before "
+                            "closing")
         try:
             if self.rollover is None and self._file is None:
                 state = next(iter(self._tables.values()))
