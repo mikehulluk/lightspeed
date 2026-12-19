@@ -8,6 +8,7 @@ Run them from `seriessource/`:
 ```
 uv run python examples/l1/01_binary_files.py
 uv run --with h5py python examples/l1/02_hdf5.py
+uv run --with h5py --with Pillow python examples/l1/08_two_d_arrays.py
 ```
 
 ## `l1/`: arrays
@@ -21,7 +22,7 @@ uv run --with h5py python examples/l1/02_hdf5.py
 | `05_checks.py` | `checked()`: appends are fine, edits raise; identity follows content, not location |
 | `06_json.py` | saving specs as JSON with relative paths, and reading them back |
 | `07_numpy_arrays.py` | from numpy arrays in memory to specs: `np.save`, a structured array as raw columns, a memory map |
-| `08_two_d_arrays.py` | **PROPOSAL** (doc section 18, not built; prints one line): `ss.Array2D` from `.npy`, HDF5 and raw; `read(rows=, columns=)`; Fortran order refused; checks of 65,536 values |
+| `08_two_d_arrays.py` | `ss.Array2D` from `.npy`, HDF5, raw and image files (PNG, TIFF; one channel, `channel=`); `read(rows=, columns=)`; Fortran order, steps and multi-page TIFFs refused; checks of 65,536 values (needs h5py and Pillow) |
 
 ## `l2/`: recordings
 
@@ -39,7 +40,7 @@ parts. Written first as the interface to build to; each now runs.
 | `07_calendar.py` | monthly and daily readings, `time_zone` on the calendar column |
 | `08_own_rate_per_block.py` | each block on its own measured rate: a range per part; `gap_over` |
 | `09_not_time_series.py` | a spectrum, a depth profile, rows only, elapsed time, numbers counted from a moment |
-| `10_images.py` | **PROPOSAL** (doc section 18, not built; prints one line): a recording's `images`: a map from `.npy`, a spectrogram from HDF5 (a `datetime` range across, frequency edges up), `out.image`, reading back |
+| `10_images.py` | a recording's `images`: a map from `.npy`, a microscope's PNG, a spectrogram from HDF5 (a `datetime` range across, frequency edges up), `ss.axis_kind`, `out.image`, reading back, refusals (needs h5py and Pillow) |
 
 ## `l3/`: templates
 

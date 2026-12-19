@@ -924,7 +924,8 @@ The recording lists its codes once in `statusCodes`, each with a `meaning`:
 - `absent`: missing. Each `absent` code may have its own `label`, `marker`
   and `color` ("sensor dropout", "saturated"); at most 30. `marker` is one of
   `cross`, `circle`, `square`, `triangle`, `diamond`, `none`; `color` is
-  `#rrggbb`, `#rrggbbaa` or a CSS colour name; either on a `valid` or `skip`
+  `#rrggbb`, `#rrggbbaa` or a CSS colour name (`ss.is_color(text)` says
+  whether a text is one, 18.9); either on a `valid` or `skip`
   code is a `SpecError` (decided 2026-12-18, after the cross-project review), so a file valid here draws in every library.
 
 A part's `status` maps a column to an integer array of codes as long as it,
@@ -1563,7 +1564,8 @@ seriessource gives them, made floats once (`x0`, `dx`). Each Axes records
 the kind of the first series drawn on it; a series of another kind on it,
 or on Axes sharing its x, raises naming both. `utc` and `dates` axes get
 matplotlib's date locators. On a `utc` axis float64 holds about 0.3 µs: MHz
-data wants elapsed time. `lightspeed.axis_kind(table)` gives a table's kind.
+data wants elapsed time. `lightspeed.axis_kind(table)` gives a table's kind
+(it is `ss.axis_kind`, moved into seriessource on 2026-12-19, 18.9).
 
 **`lightspeed.axis_x(part, start=0, stop=None) -> np.ndarray`** (re-review,
 16.10; 2026-12-19) gives the x of rows `start` to `stop` of a `PartReader`,
@@ -2567,11 +2569,14 @@ fewer lines in `src`). Corrections to section 15:
    an `Array2D` and a recording's `images`, apart from tables; not built.
    Frame stacks, volumes and long spectrograms remain open (18.7).
 
-## 18. Two-dimensional arrays (`Array2D`, design, 2026-12-19)
+## 18. Two-dimensional arrays (`Array2D`, 2026-12-19)
 
-Status: **accepted in outline** (2026-12-19), not built; what is still open
-is in 18.8. Open question 2 (section 17) asked for images and spectrograms,
-read in place and plotted by limelight.
+Status: **accepted** (2026-12-19, every recommendation of 18.8 taken, and
+image files added by the owner) and **built** in seriessource: steps A1
+and A2 of 18.6, on the branch `array2d`; decisions made while building are
+in 18.10. The limelight side (18.4, 18.5, step A3) is not built. Open
+question 2 (section 17) asked for images and spectrograms, read in place
+and plotted by limelight.
 
 **Set aside: one N-D design.** A first draft (2026-12-19) made every
 level-1 array N-dimensional (a `rowShape`) and let level-2 columns hold an
@@ -2583,14 +2588,13 @@ concatenated recording. A 2-D array is its own small thing instead, and
 **tables do not change at all**. Frame stacks and long or live spectrograms
 (18.7) may bring that design back.
 
-The examples written first, as the interface to build to (marked PROPOSAL;
-they print one line and run nothing else until built):
+The examples, written first as the interface to build to, and now run:
 
 - `seriessource/examples/l1/08_two_d_arrays.py`: level 1, 2-D arrays from
-  `.npy`, HDF5 and raw; checks; reading a region.
+  `.npy`, HDF5, raw and image files; checks; reading a region; refusals.
 - `seriessource/examples/l2/10_images.py`: level 2, an image from an `.npy`,
-  a spectrogram from HDF5 (time across, frequency edges up), an image
-  written with the writer and read back.
+  a microscope's PNG, a spectrogram from HDF5 (time across, frequency edges
+  up), images written with the writer and read back.
 
 | Want | Is |
 |---|---|
@@ -2611,6 +2615,7 @@ array, never part of it, never growing. It is a separate spec from
 | `hdf5` | `ss.Array2D.hdf5(file, "/image")` | `file`, `dataset` (exactly 2-D); *`shape`*, *`check`* |
 | `npy` | `ss.Array2D.npy(file)` | `file` (exactly 2-D, C order); *`shape`*, *`check`* |
 | `raw` | `ss.Array2D.raw(file, dtype="<u2", shape=(480, 640), offset=512)` | `file`, `dtype` (with its byte order), `shape`; *`offset`* (bytes before the first value, default 0), *`check`* |
+| `image` | `ss.Array2D.image(file)`, `ss.Array2D.image(file, channel="R")` | `file` (a PNG, TIFF or JPEG image); *`channel`* (one of several), *`shape`*, *`check`* |
 
 ```json
 {"kind": "npy", "file": {"kind": "path", "path": "map.npy"}, "shape": [300, 400],
@@ -2619,6 +2624,8 @@ array, never part of it, never growing. It is a separate spec from
 
 {"kind": "raw", "file": {"kind": "path", "path": "frame.bin"}, "dtype": "<u2",
  "shape": [480, 640], "offset": 512}
+
+{"kind": "image", "file": {"kind": "path", "path": "photo.png"}, "channel": "G"}
 ```
 
 - **`shape`** is `[rows, columns]`: the file's, in C order (row by row,
@@ -2638,9 +2645,32 @@ array, never part of it, never growing. It is a separate spec from
 - **Raw**: the values are packed, row after row, from `offset`; there is no
   `stride`. A file shorter than `offset + rows × columns × itemsize` raises;
   bytes after the array are not part of it (a FITS file's padding).
-- **No image-file kinds** (PNG, TIFF, JPEG): each needs a decoder (a
-  dependency, against requirement 9) and most are compressed. An
-  uncompressed single-strip TIFF or a FITS image is `raw` with an `offset`.
+- **Image files** (`image`; decided by the owner, 2026-12-19, replacing "no
+  image-file kinds"): PNG, TIFF and JPEG, told by their content, decoded
+  with Pillow, an optional extra (`seriessource[images]`, `Pillow>=10`),
+  so requirement 9 holds for everyone else. An image is decoded whole when
+  opened (a compressed file cannot be read a region at a time) and held
+  while it is open.
+  - **One channel.** Single-channel images (Pillow's modes `1`, `L`,
+    `I;16` and its byte orders, `I`, `F`) load as a 2-D array of their
+    natural type: `b1`, `u1`, `u2`, `i4`, `f4`. **Row 0 is the top of the
+    image**, as Pillow and every viewer store it; which way up it is drawn
+    is the artist's (an axis's range stepping down, or `inverted`).
+  - **Several channels** (`RGB`, `RGBA`, `LA`, `CMYK`...) are refused
+    unless `channel` names one by Pillow's name for it (`"R"`, `"G"`,
+    `"B"`, `"A"`, `"L"`...), read as `u1`: no colour conversion is ever
+    guessed. `channel` on a single-channel image is refused, as is one the
+    image has not.
+  - **Refused** (`SourceChangedError`, when opened): palette images (`P`,
+    `PA`: their pixels are indexes, not values); several frames (a
+    multi-page TIFF, an animated PNG); colour of more than 8 bits a sample,
+    which Pillow would narrow to 8; unsigned 32-bit samples, which Pillow
+    would read as signed; any other format.
+  - **Decompression bombs**: Pillow's own limit is relied on
+    (`PIL.Image.MAX_IMAGE_PIXELS`, about 89 M pixels: a warning past it,
+    and past twice it Pillow refuses, raised as a `SourceChangedError`).
+  - An uncompressed single-strip TIFF or a FITS image may also be `raw`
+    with an `offset`.
 - **Files** (5.1) are as for any spec: `path`, `url` or `self`, and
   `files()`, `relocated()`, `ss.bundle`, confinement and signing cover an
   `Array2D` as they cover an `ArraySpec`.
@@ -2651,9 +2681,15 @@ shorter. Each value is hashed as little-endian bytes of its type, booleans
 one byte, so compression, chunking and byte order never change a check, and
 an image's blocks are exactly those of its values flattened into a 1-D
 array. The check has no `firstBlock` (it is always 0: the array is whole)
-and its blocks say `values`, not `rows`. A 4,096 × 4,096 image is 256
-blocks, about 25 kB of check. A file that has changed shape raises when
-opened, before any block is read.
+and its blocks say `values`, not `rows` (`ss.ValueCheck`, of
+`ss.ValueBlock`s). A 4,096 × 4,096 image is 256 blocks, about 25 kB of
+check. A file that has changed shape raises when opened, before any block
+is read. An image file's check is of its **decoded values**, not its
+bytes: an image saved again with other compression, or as a TIFF instead
+of a PNG, still verifies, and its blocks are those of the same values in
+an `.npy` or HDF5 file. A JPEG decodes lossily, and decoders of other
+versions may decode it differently: a check made with one then fails with
+another (`SourceChangedError`), rather than reading other values silently.
 
 **Reading**:
 
@@ -2681,7 +2717,7 @@ with spec.open("double") as image:                 # a column type (7.1), cell b
 
 ### 18.2 Level 2: a recording's `images`
 
-A recording gains **`images`** beside `tables` (proposed): each is one
+A recording gains **`images`** beside `tables`: each is one
 `Array2D` with what its values and axes mean. A recording has at least one
 table or image; `tables` may be empty.
 
@@ -2782,7 +2818,7 @@ with spec.open() as recording:
 
 ### 18.3 Writing images
 
-The writer (section 12) writes an image in one call (proposed), to HDF5:
+The writer (section 12) writes an image in one call, to HDF5:
 
 ```python
 with ss.RecordingWriter("results/map.h5") as out:
@@ -2792,8 +2828,9 @@ with ss.RecordingWriter("results/map.h5") as out:
 spec = out.spec                                       # checked, with spec.images["height"]
 ```
 
-- **`out.image(name, values, *, dtype="double", unit=None, label=None,
-  description=None, categories=None, row_axis=None, column_axis=None)`**:
+- **`out.image(name, values, *, dtype=None, unit=None, label=None,
+  description=None, categories=None, row_axis=None, column_axis=None)`**
+  (`dtype=None`: `double` for float values, raising for others):
   `values` a 2-D numpy array, written whole as the dataset `/<name>/values`;
   an axis's `centres=` or `edges=` may be a numpy array, written as
   `/<name>/rowAxis` or `/<name>/columnAxis`, or an `ss.Range`. Each name
@@ -2954,8 +2991,8 @@ captured script, as `ax.series` does for large series.
 | Step | Builds | Shows it |
 |---|---|---|
 | **N0** (small, now) | limelight's capture warns on `imshow`, `pcolormesh`, `contour`, `contourf`, `matshow`, `specgram`, `hist2d`, `hexbin`, which it passes through silently today | a test |
-| **A1. Level 1** | `ss.Array2D` (`hdf5`, `npy`, `raw`), `shape`, checks of 65,536 values, `Array2DReader.read(rows=, columns=)`, `open(dtype)`, Fortran-order `.npy` refused, JSON, identity, `files()`/`relocated()`/`ss.bundle` | `examples/l1/08_two_d_arrays.py` runs; tests against numpy reading each file whole, random shapes and regions, blocks across row ends |
-| **A2. Level 2 and writing** | `images`, `ss.Image`, `ss.ImageAxis` (positions, ranges, centres, edges, `datetime`), `recording.images`, `centres()`/`edges()`, identity, `after()`'s rule, `out.image` | `examples/l2/10_images.py` runs |
+| **A1. Level 1** (built) | `ss.Array2D` (`hdf5`, `npy`, `raw`, `image`), `shape`, checks of 65,536 values, `Array2DReader.read(rows=, columns=)`, `open(dtype)`, Fortran-order `.npy` refused, JSON, identity, `files()`/`relocated()`/`ss.bundle` | `examples/l1/08_two_d_arrays.py` runs; tests against numpy reading each file whole, random shapes and regions, blocks across row ends |
+| **A2. Level 2 and writing** (built) | `images`, `ss.Image`, `ss.ImageAxis` (positions, ranges, centres, edges, `datetime`), `recording.images`, `centres()`/`edges()`, identity, `after()`'s rule, `out.image` | `examples/l2/10_images.py` runs |
 | **A3. limelight** | the `image` artist (Dhall, writer, `semantic.py`), `AxisSpec.inverted`, capture of `imshow`/`pcolormesh`/colour bars, `ax.image`, the viewer with hover, PDF; a new example (a spectrogram under its signal on one time axis, and an image) whose PDF joins the baseline (15.5) | the new example builds, compares and opens |
 
 **Risks.** Matching matplotlib pixel for pixel (`imshow`'s `origin`,
@@ -2975,11 +3012,15 @@ recorded in this document's history (commit 4e9b28a):
   arrives, which need rows along a time axis, following, and pyramids.
 - **Large images**: 2-D tiles (256 × 256, halving per level) in lightspeed,
   lifting the cap.
-- `contour` and `contourf`; RGB images; image-file kinds (a `tiff` kind
-  over `tifffile`, as an extra); a mask or status per cell; a plane of a
-  larger HDF5 dataset (18.8, 3).
+- `contour` and `contourf`; RGB images drawn in colour; image files of
+  more than 8 bits a colour sample, or of several pages (a `tiff` kind over
+  `tifffile`, as an extra); a mask or status per cell; a plane of a larger
+  HDF5 dataset (18.8, 3).
 
 ### 18.8 Decisions for the owner
+
+**Decided** (2026-12-19): every recommendation below was taken. The
+owner also asked for image files at level 1 (18.1, `image`).
 
 Most of the N-D draft's 15 decisions no longer arise. Each with the
 recommendation first.
@@ -3008,3 +3049,76 @@ recommendation first.
 5. **A cap of 16,777,216 cells**, refused by `verify`, with no pyramid.
    *Alternative:* a larger cap (64 M cells is 512 MB of float64 in the
    viewer), or tiles now.
+
+### 18.9 Two moves for a figure package
+
+So that a figure package (the `.pfig` format, 18.4) can depend on
+seriessource without lightspeed (built 2026-12-19):
+
+- **`ss.axis_kind(table_or_axis) -> str`**, moved from `lightspeed.axis`
+  unchanged; `lightspeed.axis_kind` imports it and is the same function.
+  For an `ss.Table`, from its x column, as 13.2 says: `utc`, `dates`,
+  `elapsed <unit>` or `number`. For an `ss.ImageAxis`: `utc` for a
+  `datetime` axis, `elapsed <unit>` for a `double` axis whose unit is a
+  time unit (`ns`... `day`), else `number` (positions included). A table
+  and an image share an axis only if their kinds are equal (18.5).
+- **`ss.is_color(text) -> bool`**: whether a text is a colour a spec may
+  hold, `#rrggbb`, `#rrggbbaa` or one of the 148 CSS colour names in any
+  case: the rule a status code's `color` follows (7.6), now in its own
+  module (`seriessource.colors`, with `CSS_COLORS`).
+
+### 18.10 Decisions while building (2026-12-19)
+
+1. **`open("double")` follows 7.1**: a `double` is read from float32 or
+   float64 only, so an integer array opened as `double` raises. The
+   proposal's l1 example opened a `uint16` frame as `double`; it opens it
+   as `natural` now. A writer given integers for a `double` image converts
+   them exactly only when `dtype="double"` is said (12.1).
+2. **The check is `ss.ValueCheck`** (`dtype`, `blocks` of
+   `ss.ValueBlock(values, sha256)`), its own class: no `firstBlock`, and
+   `values` where a column's check says `rows`. A check needs the `shape`
+   it was made from, and must cover `rows × columns` values (`SpecError`).
+3. **`channel` is Pillow's band name**, required for an image of several
+   bands and refused for one of one. Only PNG, TIFF and JPEG are opened
+   (by content), so another format Pillow reads (BMP, GIF) is refused
+   rather than half supported.
+4. **Image files are decoded whole when opened** and held while open (the
+   reader's verified-block limit does not bound it); Pillow's
+   decompression-bomb limit bounds it. A mode-1 (one-bit) image's booleans
+   are read by value, 0 and 1. `ss.bundle` copies an image file whole.
+5. **A Fortran-order `.npy` of one row or one column is accepted**: its
+   bytes are those of the C-order array.
+6. **An axis's `dtype`** is `datetime` when not given and its coordinates
+   are a range starting at a moment, a numpy `datetime64` array (for the
+   writer), or a stored array counting time from an `origin` (7.2); else
+   `double`. JSON writes `"dtype": "datetime"` and leaves `double` out.
+   Stored coordinates are `ss.Hdf5`, `ss.Npy` or `ss.Raw`; a CSV column is
+   refused.
+7. **`ss.ImageAxis` takes a numpy array** of centres or edges, for
+   `out.image` only: an `ss.Image` holding one is a `SpecError`, saying
+   the writer stores it. Such an axis compares by its values.
+8. **`RecordingSpec(id, tables=(), ..., images=())`**: `images` is the
+   last field, `tables` may be left out; a recording has at least one
+   table or image. JSON always writes `tables` (perhaps `[]`), and reads a
+   document without it; `images` is written only when there are some, so
+   a recording without images, its `dataSha256` and `contentSha256` are
+   unchanged.
+9. **`after()`** requires the same images in both specs: one new, gone or
+   changed (its `dataSha256` entry) raises `SourceRewrittenError`. A
+   template's file holding its own spec (`partsFromFiles`) may not hold
+   images (`SpecError`).
+10. **Reading**: `recording.images[name]` opens its values when first
+    read and keeps them open until the recording closes, outside the
+    64-reader limit (13.2), since an image is one file; stored axis
+    coordinates are read once, whole, when `centres()` or `edges()` is
+    first called, and checked then (length, finite, strictly ordered).
+    Errors name the cell (`row 3, column 7`); a block's names its
+    `values a to b`.
+11. **`verify(progress=)`** counts an image's values and its stored axis
+    coordinates, as it counts each array's rows.
+12. **`out.image`**: `dtype=None` is `double` for float values and raises
+    for others; booleans are stored as `uint8` and integers as `int64`
+    (the columns' normal form, 12.1); datasets are chunked by h5py's
+    choice and compressed only with `ss.Hdf5Options`; a writer may write
+    only images; table, column and image names are unique across what it
+    writes.

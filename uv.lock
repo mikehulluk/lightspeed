@@ -2306,6 +2306,10 @@ dependencies = [
 hdf5 = [
     { name = "h5py" },
 ]
+images = [
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
 signin = [
     { name = "keyring" },
     { name = "publicsuffixlist" },
@@ -2317,6 +2321,8 @@ dev = [
     { name = "hypothesis", version = "6.168.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "hypothesis", version = "6.177.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "keyring" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "publicsuffixlist" },
     { name = "pytest" },
 ]
@@ -2327,15 +2333,17 @@ requires-dist = [
     { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.10" },
     { name = "keyring", marker = "extra == 'signin'", specifier = ">=24" },
     { name = "numpy", specifier = ">=1.26" },
+    { name = "pillow", marker = "extra == 'images'", specifier = ">=10" },
     { name = "publicsuffixlist", marker = "extra == 'signin'", specifier = ">=0.10" },
 ]
-provides-extras = ["hdf5", "signin"]
+provides-extras = ["hdf5", "signin", "images"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "h5py", specifier = ">=3.10" },
     { name = "hypothesis", specifier = ">=6.100" },
     { name = "keyring", specifier = ">=24" },
+    { name = "pillow", specifier = ">=10" },
     { name = "publicsuffixlist", specifier = ">=0.10" },
     { name = "pytest", specifier = ">=8.0" },
 ]
