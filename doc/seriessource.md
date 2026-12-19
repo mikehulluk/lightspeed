@@ -71,6 +71,10 @@ incremental read is a `RecordingSpec`**: the spec of what was read.
 lightspeed, timeseries.basis and limelight all take a `RecordingSpec` as their
 input (decided 2026-12-18), never a format-specific source.
 
+**One word for a directory: "folder"**, in all three packages' names and
+prose: `ss.user_cache_folder()`, `ss.downloads.folder()`, lightspeed's
+`cache_folder=` and `$LIGHTSPEED_CACHE_FOLDER`.
+
 **In Python, the fields that name a thing are positional and the rest are
 keywords**, as pfig's model is: `ss.Column("force", "double", unit="N")`,
 `ss.Table("fast", columns=[...], parts=[...], x="time")`,
@@ -1152,7 +1156,8 @@ examples in `examples/l3`).
   the first file's: each file's part takes it on from the rows of the files
   before it (`startRow`), as one recording split into files. A pattern anywhere
   but a template, or a level-1 `open()` of one, is a `SpecError`.
-- **`updates`**: section 11.2. Default `"none"`.
+- **`updates`**: section 11.2. `"none"` (the default, left out of the JSON),
+  `"append"` or `"replace"`; one field, read as it is (no `mode`).
 - **`drop: "oldest"`** (optional) lets a logger delete its oldest files
   (section 11.2). Only with `updates: "append"`, and not where a table's
   template part has a range x (decided 2026-12-19): each file's range goes
@@ -1762,7 +1767,7 @@ raw (103 ms); with 512-row chunks it reads level 2 (under 1 ms). A million
 `InvalidSeriesError`, `LightspeedError`, `MissingStyle`, `NonMonotonicXError`,
 `PLOT_SERIES_HOOK`, `PiecewiseView`, `RecordingView`, `SeriesPiece`,
 `axis_x`, `cache_limit`, `pyramid_in_memory`, `pyramid_keys` and
-`resolve_cache_dir`; `lightspeed.mpl`, imported by name, exports
+`resolve_cache_folder`; `lightspeed.mpl`, imported by name, exports
 `SeriesPlot`, `plot_pieces` and `plot_series`, and they are named from
 there only (2026-12-19). `SeriesPlot` has no `on_query` or `kind=`, and
 `plot_series` no `chunk_size`; `missing_marker` became `show_missing`.

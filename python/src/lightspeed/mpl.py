@@ -427,14 +427,14 @@ def plot_series(
     missing_styles: dict[int, MissingStyle] | None = None,
     indicator: bool = True,
     indicator_font: Any | None = None,
-    cache_dir: Any = None,
+    cache_folder: Any = None,
     timing: TimingProbeLike | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> Any:
     """Plots `column` of the recording `spec` on `ax`, kept in step with its
     zoom, and returns the `SeriesPlot`.
 
-    Builds the pyramid of each part that has none (`cache_dir`;
+    Builds the pyramid of each part that has none (`cache_folder`;
     `progress(done, total)` counts their rows) and raises what a build
     raises. `column` may be left out when the spec has one column that is
     not an x column. Status codes are drawn as the spec says;
@@ -450,7 +450,7 @@ def plot_series(
     options = dict(
         label=label, color=color, fill_color=fill_color, fill_alpha=fill_alpha, target_buckets=target_buckets,
         show_missing=show_missing, missing_styles=missing_styles, indicator=indicator,
-        indicator_font=indicator_font, cache_dir=cache_dir, timing=timing, progress=progress,
+        indicator_font=indicator_font, cache_folder=cache_folder, timing=timing, progress=progress,
     )
     hook = getattr(ax, PLOT_SERIES_HOOK, None)
     if hook is not None:
@@ -460,7 +460,7 @@ def plot_series(
     column = choose_column(spec, column)
     kind = ss.axis_kind(spec.table_of(column))
     check_axis_kind(ax, kind)  # before anything is built
-    view = RecordingView(spec, column, cache_dir=cache_dir, target_buckets=target_buckets, progress=progress,
+    view = RecordingView(spec, column, cache_folder=cache_folder, target_buckets=target_buckets, progress=progress,
                          timing=timing)
     try:
         return SeriesPlot(

@@ -17,9 +17,8 @@ draws on is seriessource's, `ss.axis_kind`.
 
 from .axis import axis_x
 from .cache import cache_limit
-from .cachedir import resolve_cache_dir
 from .constants import PLOT_SERIES_HOOK
-from .exceptions import InvalidSeriesError, LightspeedError, NonMonotonicXError
+from .exceptions import InvalidSeriesError, LightspeedError
 from .pieces import PiecewiseView, SeriesPiece, pyramid_in_memory
 from .recording import RecordingView, pyramid_keys
 from .view import Frame, MissingStyle
@@ -29,7 +28,6 @@ __all__ = [
     "InvalidSeriesError",
     "LightspeedError",
     "MissingStyle",
-    "NonMonotonicXError",
     "PLOT_SERIES_HOOK",
     "PiecewiseView",
     "RecordingView",
@@ -38,6 +36,5 @@ __all__ = [
     "cache_limit",
     "pyramid_in_memory",
     "pyramid_keys",
-    "resolve_cache_dir",
 ]
 

@@ -61,14 +61,14 @@ def test_a_moved_checked_file_keeps_its_pyramid(tmp_path: Path) -> None:
     ss.from_npy(here / "y.npy", step="1 ms").checked().save(here / "spec.ssrec")
     first = ss.load(here / "spec.ssrec")
     built: list = []
-    lightspeed.RecordingView(first, cache_dir=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
+    lightspeed.RecordingView(first, cache_folder=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
     assert built
 
     shutil.move(here, there)
     moved = ss.load(there / "spec.ssrec")
     assert lightspeed.pyramid_keys(moved) == lightspeed.pyramid_keys(first)
     built.clear()
-    with lightspeed.RecordingView(moved, cache_dir=tmp_path / "cache", progress=lambda *a: built.append(a)) as view:
+    with lightspeed.RecordingView(moved, cache_folder=tmp_path / "cache", progress=lambda *a: built.append(a)) as view:
         assert built == []
         assert view.frame(0, 0.01, 100).y_min[0] == np.load(there / "y.npy")[0]
 
@@ -77,15 +77,15 @@ def test_an_unchecked_file_touched_is_built_again(tmp_path: Path) -> None:
     np.save(tmp_path / "y.npy", np.arange(1000.0))
     built: list = []
     spec = ss.from_npy(tmp_path / "y.npy", step="1 ms")
-    lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
-    lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
+    lightspeed.RecordingView(spec, cache_folder=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
+    lightspeed.RecordingView(spec, cache_folder=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
     assert len(built) == 1
     before = lightspeed.pyramid_keys(spec)
     stat = (tmp_path / "y.npy").stat()
     os.utime(tmp_path / "y.npy", ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
     # Its identity is its path, size and times: touched, it is another file.
     assert lightspeed.pyramid_keys(spec) != before
-    lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
+    lightspeed.RecordingView(spec, cache_folder=tmp_path / "cache", progress=lambda *a: built.append(a)).close()
     assert len(built) == 2
     assert len(list((tmp_path / "cache").glob("*.h5"))) == 2
 
@@ -381,9 +381,9 @@ def test_only_a_recording_spec_is_plotted(tmp_path: Path) -> None:
 def test_an_edited_checked_file_blanks_the_series_and_says_why(tmp_path: Path) -> None:
     np.save(tmp_path / "run.npy", np.zeros(5_000_000, dtype=np.float32))
     spec = ss.from_npy(tmp_path / "run.npy", step="1 ms").checked()
-    lightspeed.mpl.plot_series(plt.subplots()[1], spec, cache_dir=tmp_path / "c").close()
+    lightspeed.mpl.plot_series(plt.subplots()[1], spec, cache_folder=tmp_path / "c").close()
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=tmp_path / "c")
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_folder=tmp_path / "c")
     edited = np.zeros(5_000_000, dtype=np.float32)
     edited[70_000] = 5.0
     np.save(tmp_path / "run.npy", edited)
@@ -462,7 +462,7 @@ def test_bad_options_raise(tmp_path: Path, view_of) -> None:
 def test_a_closed_view_raises_a_lightspeed_error(tmp_path: Path, view_of) -> None:
     view = view_of(npy_spec(tmp_path, np.arange(10.0)))
     view.close()
-    with pytest.raises(lightspeed.LightspeedError, match="closed"):
+    with pytest.raises(ValueError, match="closed"):
         view.frame(0, 9, 100)
 
 

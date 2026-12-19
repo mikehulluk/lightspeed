@@ -26,9 +26,8 @@ import seriessource as ss
 
 from . import axis, constants
 from .cache import get_or_build, keep_within_limit, open_pyramid
-from .cachedir import resolve_cache_dir
+from .cachefolder import resolve_cache_folder
 from .constants import SCHEMA_VERSION
-from .exceptions import LightspeedError
 from .pieces import PiecewiseView, SeriesPiece, check_target_buckets, read_samples
 from .pyramid import Pyramid
 from .status import _StatusMap
@@ -132,7 +131,7 @@ class RecordingView(PiecewiseView):
         spec: ss.RecordingSpec,
         column: str | None = None,
         *,
-        cache_dir: str | os.PathLike[str] | None = None,
+        cache_folder: str | os.PathLike[str] | None = None,
         target_buckets: int | None = None,
         progress: Callable[[int, int], None] | None = None,
         timing: TimingProbeLike | None = None,
@@ -150,13 +149,13 @@ class RecordingView(PiecewiseView):
         self._pyramids: list[Pyramid] = []
         self._recording = spec.open()
         try:
-            pieces = self._open(resolve_cache_dir(cache_dir), progress)
+            pieces = self._open(resolve_cache_folder(cache_folder), progress)
         except BaseException:
             self.close()
             raise
         super().__init__(pieces, target_buckets=target_buckets, timing=timing, gap_over=axis.gap_over(self.table))
 
-    def _open(self, cache_dir: Path, progress: Callable[[int, int], None] | None) -> list[SeriesPiece]:
+    def _open(self, cache_folder: Path, progress: Callable[[int, int], None] | None) -> list[SeriesPiece]:
         table, column = self.table, self.column
         found = []  # (part reader, key, sources) for each part with rows
         for part in self._recording.tables[table.name].parts():
@@ -166,7 +165,7 @@ class RecordingView(PiecewiseView):
         pyramids: dict[str, Pyramid | None] = {}
         for _, key, _ in found:
             if key not in pyramids:
-                pyramids[key] = open_pyramid(cache_dir, key)
+                pyramids[key] = open_pyramid(cache_folder, key)
         to_build = {key: (part, sources) for part, key, sources in found if pyramids[key] is None}
         total = sum(part.row_count for part, _ in to_build.values())
         done = 0
@@ -186,13 +185,13 @@ class RecordingView(PiecewiseView):
 
             hints = (_file_text(table.parts[part.number].arrays[column]),
                      f"table {table.name!r}, part {part.number}, column {column!r}")
-            pyramids[key] = get_or_build(cache_dir, key, read, length=part.row_count,
+            pyramids[key] = get_or_build(cache_folder, key, read, length=part.row_count,
                                          chunk_size=constants._CHUNK_SIZE, dtype=y.dtype,
                                          x_dtype=x.dtype if x is not None else None, hints=hints,
                                          progress=counted if progress is not None else None)
         self._pyramids = list(pyramids.values())
         if to_build:
-            keep_within_limit(cache_dir, {pyramid.path for pyramid in self._pyramids})
+            keep_within_limit(cache_folder, {pyramid.path for pyramid in self._pyramids})
 
         pieces = []
         for part, key, (y, x, status) in found:
@@ -237,7 +236,7 @@ class RecordingView(PiecewiseView):
         """What to draw from `x_start` to `x_end` across `width_px` pixels, or
         None if that is what was drawn last (unless `force`)."""
         if self.closed:
-            raise LightspeedError("this RecordingView is closed")
+            raise ValueError("this RecordingView is closed")
         return super().frame(x_start, x_end, width_px, force=force)
 
     def missing_styles(self, overrides: dict[int, MissingStyle] | None = None) -> dict[int, MissingStyle]:
@@ -288,16 +287,6 @@ def _file_text(array: ss.ArraySpec | None) -> str:
     return os.path.basename(path) if path is not None else str(file)
 
 
-def _size(count: int) -> str:
-    if count < 1000:
-        return f"{count} bytes"
-    for unit in ("kB", "MB", "GB", "TB"):
-        count /= 1000
-        if count < 1000 or unit == "TB":
-            return f"{count:.3g} {unit}"
-    raise AssertionError
-
-
 def message_for(error: BaseException) -> str:
     """What a series' badge says when drawing it raised `error`: what will
     fix it."""
@@ -306,7 +295,7 @@ def message_for(error: BaseException) -> str:
         return str(error)
     file = array.file
     if isinstance(error, ss.SourceMissingError) and isinstance(file, ss.Url):
-        return f"not downloaded ({_size(file.size_bytes)} from {urlsplit(file.url).hostname})"
+        return f"not downloaded ({ss.format_size(file.size_bytes)} from {urlsplit(file.url).hostname})"
     name = _file_text(array)
     if isinstance(error, ss.SourceMissingError):
         return f"{name} is missing: restore the file, or plot another spec"

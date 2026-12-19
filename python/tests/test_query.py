@@ -22,7 +22,7 @@ def _close_views():
 def _piece(spec, tmp_path: Path, chunk_size: int):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("lightspeed.constants._CHUNK_SIZE", chunk_size)
-        view = lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache")
+        view = lightspeed.RecordingView(spec, cache_folder=tmp_path / "cache")
     _views.append(view)
     return view.pieces[0]
 

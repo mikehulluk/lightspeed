@@ -117,7 +117,7 @@ def test_the_core_needs_no_matplotlib(tmp_path: Path) -> None:
         import lightspeed, seriessource as ss
         np.save({str(tmp_path / "y.npy")!r}, np.arange(10000.0))
         spec = ss.from_npy({str(tmp_path / "y.npy")!r}, step="1 s")
-        with lightspeed.RecordingView(spec, cache_dir={str(tmp_path / "cache")!r}) as view:
+        with lightspeed.RecordingView(spec, cache_folder={str(tmp_path / "cache")!r}) as view:
             frame = view.frame(0, 9999, width_px=100)
         assert frame is not None and len(frame.x) > 0
         assert not any(m == "matplotlib" or m.startswith("matplotlib.") for m in sys.modules)

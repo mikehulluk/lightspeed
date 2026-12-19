@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as folder:
     # seconds, a range, so x is seconds.
     spec = ss.from_hdf5(folder / "run.h5", "/force", step="1 ms")
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_folder=cache)
     print(ax.get_xlim())                         # (0.0, 999.999)
     print(plot.badge.get_text())                 # min/max · ~1,024 samples/bucket
 
@@ -50,14 +50,14 @@ with tempfile.TemporaryDirectory() as folder:
     spec = ss.from_csv(folder / "trial.csv", x="Time (s)", columns=[ss.Column("Time (s)", "double", unit="s")])
     fig, ax = plt.subplots()
     try:
-        lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
+        lightspeed.mpl.plot_series(ax, spec, cache_folder=cache)
     except ValueError as error:
         print("raised:", error)  # trial has more than one column to plot: name one with column= ('Position (mm)', 'Force (N)')
-    lightspeed.mpl.plot_series(ax, spec, "Force (N)", cache_dir=cache)
+    lightspeed.mpl.plot_series(ax, spec, "Force (N)", cache_folder=cache)
     print(ax.get_xlim())                         # (0.0, 4.99)
 
     try:
-        lightspeed.mpl.plot_series(ax, spec, "Force", cache_dir=cache)
+        lightspeed.mpl.plot_series(ax, spec, "Force", cache_folder=cache)
     except ValueError as error:
         print("raised:", error)  # trial has no column 'Force'; its columns are 'Time (s)', 'Position (mm)', 'Force (N)'
 

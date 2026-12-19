@@ -37,11 +37,11 @@ def cache_limit(limit: int | None = None) -> int:
     return _limit
 
 
-def open_pyramid(cache_dir: Path, key: str) -> Pyramid | None:
+def open_pyramid(cache_folder: Path, key: str) -> Pyramid | None:
     """The pyramid named `key`, or None if there is none, or its file is not
     a sound one; any other error (no permission, too many open files)
     raises. Opening it counts as using it, for the cache cap."""
-    path = Path(cache_dir) / f"{key}.h5"
+    path = Path(cache_folder) / f"{key}.h5"
     try:
         pyramid = _read(path, key)
     except FileNotFoundError:
@@ -98,7 +98,7 @@ def _read(path: Path, key: str) -> Pyramid:
             raise CacheCorruptError(f"{path} is not a whole pyramid: {error}") from error
 
 
-def get_or_build(cache_dir: Path, key: str, read: Rows, *, length: int, chunk_size: int, dtype: np.dtype,
+def get_or_build(cache_folder: Path, key: str, read: Rows, *, length: int, chunk_size: int, dtype: np.dtype,
                  x_dtype: np.dtype | None, hints: tuple[str, str] = ("", ""),
                  progress: Callable[[int], None] | None = None) -> Pyramid:
     """The pyramid named `key`, built from `read` if it is not there.
@@ -107,13 +107,13 @@ def get_or_build(cache_dir: Path, key: str, read: Rows, *, length: int, chunk_si
     once it has it: another process may have just built it. `hints` (the
     source's path, and what of it) are written for people, never read.
     """
-    with _lock(Path(cache_dir), f"build-{key[:16]}"):
-        pyramid = open_pyramid(cache_dir, key)
+    with _lock(Path(cache_folder), f"build-{key[:16]}"):
+        pyramid = open_pyramid(cache_folder, key)
         if pyramid is not None:
             return pyramid
         levels = build_levels(read, length, chunk_size, irregular=x_dtype is not None, where=" ".join(hints),
                               progress=progress)
-        path = Path(cache_dir) / f"{key}.h5"
+        path = Path(cache_folder) / f"{key}.h5"
         _write(path, key=key, length=length, chunk_size=chunk_size, levels=levels, dtype=dtype, x_dtype=x_dtype,
                hints=hints)
         return Pyramid.of(levels, length, chunk_size, path)
@@ -164,12 +164,12 @@ def _write(path: Path, *, key: str, length: int, chunk_size: int, levels: list[L
         raise
 
 
-def keep_within_limit(cache_dir: Path, keep: set[Path]) -> None:
+def keep_within_limit(cache_folder: Path, keep: set[Path]) -> None:
     """Removes the pyramids opened least recently until the folder holds at
     most `cache_limit()` bytes of them; never those in `keep`, which a view
     has just opened or built."""
     found = []
-    for path in Path(cache_dir).glob("*.h5"):
+    for path in Path(cache_folder).glob("*.h5"):
         try:
             stat = path.stat()
         except OSError:
@@ -188,11 +188,11 @@ def keep_within_limit(cache_dir: Path, keep: set[Path]) -> None:
         total -= size
 
 
-def _lock(cache_dir: Path, name: str) -> Any:
+def _lock(cache_folder: Path, name: str) -> Any:
     """A lock other processes honour (filelock's: `flock`, or `msvcrt` on
     Windows), for one thing in the cache folder: `locks/<name>.lock`."""
     from filelock import FileLock
 
-    locks = cache_dir / "locks"
+    locks = cache_folder / "locks"
     locks.mkdir(parents=True, exist_ok=True)
     return FileLock(locks / f"{name}.lock")

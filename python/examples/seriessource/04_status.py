@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as folder:
     spec = ss.from_hdf5(folder / "run.h5", "/force", step="1 ms", status={"force": "/force_status"}, codes=codes)
 
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, label="force", cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, label="force", cache_folder=cache)
     print([text.get_text() for text in ax.legend().get_texts()])   # ['force', 'saturated', 'dropped']
 
     # Zoomed in, the line breaks at each dropped row, and a red cross marks it.
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     # another way builds nothing. A caller's missing_styles, by code, wins.
     built = []
     fig, ax = plt.subplots()
-    lightspeed.mpl.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append(done),
+    lightspeed.mpl.plot_series(ax, spec, cache_folder=cache, progress=lambda done, total: built.append(done),
                            missing_styles={9: lightspeed.MissingStyle(label="dropout", marker="circle", color="blue")})
     print([text.get_text() for text in ax.legend().get_texts()], built)   # ['saturated', 'dropout'] []
 
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as folder:
         f["force_status"] = status
     other = ss.from_hdf5(folder / "other.h5", "/force", step="1 ms", status={"force": "/force_status"}, codes=codes)
     try:
-        lightspeed.mpl.plot_series(plt.subplots()[1], other, cache_dir=cache)
+        lightspeed.mpl.plot_series(plt.subplots()[1], other, cache_folder=cache)
     except ss.SourceChangedError as error:
         print("raised:", error)            # ... row 500: status code 3 is not declared in statusCodes
 

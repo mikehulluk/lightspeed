@@ -134,7 +134,7 @@ only in `lightspeed.mpl` (`import lightspeed.mpl`).
 
 ## Cache folder
 
-`cache_dir=...` if given; otherwise `$LIGHTSPEED_CACHE_DIR`, then
+`cache_folder=...` if given; otherwise `$LIGHTSPEED_CACHE_FOLDER`, then
 `lightspeed/` in the user's cache folder, `ss.user_cache_folder()`, where
 seriessource keeps its downloads too: `%LOCALAPPDATA%` on Windows,
 `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` elsewhere. It holds at most 10 GB of pyramids

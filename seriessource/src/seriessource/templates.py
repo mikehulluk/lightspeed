@@ -231,7 +231,7 @@ class RecordingSpecTemplate:
     _: KW_ONLY
     files: Glob
     tables: Iterable[TableTemplate]
-    updates: str | None = None  # none (default), append, replace
+    updates: str = "none"  # or append, replace (section 11.2)
     drop: str | None = None  # oldest
     title: str | None = None
     provenance: Mapping[str, Any] | None = None
@@ -258,12 +258,12 @@ class RecordingSpecTemplate:
                     "have no part" if self.parts_from_files else
                     "a template's tables each have a part, written with file patterns (or the template has "
                     "parts_from_files=True)"))
-        if self.updates is not None and self.updates not in UPDATES:
+        if self.updates not in UPDATES:
             raise SpecError(f"updates is one of {', '.join(UPDATES)}, not {self.updates!r}")
         if self.drop is not None:
             if self.drop != "oldest":
                 raise SpecError(f"drop is \"oldest\", not {self.drop!r}")
-            if self.mode != "append":
+            if self.updates != "append":
                 raise SpecError("drop=\"oldest\" goes with updates=\"append\": files that come and go")
             for table in tables if not self.parts_from_files else ():  # files' own ranges do not move
                 if any(isinstance(array, Range) for array in table.part.arrays.values()):
@@ -279,17 +279,13 @@ class RecordingSpecTemplate:
         _all_safe({"files": self.files.pattern, "id": self.id, "title": self.title, "provenance": self.provenance},
                   "template")
 
-    @property
-    def mode(self) -> str:
-        return self.updates or "none"
-
     def _recording(self, tables: list[Table]) -> RecordingSpec:
         return RecordingSpec(self.id, tables=tables, title=self.title, provenance=self.provenance, status_codes=self.status_codes)
 
     # -- identity (templateSha256)
 
     def _identity_json(self) -> dict[str, Any]:
-        obj: dict[str, Any] = {"files": self.files.pattern, "updates": self.mode, "drop": self.drop}
+        obj: dict[str, Any] = {"files": self.files.pattern, "updates": self.updates, "drop": self.drop}
         if self.parts_from_files:
             obj["partsFromFiles"] = True
         if self.status_codes is not None:
@@ -320,9 +316,10 @@ class RecordingSpecTemplate:
         obj: dict[str, Any] = {"seriessource": VERSION, "kind": "template", "files": self.files.to_json(base)}
         if self.parts_from_files:
             obj["partsFromFiles"] = True
-        for name in ("updates", "drop"):
-            if getattr(self, name) is not None:
-                obj[name] = getattr(self, name)
+        if self.updates != "none":
+            obj["updates"] = self.updates
+        if self.drop is not None:
+            obj["drop"] = self.drop
         obj["id"] = self.id
         if self.title is not None:
             obj["title"] = self.title
@@ -364,7 +361,7 @@ class RecordingSpecTemplate:
                                         x=_optional(entry, "x", str, name), gap_over=_optional(entry, "gapOver", str, name)))
         codes = obj.get("statusCodes")
         return cls(_required(obj, "id", str, "template"), files=Glob(pattern), tables=tables,
-                   updates=_optional(obj, "updates", str, "template"), drop=_optional(obj, "drop", str, "template"),
+                   updates=_optional(obj, "updates", str, "template") or "none", drop=_optional(obj, "drop", str, "template"),
                    title=_optional(obj, "title", str, "template"),
                    provenance=_optional(obj, "provenance", dict, "template"),
                    status_codes=None if codes is None else [StatusCode.from_json(c) for c in codes],
@@ -391,9 +388,9 @@ class RecordingSpecTemplate:
         files = self.files.match()
         if since is not None:
             previous = self._previous(since)
-        if since is None or self.mode == "replace":
+        if since is None or self.updates == "replace":
             return self._scan_new(files, [[] for _ in self.tables], [None] * len(self.tables))
-        if self.mode == "none":
+        if self.updates == "none":
             return self._unchanged(files, since, previous)
         return self._grow(files, since, previous)
 
@@ -490,7 +487,7 @@ class RecordingSpecTemplate:
         """`parts` (each table's parts so far) with a part for each new file."""
         parts = [list(p) for p in parts]
         for number, matched in enumerate(files):
-            is_open = self.mode == "append" and number == len(files) - 1
+            is_open = self.updates == "append" and number == len(files) - 1
             try:
                 made = self._parts_for(matched, [None] * len(self.tables), final=not is_open, new=True)
             except Waiting:  # only the open part waits
@@ -606,7 +603,7 @@ class RecordingSpecTemplate:
         files = self.files.match()
         specs = [(path, self._load_file(path)) for path in files]
         new = list(zip(*[self._file_parts(path, spec) for path, spec in specs]))  # [table][file]
-        if since is None or self.mode == "replace":
+        if since is None or self.updates == "replace":
             if since is not None:
                 self._from_this(since)
             return self._assemble(specs)
@@ -620,7 +617,7 @@ class RecordingSpecTemplate:
         def name(entry: tuple[Part, ...]) -> str:
             return str(next(a for part in entry for _, _, a in part.all_arrays()).file)
 
-        if self.mode == "none":
+        if self.updates == "none":
             if entries != old:
                 gone = [e for e in old if e not in entries]
                 if gone and not present(gone[0]):
@@ -761,7 +758,7 @@ class Follow:
         else:
             self.reason = None
         scanned = template.scan() if saved is None else template.scan(since=saved)
-        if saved is not None and template.mode == "replace" and _located(scanned) != _located(saved):
+        if saved is not None and template.updates == "replace" and _located(scanned) != _located(saved):
             self.reason = "replaced"
         self.from_scratch = self.reason is not None
         self.scanned = scanned

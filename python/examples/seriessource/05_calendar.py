@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as folder:
     spec = ss.from_csv(folder / "monthly.csv", x="month", columns=[ss.Column("month", "calendarPeriod")])
     print(ss.axis_kind(spec.tables[0]))            # dates
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_folder=cache)
     print([mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()])
     # ['2024-01-01', '2024-02-01', '2024-03-01']
 
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as folder:
     spec = ss.from_csv(folder / "daily.csv", step="1 day", start="2024-03-30", time_zone="Europe/London")
     print(ss.axis_kind(spec.tables[0]))            # utc
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_folder=cache)
     for x in plot.lines[0].get_xdata()[:3]:
         print(mdates.num2date(x))
     # 2024-03-30 00:00:00+00:00

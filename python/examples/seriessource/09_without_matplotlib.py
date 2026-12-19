@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as folder:
     np.save(folder / "y.npy", np.sin(np.arange(1_000_000) / 1000))
     spec = ss.from_npy(folder / "y.npy", step="1 ms")
 
-    with lightspeed.RecordingView(spec, cache_dir=folder / "cache") as view:
+    with lightspeed.RecordingView(spec, cache_folder=folder / "cache") as view:
         print(view.axis_kind)                       # elapsed s
         x0, x1 = view.full_x_range()
         frame = view.frame(x0, x1, width_px=800)

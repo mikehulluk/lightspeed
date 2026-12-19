@@ -216,7 +216,7 @@ spec = ss.RecordingSpec(id="m", tables=[ss.Table("t", columns=[ss.Column("time",
     x="time")])
 resource.setrlimit(resource.RLIMIT_NOFILE, (128, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 for attempt in ("built", "opened"):
-    with lightspeed.RecordingView(spec, cache_dir=folder / "cache") as view:
+    with lightspeed.RecordingView(spec, cache_folder=folder / "cache") as view:
         frame = view.frame(*view.full_x_range(), width_px=4 * parts)
         assert np.nanmax(frame.y_max) == parts + 98, np.nanmax(frame.y_max)
         view.frame(0, parts * 100 / 2, width_px=50)

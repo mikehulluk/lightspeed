@@ -18,7 +18,7 @@ import lightspeed  # noqa: E402
 def own_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Every test caches in a folder of its own, with the default cap."""
     cache = tmp_path / "default-cache"
-    monkeypatch.setenv("LIGHTSPEED_CACHE_DIR", str(cache))
+    monkeypatch.setenv("LIGHTSPEED_CACHE_FOLDER", str(cache))
     limit = lightspeed.cache_limit()
     yield cache
     lightspeed.cache_limit(limit)
@@ -65,7 +65,7 @@ def view_of(tmp_path: Path, chunk_size):
     views = []
 
     def make(spec: ss.RecordingSpec, column: str | None = None, **options) -> lightspeed.RecordingView:
-        options.setdefault("cache_dir", tmp_path / "cache")
+        options.setdefault("cache_folder", tmp_path / "cache")
         if "chunk_size" in options:
             chunk_size(options.pop("chunk_size"))
         view = lightspeed.RecordingView(spec, column, **options)

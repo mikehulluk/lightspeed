@@ -24,7 +24,7 @@ def _build(tmp_path: Path, n: int = 4096, values: np.ndarray | None = None, name
     """(piece, spec) of a one-part spec, its view open; the piece places rows at x = row."""
     values = np.sin(np.linspace(0, 20, n)) if values is None else values
     spec = npy_spec(tmp_path, values, name=name)
-    view = lightspeed.RecordingView(spec, cache_dir=tmp_path / "cache")
+    view = lightspeed.RecordingView(spec, cache_folder=tmp_path / "cache")
     return view.pieces[0], spec
 
 
@@ -66,7 +66,7 @@ def test_zoom_sync_creates_one_artist_set_and_updates_in_place(tmp_path: Path) -
     piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50)
+        sync = plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=50)
         assert len(ax.lines) == 2  # min, max; nothing missing, so no marks
         assert len(ax.collections) == 1
 
@@ -85,7 +85,7 @@ def test_zoom_sync_disconnect_stops_updates(tmp_path: Path) -> None:
     piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50)
+        sync = plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=50)
         sync.close()
 
         before_x = np.array(sync.lines[0].get_xdata())
@@ -120,7 +120,7 @@ def test_plot_envelope_fill_colour_and_alpha_are_configurable(tmp_path: Path) ->
         assert matplotlib.colors.to_rgb(line_max.get_color()) == (1.0, 0.0, 0.0)
         assert tuple(fill.get_facecolor()[0]) == (0.0, 0.0, 1.0, 0.25)
 
-        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50, color="green", fill_alpha=0.5)
+        sync = plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=50, color="green", fill_alpha=0.5)
         assert matplotlib.colors.to_rgb(sync.lines[0].get_color()) == matplotlib.colors.to_rgb("green")
         assert tuple(sync.fill.get_facecolor()[0]) == matplotlib.colors.to_rgb("green") + (0.5,)
         sync.close()
@@ -158,7 +158,7 @@ def test_zoom_sync_indicator_tracks_raw_vs_envelope(tmp_path: Path) -> None:
     piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50)
+        sync = plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=50)
         assert sync.badge is not None
         assert sync.badge.get_text().startswith("min/max")
 
@@ -176,7 +176,7 @@ def test_zoom_sync_indicator_can_be_disabled(tmp_path: Path) -> None:
     piece, spec = _build(tmp_path, n=8192)
     fig, ax = plt.subplots()
     try:
-        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50, indicator=False)
+        sync = plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=50, indicator=False)
         assert sync.badge is None
         assert len(ax.texts) == 0
     finally:
@@ -190,12 +190,12 @@ def test_target_buckets_caps_the_pixel_resolution(tmp_path: Path) -> None:
     fig.canvas.draw()
     try:
         # Drawn: one bucket per pixel column of the axes.
-        sync = plot_series(ax, spec, cache_dir=tmp_path / "cache")
+        sync = plot_series(ax, spec, cache_folder=tmp_path / "cache")
         assert sync.view.buckets_for(sync._width_px()) == int(ax.get_window_extent().width)
         sync.close()
         # A cap lower than the width wins; one higher does nothing.
-        assert plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=50).view.buckets_for(sync._width_px()) == 50
-        assert plot_series(ax, spec, cache_dir=tmp_path / "cache", target_buckets=10_000).view.buckets_for(sync._width_px()) == int(
+        assert plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=50).view.buckets_for(sync._width_px()) == 50
+        assert plot_series(ax, spec, cache_folder=tmp_path / "cache", target_buckets=10_000).view.buckets_for(sync._width_px()) == int(
             ax.get_window_extent().width
         )
     finally:
@@ -267,7 +267,7 @@ def test_installing_a_series_does_not_requery_the_ones_already_there(tmp_path: P
 
     figure = plt.figure()
     top, bottom = figure.subplots(2, 1, sharex=True)
-    syncs = [plot_series(axes, spec, cache_dir=tmp_path / "cache") for axes in (top, bottom) for _ in range(3)]
+    syncs = [plot_series(axes, spec, cache_folder=tmp_path / "cache") for axes in (top, bottom) for _ in range(3)]
     assert queries["count"] == len(syncs)
 
     # A real zoom still redraws every one of them, once.
@@ -320,7 +320,7 @@ def test_plot_series_builds_the_cache_and_draws_a_labelled_envelope(tmp_path: Pa
     spec = npy_spec(tmp_path, np.sin(np.linspace(0, 50, 20_000)))
     fig, ax = plt.subplots()
     try:
-        sync = plot_series(ax, spec, label="signal", color="C3", cache_dir=tmp_path / "cache")
+        sync = plot_series(ax, spec, label="signal", color="C3", cache_folder=tmp_path / "cache")
         assert isinstance(sync, SeriesPlot)
         line_min, line_max = sync.lines
         assert line_min.get_label() == "signal"

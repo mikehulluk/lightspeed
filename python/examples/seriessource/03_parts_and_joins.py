@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as folder:
 
     built = []
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, cache_dir=cache, progress=lambda done, total: built.append((done, total)))
+    plot = lightspeed.mpl.plot_series(ax, spec, cache_folder=cache, progress=lambda done, total: built.append((done, total)))
     print(built[-1])                    # (210000, 210000): rows of every part built, one pyramid each
     print(len(plot.view.pieces))        # 3
     print(ax.get_xlim())                # (0.0, 259.999)
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as folder:
                                "force": ss.Csv(folder / f"trial-{n}.csv", "Force (N)")})
                for n, origin in ((1, "2026-12-18T09:00:00Z"), (2, "2026-12-18T09:00:10Z"))])])
     fig, ax = plt.subplots()
-    plot = lightspeed.mpl.plot_series(ax, spec, "force", cache_dir=cache)
+    plot = lightspeed.mpl.plot_series(ax, spec, "force", cache_folder=cache)
     x, y = plot.lines[0].get_xdata(), plot.lines[0].get_ydata()
     seconds = (x[np.isnan(y)] - x[0]) * 86400
     print(seconds.round(3))             # [ 2.5   7.25 12.5 ]: the gaps, and the trials' break
