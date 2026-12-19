@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 
 import numpy as np
 
-from .arrays import Hdf5, Raw, _h5py, _os_error
+from .arrays import Hdf5, Raw, _h5py, _os_error, npy_header
 from .arrays2d import Array2D
 from .csvarrays import Csv
 from .errors import Error, NotDownloaded, SourceChangedError, SpecError
@@ -217,8 +217,7 @@ def _copy_npy(source: str, handle: int, rows: int) -> None:
     fmt = np.lib.format
     with open(source, "rb") as src:
         try:
-            version = fmt.read_magic(src)
-            shape, fortran, dtype = fmt._read_array_header(src, version)
+            shape, fortran, dtype = npy_header(src)
         except (ValueError, SyntaxError) as error:
             raise SourceChangedError(f"{source} is not a .npy file: {error}") from error
         offset = src.tell()
@@ -239,11 +238,9 @@ def _copy_npy(source: str, handle: int, rows: int) -> None:
 
 def _copy_npy_2d(source: str, handle: int, shape: tuple[int, int]) -> None:
     """A 2-D `.npy` file's header and values, as they are."""
-    fmt = np.lib.format
     with open(source, "rb") as src:
         try:
-            version = fmt.read_magic(src)
-            found, _fortran, dtype = fmt._read_array_header(src, version)
+            found, _fortran, dtype = npy_header(src)
         except (ValueError, SyntaxError) as error:
             raise SourceChangedError(f"{source} is not a .npy file: {error}") from error
         offset = src.tell()

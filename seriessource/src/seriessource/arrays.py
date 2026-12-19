@@ -1114,6 +1114,23 @@ class _RawCore(_Core):
             handle.close()
 
 
+def npy_header(handle: Any) -> tuple[tuple[int, ...], bool, np.dtype]:
+    """(shape, fortran order, dtype) of the `.npy` file open in `handle`,
+    which is left at its first value; ValueError if it is not one."""
+    fmt = np.lib.format
+    version = fmt.read_magic(handle)
+    if version == (1, 0):
+        return fmt.read_array_header_1_0(handle)
+    if version == (2, 0):
+        return fmt.read_array_header_2_0(handle)
+    read = getattr(fmt, "_read_array_header", None)
+    if read is None:  # numpy 2 keeps it in its implementation module
+        from numpy.lib import _format_impl
+
+        read = _format_impl._read_array_header
+    return read(handle, version)
+
+
 class _NpyCore(_RawCore):
     """A `.npy` file: a raw packed array whose type, offset and length its
     header gives."""
@@ -1123,16 +1140,9 @@ class _NpyCore(_RawCore):
 
     def _header(self) -> tuple[int, np.dtype, int]:
         """(rows, dtype, data offset), read from the open handle."""
-        fmt = np.lib.format
         self._handle.seek(0)
         try:
-            version = fmt.read_magic(self._handle)
-            if version == (1, 0):
-                shape, fortran, dtype = fmt.read_array_header_1_0(self._handle)
-            elif version == (2, 0):
-                shape, fortran, dtype = fmt.read_array_header_2_0(self._handle)
-            else:
-                shape, fortran, dtype = fmt._read_array_header(self._handle, version)
+            shape, fortran, dtype = npy_header(self._handle)
         except (ValueError, SyntaxError) as error:
             raise SourceChangedError(f"{self.path} is not a .npy file: {error}") from error
         if len(shape) != 1:

@@ -32,6 +32,7 @@ from .arrays import (
     _expect_object,
     _h5py,
     _Hdf5Core,
+    npy_header,
     _NpyCore,
     _optional,
     _os_error,
@@ -463,11 +464,9 @@ class _Raw2DCore(_Core2D, _RawCore):
 
 class _Npy2DCore(_Core2D, _NpyCore):
     def _open(self) -> None:
-        fmt = np.lib.format
         self._handle = open(self.path, "rb")
         try:
-            version = fmt.read_magic(self._handle)
-            shape, fortran, dtype = fmt._read_array_header(self._handle, version)
+            shape, fortran, dtype = npy_header(self._handle)
         except (ValueError, SyntaxError) as error:
             raise SourceChangedError(f"{self.path} is not a .npy file: {error}") from error
         if len(shape) != 2:
