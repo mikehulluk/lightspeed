@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as folder:
     print(daily.tables[0].columns["day"])
     # Column('day', 'date', time_zone='Europe/London')      the x column the helper adds
     with daily.open() as recording:
-        print(next(recording.table_of("value").parts()).x.read(0, 3))
+        print(recording.column("day").read(0, 3))
         # ['2024-03-30' '2024-03-31' '2024-04-01']   (2024-03-31 is 23 hours long in London)
 
     # In JSON, the part's x array is {"kind": "range", "start": "2024-03-30", "step": "1 day"};

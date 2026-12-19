@@ -23,8 +23,8 @@ import numpy as np
 
 from .arrays import _plain_int
 from .canonical import digest
-from .csvarrays import Csv, CsvShare
-from .errors import Error, SourceChangedError
+from .csvarrays import Csv, CsvShare, _type_of
+from .errors import Error, SourceChangedError, SpecError
 from .hashing import BLOCK_ROWS
 from .images import ImageReaders
 from .ranges import Range, exact_key, key_gap, parse_period, period_kind
@@ -230,6 +230,77 @@ class PartReader:
 
     def __repr__(self) -> str:
         return f"<PartReader {self.number}: positions {self.positions}>"
+
+
+class ColumnReader:
+    """One column of an open recording, read through every part of its
+    table (section 7.4). Rows are addressed by table position: `positions`
+    is the first and the one after the last, from the table's
+    `firstPosition`. `read()` gives every row; `read(start, stop)` the rows
+    at those positions, across parts. `status` reads the column's status
+    codes the same way, or is None when no part gives them."""
+
+    def __init__(self, table: "TableReader", name: str, kind: str = "arrays") -> None:
+        self.table = table
+        self.name = name
+        self._kind = kind
+        self._parts: list[PartReader] | None = None
+
+    def _all(self) -> list[PartReader]:
+        if self._parts is None:
+            self._parts = list(self.table.parts())
+        return self._parts
+
+    @property
+    def positions(self) -> tuple[int, int]:
+        parts = self._all()
+        first = self.table.table.first_position or 0
+        return (first, parts[-1].positions[1]) if parts else (first, first)
+
+    @property
+    def length(self) -> int:
+        low, high = self.positions
+        return high - low
+
+    @property
+    def dtype(self) -> np.dtype:
+        dtype, nullable = _open_type(self.table.table, self.name, self._kind)
+        if self.name == self.table.table.x and self._kind == "arrays":
+            for part in self._all():
+                return part.arrays[self.name].dtype  # a range's type is the one it gives
+        return _type_of(dtype, nullable)
+
+    @property
+    def status(self) -> "ColumnReader | None":
+        if self._kind == "status":
+            return None
+        if not any(self.name in (part.status or {}) for part in self.table.table.parts):
+            return None
+        return ColumnReader(self.table, self.name, "status")
+
+    def read(self, start: int | None = None, stop: int | None = None) -> np.ndarray:
+        low, high = self.positions
+        start = low if start is None else start
+        stop = high if stop is None else stop
+        if not (_plain_int(start) and _plain_int(stop) and low <= start <= stop <= high):
+            raise IndexError(f"positions {start} to {stop} are not within column {self.name!r}'s {low} to {high}")
+        pieces = []
+        for part in self._all():
+            a, b = part.positions
+            if b <= start or a >= stop:
+                continue
+            readers = part.arrays if self._kind == "arrays" else part.status
+            if self.name not in readers:
+                raise SpecError(f"table {self.table.name!r}, part {part.number} gives no status for column "
+                                f"{self.name!r}, though other parts do")
+            pieces.append(readers[self.name].read(max(start, a) - a, min(stop, b) - a))
+        if not pieces:
+            return np.empty(0, dtype=self.dtype)
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+
+    def __repr__(self) -> str:
+        what = "status of " if self._kind == "status" else ""
+        return f"<ColumnReader {what}{self.name!r} of table {self.table.name!r}>"
 
 
 class TableReader:
@@ -537,6 +608,10 @@ class Recording:
         """The table holding `column`."""
         return self._tables[self.spec.table_of(column).name]
 
+    def column(self, name: str) -> ColumnReader:
+        """Column `name`, read through every part of its table."""
+        return ColumnReader(self.table_of(name), name)
+
     @property
     def tables(self) -> list[TableReader]:
         return list(self._tables.values())
@@ -582,4 +657,4 @@ class Recording:
         self.close()
 
 
-__all__ = ["MAX_OPEN_READERS", "ColumnSource", "PartReader", "RangeSource", "Recording", "TableReader"]
+__all__ = ["MAX_OPEN_READERS", "ColumnReader", "ColumnSource", "PartReader", "RangeSource", "Recording", "TableReader"]

@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as folder:
     with h5py.File(folder / "archive" / "run.h5", "a") as f:
         f["force"][70_000] = -1
     with moved.open() as recording:
-        force = next(recording.table_of("force").parts()).arrays["force"]
+        force = recording.column("force")
         print(force.read(0, 10))                  # block 0 is fine
         try:
             force.read(70_000, 70_010)

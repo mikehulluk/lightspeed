@@ -20,13 +20,6 @@ import numpy as np
 import seriessource as ss
 
 
-def column(spec, name):
-    """Every value of a column, through all its parts."""
-    with spec.open() as recording:
-        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
-    return np.concatenate(parts)
-
-
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     x = np.linspace(0, 1, 200_000)
@@ -42,7 +35,8 @@ with tempfile.TemporaryDirectory() as folder:
     part = spec.tables[0].parts[0]
     print(part.row_count, len(part.arrays["force"].check.blocks))   # 200000 4
 
-    values = column(spec, "force")
+    with spec.open() as recording:
+        values = recording.column("force").read()      # every row, through every part
     print(values.dtype, np.array_equal(values, force.astype(np.float64)))   # float64 True: exactly as written
 
     # The file holds its own spec: move it, and load it from where it is now.

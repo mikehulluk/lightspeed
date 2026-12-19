@@ -20,13 +20,6 @@ import numpy as np
 import seriessource as ss
 
 
-def column(spec, name):
-    """Every value of a column, through all its parts."""
-    with spec.open() as recording:
-        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
-    return np.concatenate(parts)
-
-
 rng = np.random.default_rng(7)
 values = rng.standard_normal(1000) * 10.0 ** rng.integers(-300, 300, 1000)
 values[:3] = [np.nan, np.inf, -np.inf]
@@ -37,7 +30,8 @@ with tempfile.TemporaryDirectory() as folder:
         with ss.RecordingWriter(folder / name) as out:
             out.table("t", columns=[ss.Column("v", "double")])     # no x: rows by number
             out.write("t", {"v": values})
-        back = column(out.spec, "v")
+        with out.spec.open() as recording:
+            back = recording.column("v").read()
         print(name, np.array_equal(back, values, equal_nan=True))   # exact.h5 True, then exact.csv True
 
     columns = [ss.Column("when", "datetime"), ss.Column("count", "integer")]

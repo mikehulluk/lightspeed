@@ -24,11 +24,11 @@ with tempfile.TemporaryDirectory() as folder:
 
     new = today.after(yesterday)       # raises unless yesterday's rows are still there, unchanged
     with new.open() as recording:
-        part = next(recording.table_of("log").parts())
-        print(part.positions)                         # (100000, 150000): positions carry on
-        print(part.x.start)                           # 100 (seconds, elapsed): 100,000 × 1 ms after 0, as in today
+        log = recording.column("log")
+        print(log.positions)                          # (100000, 150000): positions carry on
         print(new.tables[0].parts[0].arrays["time"])  # Range(start='0', step='0.001', start_row=100000)
-        print(part.arrays["log"].read(0, 3))    # [100000. 100001. 100002.]
+        print(log.read(100_000, 100_003))             # [100000. 100001. 100002.]
+        print(recording.column("time").read(100_000, 100_001))   # [100.]: 100,000 × 1 ms after 0, as in today
 
     # If earlier rows were rewritten, after() says so rather than skip them.
     data = np.arange(150_000, dtype=np.float64)

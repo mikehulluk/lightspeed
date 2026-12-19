@@ -638,3 +638,54 @@ def test_a_recording_of_5000_columns_is_made_and_searched_in_linear_time(tmp_pat
     with pytest.raises(ss.SpecError, match="'c7' is in two tables"):
         ss.RecordingSpec("r", [table, ss.Table("u", [ss.Column("c7", "double")],
                                                [ss.Part({"c7": ss.Npy(tmp_path / "v.npy")})])])
+
+
+# --- one column through every part (recording.column) ------------------------------
+
+
+def test_a_column_reads_through_every_part(tmp_path):
+    a, b = _npy(tmp_path / "a.npy", [1.0, 2.0, 3.0]), _npy(tmp_path / "b.npy", [4.0, 5.0])
+    empty = _npy(tmp_path / "e.npy", np.zeros(0))
+    spec = _spec(_table(parts=[ss.Part({"x": a}), ss.Part({"x": empty}), ss.Part({"x": b})]))
+    with spec.open() as recording:
+        column = recording.column("x")
+        assert column.positions == (0, 5) and column.length == 5 and column.dtype == np.float64
+        assert column.read().tolist() == [1, 2, 3, 4, 5]
+        assert column.read(2, 4).tolist() == [3, 4]
+        assert column.read(3, 3).tolist() == []
+        assert column.status is None
+        with pytest.raises(IndexError):
+            column.read(4, 6)
+
+
+def test_a_column_is_read_by_table_position(tmp_path):
+    a = _npy(tmp_path / "a.npy", [1.0, 2.0, 3.0])
+    spec = _spec(_table(parts=[ss.Part({"x": a})], first_position=100))
+    with spec.open() as recording:
+        column = recording.column("x")
+        assert column.positions == (100, 103)
+        assert column.read(101, 103).tolist() == [2, 3]
+        with pytest.raises(IndexError):
+            column.read(0, 1)
+
+
+def test_a_columns_status_reads_through_every_part(tmp_path):
+    x = [_npy(tmp_path / f"x{i}.npy", [1.0, 2.0]) for i in range(2)]
+    s = [_npy(tmp_path / f"s{i}.npy", [0, i]) for i in range(2)]
+    spec = _spec(_table(parts=[ss.Part({"x": x[i]}, status={"x": s[i]}) for i in range(2)]), codes=ss.VALID_INVALID)
+    with spec.open() as recording:
+        assert recording.column("x").status.read().tolist() == [0, 0, 0, 1]
+    unmarked = _spec(_table(parts=[ss.Part({"x": x[0]}, status={"x": s[0]}), ss.Part({"x": x[1]})]),
+                     codes=ss.VALID_INVALID)
+    with unmarked.open() as recording:
+        assert recording.column("x").status.read(0, 2).tolist() == [0, 0]
+        with pytest.raises(ss.SpecError, match="gives no status"):
+            recording.column("x").status.read()
+
+
+def test_a_range_x_column_reads_as_its_values(tmp_path):
+    a = _npy(tmp_path / "a.npy", [1.0, 2.0, 3.0])
+    spec = _spec(_table(columns=[ss.Column("t", "double", unit="s"), ss.Column("x", "double")], x="t",
+                        parts=[ss.Part({"t": ss.Range(0, "0.5"), "x": a})]))
+    with spec.open() as recording:
+        assert recording.column("t").read().tolist() == [0.0, 0.5, 1.0]

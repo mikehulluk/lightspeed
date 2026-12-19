@@ -756,7 +756,14 @@ between neighbouring rows further apart than it, part boundaries included.
 
 ```python
 with spec.open() as recording:            # opens no file yet
-    table = recording.table_of("force")
+    force = recording.column("force")     # one column, through every part of its table
+    force.read()                          # every row
+    force.read(70_000, 70_010)            # rows by table position, across parts
+    force.status                          # its status codes read the same way, or None
+    force.positions                       # (first, end): from the table's firstPosition
+
+    table = recording.table_of("force")   # part by part
+
     for part in table.parts():            # a PartReader for each part with rows
         part.positions                    # (first, end)
         part.x                            # the x column's ArraySource (a RangeSource for a range), or None
@@ -786,6 +793,13 @@ so a followed folder of a thousand files does not open them all):
   type's rules, undeclared status codes, a decreasing x.
 
 `recording` closes every reader it opened when closed.
+
+**A `ColumnReader`** (`recording.column(name)`) reads one column through
+every part of its table, by table position: `positions`, `length`, `dtype`
+(the column's type as it opens), `read(start=None, stop=None)` (the whole
+column by default; outside `positions`, `IndexError`) and `status`, a
+`ColumnReader` of its codes, or None when no part gives them. Reading the
+status of a part that gives none, while others do, is a `SpecError`.
 
 **A `PartReader`** is a part opened for reading (decided 2026-12-18, named
 as `ArrayReader` is for an `ArraySpec`): its `table` (the `ss.Table`), the

@@ -62,8 +62,8 @@ with tempfile.TemporaryDirectory() as folder:
 
     spec = ss.RecordingSpec(id="lab", tables=[spectrum, on_the_clock])
     with spec.open() as recording:
-        print(next(recording.table_of("power").parts()).x.read(0, 3))   # [0.  0.5 1. ]
-        print(next(recording.table_of("force").parts()).x.read(0, 3))
+        print(recording.column("frequency").read(0, 3))   # [0.  0.5 1. ]
+        print(recording.column("time").read(0, 3))
         # ['2026-12-18T09:00:00.000000000' '2026-12-18T09:00:00.010000000' '2026-12-18T09:00:00.030000000']
 
     # Not covered, as now: 2-D data (images, a spectrogram as one matrix).

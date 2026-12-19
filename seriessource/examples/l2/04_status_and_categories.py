@@ -29,10 +29,9 @@ with tempfile.TemporaryDirectory() as folder:
                         categories={"state": {0: "idle", 3: "running", 7: "fault"}})
 
     with spec.open() as recording:
-        part = next(recording.table_of("force").parts())
-        print(part.arrays["force"].read(0, 5))   # [ 1.   1.2 99.   1.1  nan]
-        print(part.status["force"].read(0, 5))   # [0 0 2 0 1]: rows 2 and 4 are missing, and why
-        print(part.arrays["state"].read(0, 5))   # [0 3 3 7 0]
+        print(recording.column("force").read())          # [ 1.   1.2 99.   1.1  nan]
+        print(recording.column("force").status.read())   # [0 0 2 0 1]: rows 2 and 4 are missing, and why
+        print(recording.column("state").read())          # [0 3 3 7 0]
         print(spec.tables[0].columns["state"].categories[7])  # fault
 
     # A code not declared raises when read, naming the row; so does a
@@ -40,9 +39,8 @@ with tempfile.TemporaryDirectory() as folder:
     with h5py.File(folder / "run.h5", "a") as f:
         f["force_status"][1] = 5
     with spec.open() as recording:
-        part = next(recording.table_of("force").parts())
         try:
-            part.status["force"].read(0, 5)
+            recording.column("force").status.read()
         except ss.SourceChangedError as error:
             print("raised:", error)                     # ... row 1: status code 5 is not declared
 

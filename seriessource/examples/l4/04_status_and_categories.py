@@ -12,16 +12,8 @@ Run: uv run --with h5py python examples/l4/04_status_and_categories.py
 import tempfile
 from pathlib import Path
 
-import numpy as np
 
 import seriessource as ss
-
-
-def column(spec, name):
-    """Every value of a column, through all its parts."""
-    with spec.open() as recording:
-        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
-    return np.concatenate(parts)
 
 
 codes = (ss.StatusCode(0, "valid", label="ok"), ss.StatusCode(9, "absent", label="dropout", marker="cross"))
@@ -37,9 +29,8 @@ with tempfile.TemporaryDirectory() as folder:
         out.write("t", {"force": [0.0, 4.0], "state": [3, 0]}, status={"force": [9, 0]})
 
     with out.spec.open() as recording:
-        part = next(recording.table_of("force").parts())
-        print(part.status["force"].read(0, 4).tolist())    # [0, 0, 9, 0]
-    print(column(out.spec, "state").tolist())                   # [0, 3, 3, 0]: codes; labels are the column's
+        print(recording.column("force").status.read().tolist())   # [0, 0, 9, 0]
+        print(recording.column("state").read().tolist())          # [0, 3, 3, 0]: codes; labels are the column's
     print(out.spec.column("state").categories)                  # {0: 'idle', 3: 'running'}
 
     try:

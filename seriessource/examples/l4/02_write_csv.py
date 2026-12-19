@@ -18,13 +18,6 @@ import numpy as np
 import seriessource as ss
 
 
-def column(spec, name):
-    """Every value of a column, through all its parts."""
-    with spec.open() as recording:
-        parts = [p.arrays[name].read(0, p.row_count) for p in recording.table_of(name).parts()]
-    return np.concatenate(parts)
-
-
 with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     times = np.array(["2026-12-18T09:00:00.000000001", "2026-12-18T09:00:00.5", "2026-12-18T09:00:02"],
@@ -44,5 +37,6 @@ with tempfile.TemporaryDirectory() as folder:
 
     spec = ss.load(folder / "run.ssrec")
     print(spec == out.spec)                                    # True
-    print(column(spec, "note").tolist())                  # ['ok; fine', '', None]: empty text and no value differ
-    print(column(spec, "time")[0])                        # 2026-12-18T09:00:00.000000001
+    with spec.open() as recording:
+        print(recording.column("note").read().tolist())        # ['ok; fine', '', None]: empty text and no value differ
+        print(recording.column("time").read(0, 1)[0])          # 2026-12-18T09:00:00.000000001
