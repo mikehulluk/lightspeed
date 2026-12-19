@@ -108,7 +108,8 @@ def _json_type(value: Any) -> str:
 
 def dumps(package: FigurePackage) -> bytes:
     """`package` as the bytes of its `spec.json`, every rule of the format
-    checked first (FormatError, naming the place)."""
+    checked first (FormatError, naming the place; TypeError for a
+    numpy scalar, where a Python number is wanted)."""
     if not isinstance(package, FigurePackage):
         raise TypeError(f"dumps takes a pfig.FigurePackage, not {type(package).__name__}")
     rules.validate(package)
@@ -125,7 +126,7 @@ def _json(value: Any) -> Any:
     obj: dict[str, Any] = {} if value.KIND is None else {"kind": value.KIND}
     for item in fields_of(type(value)):
         field_value = getattr(value, item.name)
-        if field_value is None or (field_value == () and not item.required):
+        if field_value is None or (isinstance(field_value, tuple) and not field_value and not item.required):
             continue
         obj[item.json] = _json(field_value)
     return obj

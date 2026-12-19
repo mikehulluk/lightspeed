@@ -271,9 +271,23 @@ def test_text_is_unicode():
 
 
 def test_numbers_are_python_numbers():
-    bad(package(panel(height=np.int64(2))), "figure.panels[0].height", "must be a number")
     bad(package(panel(height=float("nan"))), "figure.panels[0].height", "not a finite number")
     bad(package(panel(legend=1)), "figure.panels[0].legend", "true or false")
+
+
+@pytest.mark.parametrize("value, python", [
+    (np.float64(2.0), "float(value)"), (np.float32(2.0), "float(value)"), (np.int64(2), "int(value)"),
+    (np.bool_(True), "bool(value)"),
+])
+def test_numpy_scalars_are_refused_as_type_errors_naming_their_place(value, python):
+    for check in (pfig.validate, pfig.dumps):
+        with pytest.raises(TypeError, match=r"figure\.panels\[0\]\.height: .* is a numpy .*Python") as caught:
+            check(package(panel(height=value)))
+        assert python in str(caught.value)
+    with pytest.raises(TypeError, match=r"^lineWidth: .*numpy float32"):
+        pfig.validate(pfig.Line(data=D, y="v", line_width=np.float32(1.0)))
+    with pytest.raises(TypeError, match=r"\.start\[0\]: .*numpy"):
+        pfig.dumps(package(panel(decorations=[pfig.Arrow(start=(np.float64(1.0), 2.0), end=(1.0, 2.0))])))
 
 
 def test_a_model_field_holds_the_classes_it_names():

@@ -30,7 +30,8 @@ def validate(obj: Any) -> None:
     model: a whole `FigurePackage`, or a part of one (a `Panel`, a `Line`,
     an axis...), checked by itself, as far as it can be without the rest
     (the ids it names are checked in a package). FormatError for the first
-    rule broken, its path from `obj`; TypeError for anything else."""
+    rule broken, its path from `obj`; TypeError for anything else, and for
+    a numpy scalar anywhere in it (use a Python number)."""
     if not hasattr(type(obj), "KIND") or not dataclasses.is_dataclass(obj):
         raise TypeError(f"pfig.validate takes an object of pfig's model, not {type(obj).__name__}")
     _check_object(obj, "")
@@ -58,6 +59,7 @@ def _check_field(item: Field, value: Any, path: str) -> None:
 
 
 def _check_value(hint: Any, value: Any, path: str) -> None:
+    _refuse_numpy(value, path)
     taken = shape(hint)
     classes = models(hint)
     if classes is not None:
@@ -125,6 +127,27 @@ def _check_one(base: Any, value: Any, path: str) -> None:
             raise FormatError(path, f"{value} is outside ±(2^53 − 1)")
     else:  # pragma: no cover - every annotation of the model is one of the above
         raise AssertionError(f"{path}: no check for {base!r}")
+
+
+_PYTHON_OF_NUMPY = (("bool", "bool"), ("integer", "int"), ("floating", "float"), ("str_", "str"))
+
+
+def _refuse_numpy(value: Any, path: str) -> None:
+    """A numpy scalar (np.float64, np.float32, np.int64, np.bool_...) is
+    refused, as TypeError naming its place: the model holds Python's own
+    values, which are what JSON writes. np.float64 is a float, so this is
+    checked by module, not by isinstance."""
+    if type(value).__module__ != "numpy":
+        return
+    import sys
+
+    numpy = sys.modules["numpy"]
+    python = next((name for kind, name in _PYTHON_OF_NUMPY if isinstance(value, getattr(numpy, kind))), None)
+    advice = f"use a Python {'number' if python in ('int', 'float') else 'value'}"
+    if python is not None:
+        advice += f", {python}(value)"
+    where = f"{path}: " if path else ""
+    raise TypeError(f"{where}{value!r} is a numpy {type(value).__name__}: pfig takes Python's own values; {advice}")
 
 
 def _python_type(value: Any) -> str:
