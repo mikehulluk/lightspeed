@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from typing import Any
 
 import numpy as np
@@ -106,6 +106,7 @@ class Array2D(_FileSpec):
 
     kind: str
     file: File
+    _: KW_ONLY
     dataset: str | None = None
     dtype: str | None = None
     shape: tuple[int, int] | None = None

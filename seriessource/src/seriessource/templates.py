@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Iterable, Mapping
 
 from .arrays import _os_error, selection_key
@@ -154,6 +154,7 @@ class TableTemplate:
     before's."""
 
     name: str
+    _: KW_ONLY
     columns: Iterable[Column]
     part: Part | None = None
     x: str | None = None
@@ -168,7 +169,7 @@ class TableTemplate:
         if not isinstance(self.part, Part):
             raise SpecError(f"table template {self.name!r}: part is an ss.Part")
         # The table's own rules (columns, x, the part's arrays).
-        table = Table(self.name, self.columns, [self.part], self.x, self.gap_over)
+        table = Table(self.name, columns=self.columns, parts=[self.part], x=self.x, gap_over=self.gap_over)
         object.__setattr__(self, "columns", table.columns)
         object.__setattr__(self, "gap_over", table.gap_over)
         where = f"table template {self.name!r}"
@@ -191,7 +192,7 @@ class TableTemplate:
                             "can be told by its file")
 
     def _table(self, parts: Iterable[Part] = (), first_position: int | None = None) -> Table:
-        return Table(self.name, self.columns, parts, self.x, self.gap_over, first_position)
+        return Table(self.name, columns=self.columns, parts=parts, x=self.x, gap_over=self.gap_over, first_position=first_position)
 
     def fill(self, matched: str) -> Part:
         """The part for one matched file, unchecked (a range as written)."""
@@ -199,7 +200,7 @@ class TableTemplate:
             return spec if isinstance(spec, Range) else replace(spec, file=spec.file.fill(matched))
         part = self.part
         return Part({k: filled(v) for k, v in part.arrays.items()},
-                    {k: filled(v) for k, v in part.status.items()} if part.status else None)
+                    status={k: filled(v) for k, v in part.status.items()} if part.status else None)
 
     def file_of(self, part: Part) -> str:
         """The matched file a scanned part was made for."""
@@ -225,9 +226,10 @@ class RecordingSpecTemplate:
     """A rule that makes a `RecordingSpec` from the files a glob matches
     (section 8)."""
 
+    id: str
+    _: KW_ONLY
     files: Glob
     tables: Iterable[TableTemplate]
-    id: str
     updates: str | None = None  # none (default), append, replace
     drop: str | None = None  # oldest
     title: str | None = None
@@ -281,7 +283,7 @@ class RecordingSpecTemplate:
         return self.updates or "none"
 
     def _recording(self, tables: list[Table]) -> RecordingSpec:
-        return RecordingSpec(self.id, tables, self.title, self.provenance, self.status_codes)
+        return RecordingSpec(self.id, tables=tables, title=self.title, provenance=self.provenance, status_codes=self.status_codes)
 
     # -- identity (templateSha256)
 
@@ -355,17 +357,18 @@ class RecordingSpecTemplate:
             _expect_object(entry, "a table template", {"name", "x", "gapOver", "columns", "part"})
             name = _required(entry, "name", str, "table template")
             part = _optional(entry, "part", dict, name)
-            tables.append(TableTemplate(name, [Column.from_json(c) for c in _required(entry, "columns", list, name)],
-                                        None if part is None else
+            tables.append(TableTemplate(name, columns=[Column.from_json(c) for c in _required(entry, "columns", list, name)],
+                                        part=None if part is None else
                                         _part_from_json(part, entry, base, f"table template {name!r}", confine),
-                                        _optional(entry, "x", str, name), _optional(entry, "gapOver", str, name)))
+                                        x=_optional(entry, "x", str, name), gap_over=_optional(entry, "gapOver", str, name)))
         codes = obj.get("statusCodes")
-        return cls(Glob(pattern), tables, _required(obj, "id", str, "template"),
-                   _optional(obj, "updates", str, "template"), _optional(obj, "drop", str, "template"),
-                   _optional(obj, "title", str, "template"), _optional(obj, "provenance", dict, "template"),
-                   None if codes is None else [StatusCode.from_json(c) for c in codes],
-                   bool(_optional(obj, "partsFromFiles", bool, "template")),
-                   (confine, os.path.realpath(os.fspath(base))) if confine else False)
+        return cls(_required(obj, "id", str, "template"), files=Glob(pattern), tables=tables,
+                   updates=_optional(obj, "updates", str, "template"), drop=_optional(obj, "drop", str, "template"),
+                   title=_optional(obj, "title", str, "template"),
+                   provenance=_optional(obj, "provenance", dict, "template"),
+                   status_codes=None if codes is None else [StatusCode.from_json(c) for c in codes],
+                   parts_from_files=bool(_optional(obj, "partsFromFiles", bool, "template")),
+                   _confine=(confine, os.path.realpath(os.fspath(base))) if confine else False)
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the JSON form, the glob relative to its folder."""
@@ -536,7 +539,7 @@ class RecordingSpecTemplate:
                 taken[(kind, key)] = replace(getattr(filled, kind)[key], byte_range=first.byte_range,
                                              check=first.check)
             made.append(Part({k: taken.get(("arrays", k), v) for k, v in filled.arrays.items()},
-                             {k: taken[("status", k)] for k in filled.status} if filled.status else None,
+                             status={k: taken[("status", k)] for k in filled.status} if filled.status else None,
                              row_count=rows))
         return made
 

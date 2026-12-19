@@ -11,7 +11,7 @@ following: an image is one whole array in one file.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, fields
+from dataclasses import KW_ONLY, dataclass, fields
 from fractions import Fraction
 from typing import Any, Mapping
 
@@ -57,6 +57,7 @@ class ImageAxis:
     stores."""
 
     name: str | None = None
+    _: KW_ONLY
     unit: str | None = None
     label: str | None = None
     description: str | None = None
@@ -259,6 +260,7 @@ class Image:
 
     name: str
     values: Array2D
+    _: KW_ONLY
     dtype: str = "double"
     unit: str | None = None
     label: str | None = None
@@ -280,7 +282,7 @@ class Image:
         if self.dtype == "category" and self.categories is None:
             raise SpecError(f"{where} is a category image: give its categories, code: label")
         # Text, units and categories follow a column's rules.
-        column = Column(self.name, self.dtype, self.label, self.unit, self.description, categories=self.categories)
+        column = Column(self.name, self.dtype, label=self.label, unit=self.unit, description=self.description, categories=self.categories)
         object.__setattr__(self, "categories", column.categories)
         for name in ("row_axis", "column_axis"):
             axis = getattr(self, name)
@@ -359,8 +361,8 @@ class Image:
             if obj.get(key) is not None:
                 axes[field_name] = ImageAxis.from_json(obj[key], base=base, self_path=self_path, confine=confine)
         return cls(name, array2d_from_json(obj.get("values"), base=base, self_path=self_path, confine=confine),
-                   _required(obj, "dtype", str, where), _optional(obj, "unit", str, where),
-                   _optional(obj, "label", str, where), _optional(obj, "description", str, where), categories,
+                   dtype=_required(obj, "dtype", str, where), unit=_optional(obj, "unit", str, where),
+                   label=_optional(obj, "label", str, where), description=_optional(obj, "description", str, where), categories=categories,
                    **axes)
 
     def identity_json(self) -> dict[str, Any]:

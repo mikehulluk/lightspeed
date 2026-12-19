@@ -13,7 +13,7 @@ import json
 import os
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from .arrays import (
@@ -82,6 +82,7 @@ class StatusCode:
 
     code: int
     meaning: str
+    _: KW_ONLY
     label: str | None = None
     marker: str | None = None
     color: str | None = None
@@ -120,8 +121,8 @@ class StatusCode:
     def from_json(cls, obj: Any) -> "StatusCode":
         _expect_object(obj, "a status code", {"code", "meaning", "label", "marker", "color"})
         return cls(_required(obj, "code", int, "status code"), _required(obj, "meaning", str, "status code"),
-                   _optional(obj, "label", str, "status code"), _optional(obj, "marker", str, "status code"),
-                   _optional(obj, "color", str, "status code"))
+                   label=_optional(obj, "label", str, "status code"), marker=_optional(obj, "marker", str, "status code"),
+                   color=_optional(obj, "color", str, "status code"))
 
 
 VALID_INVALID = (StatusCode(0, "valid", label="valid"), StatusCode(1, "absent", label="invalid"))
@@ -133,6 +134,7 @@ class Column:
 
     name: str
     dtype: str
+    _: KW_ONLY
     label: str | None = None
     unit: str | None = None
     description: str | None = None
@@ -238,9 +240,9 @@ class Column:
                     raise SpecError(f"{where} lists category code {code} twice")
                 categories[code] = _required(entry, "label", str, f"{where}'s category")
         return cls(_required(obj, "name", str, "a column"), _required(obj, "dtype", str, where),
-                   _optional(obj, "label", str, where), _optional(obj, "unit", str, where),
-                   _optional(obj, "description", str, where), _optional(obj, "nullable", bool, where), categories,
-                   _optional(obj, "timeZone", str, where), _optional(obj, "renderAnchor", str, where))
+                   label=_optional(obj, "label", str, where), unit=_optional(obj, "unit", str, where),
+                   description=_optional(obj, "description", str, where), nullable=_optional(obj, "nullable", bool, where), categories=categories,
+                   time_zone=_optional(obj, "timeZone", str, where), render_anchor=_optional(obj, "renderAnchor", str, where))
 
 
 class Columns(tuple):
@@ -282,6 +284,7 @@ class Part:
     how many rows it has (needed when its only array is a range)."""
 
     arrays: Mapping[str, ArraySpec | Range]
+    _: KW_ONLY
     status: Mapping[str, ArraySpec] | None = None
     row_count: int | None = None
 
@@ -333,6 +336,7 @@ class Table:
     break is drawn."""
 
     name: str
+    _: KW_ONLY
     columns: Iterable[Column]
     parts: Iterable[Part] = ()
     x: str | None = None
@@ -642,6 +646,7 @@ class RecordingSpec:
     has at least one table or image."""
 
     id: str
+    _: KW_ONLY
     tables: Iterable[Table] = ()
     title: str | None = None
     provenance: Mapping[str, Any] | None = None
@@ -782,16 +787,16 @@ class RecordingSpec:
             where = f"table {name!r}"
             parts = [_part_from_json(p, entry, base, f"{where}, part {n}", confine, self_path)
                      for n, p in enumerate(_optional(entry, "parts", list, where) or [])]
-            tables.append(Table(name, [Column.from_json(c) for c in _required(entry, "columns", list, where)],
-                                parts, _optional(entry, "x", str, where), _optional(entry, "gapOver", str, where),
-                                _optional(entry, "firstPosition", int, where)))
+            tables.append(Table(name, columns=[Column.from_json(c) for c in _required(entry, "columns", list, where)],
+                                parts=parts, x=_optional(entry, "x", str, where), gap_over=_optional(entry, "gapOver", str, where),
+                                first_position=_optional(entry, "firstPosition", int, where)))
         images = [Image.from_json(i, base=base, self_path=self_path, confine=confine)
                   for i in _optional(obj, "images", list, "recording") or []]
-        return cls(_required(obj, "id", str, "recording"), tables, _optional(obj, "title", str, "recording"),
-                   _optional(obj, "provenance", dict, "recording"),
-                   None if codes is None else [StatusCode.from_json(c) for c in _required(obj, "statusCodes", list,
+        return cls(_required(obj, "id", str, "recording"), tables=tables, title=_optional(obj, "title", str, "recording"),
+                   provenance=_optional(obj, "provenance", dict, "recording"),
+                   status_codes=None if codes is None else [StatusCode.from_json(c) for c in _required(obj, "statusCodes", list,
                                                                                             "recording")],
-                   _optional(obj, "signatures", list, "recording"), images)
+                   signatures=_optional(obj, "signatures", list, "recording"), images=images)
 
     def save(self, path: str | os.PathLike[str]) -> None:
         """Writes the JSON form, paths relative to its folder, replacing the

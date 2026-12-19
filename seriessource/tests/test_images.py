@@ -32,7 +32,7 @@ def _spec(files, *images, tables=()):
 
 
 def _table(files, name="t", column="v"):
-    return ss.Table(name, [ss.Column(column, "double")], parts=[ss.Part({column: ss.Npy(files / "t.npy")})])
+    return ss.Table(name, columns=[ss.Column(column, "double")], parts=[ss.Part({column: ss.Npy(files / "t.npy")})])
 
 
 # --- specs -----------------------------------------------------------------------
@@ -104,7 +104,7 @@ def test_axis_refusals(files):
             (lambda: ss.ImageAxis(centres=np.array([1.0, 2.0, 2.0])), "strictly"),
             (lambda: ss.ImageAxis(centres=np.array(["2026-01-02", "2026-01-01"], dtype="datetime64[ns]")),
              "increase strictly"),
-            (lambda: ss.ImageAxis(name=5), "name is text"),
+            (lambda: ss.ImageAxis(5), "name is text"),
     ):
         with pytest.raises(ss.SpecError, match=text):
             make()
@@ -334,7 +334,7 @@ def test_a_templates_file_holding_images_is_refused(tmp_path):
         out.image("map", np.zeros((2, 2)))
     template = ss.RecordingSpecTemplate(files=ss.Glob(str(tmp_path / "run" / "run-*.h5")), parts_from_files=True,
                                         updates="append", id="run",
-                                        tables=[ss.TableTemplate("t", [ss.Column("time", "double"),
+                                        tables=[ss.TableTemplate("t", columns=[ss.Column("time", "double"),
                                                                        ss.Column("v", "double")], x="time")])
     with pytest.raises(ss.SpecError, match="holds images .map.: a template makes tables only"):
         template.scan()
@@ -427,7 +427,7 @@ def test_axis_kind():
     assert ss.axis_kind(ss.ImageAxis(unit="ms", centres=ss.Range("0", "1"))) == "elapsed ms"
     assert ss.axis_kind(ss.ImageAxis(centres=ss.Range("2026-12-18T09:00:00Z", "1 s"))) == "utc"
     assert ss.axis_kind(ss.ImageAxis(unit="Hz")) == "number"
-    assert ss.axis_kind(ss.Table("t", [ss.Column("time", "datetime")], x="time")) == "utc"
+    assert ss.axis_kind(ss.Table("t", columns=[ss.Column("time", "datetime")], x="time")) == "utc"
     with pytest.raises(TypeError, match="ss.Table or an ss.ImageAxis"):
         ss.axis_kind("time")
 

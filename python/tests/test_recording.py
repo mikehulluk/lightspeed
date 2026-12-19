@@ -142,8 +142,8 @@ def _parts_spec(folder: Path, parts: list[tuple[str, int, dict]]) -> ss.Recordin
     for name, rows, _ in parts:
         np.save(folder / name, np.arange(rows, dtype=np.float64) + 1)
     return ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
-        [ss.Part(arrays={"time": ss.Range(where.get("start", 0), "0.001", start_row=where.get("start_row", 0)),
+        "t", columns=[ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
+        parts=[ss.Part(arrays={"time": ss.Range(where.get("start", 0), "0.001", start_row=where.get("start_row", 0)),
                          "y": ss.Npy(folder / name)}) for name, _, where in parts], x="time")])
 
 
@@ -172,8 +172,8 @@ def test_a_part_after_another_breaks_unless_it_joins(tmp_path: Path) -> None:
         np.save(tmp_path / f"t{n}.npy", s + np.array([0.0, 0.5, 1.0, 4.0, 4.5]))
         np.save(tmp_path / f"y{n}.npy", np.full(5, float(n)))
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
-        [ss.Part(arrays={"time": ss.Npy(tmp_path / f"t{n}.npy"), "y": ss.Npy(tmp_path / f"y{n}.npy")})
+        "t", columns=[ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
+        parts=[ss.Part(arrays={"time": ss.Npy(tmp_path / f"t{n}.npy"), "y": ss.Npy(tmp_path / f"y{n}.npy")})
          for n in (1, 2)], x="time", gap_over="1")])
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "y")
     x, y = np.asarray(plot.lines[0].get_xdata()), np.asarray(plot.lines[0].get_ydata())
@@ -187,8 +187,8 @@ def test_one_series_per_part_and_column(tmp_path: Path) -> None:
     with h5py.File(tmp_path / "b.h5", "w") as f:
         f["u"], f["v"] = np.arange(50.0), -np.arange(50.0)
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", [ss.Column("time", "double", unit="s"), ss.Column("u", "double"), ss.Column("v", "double")],
-        [ss.Part(arrays={"time": ss.Range(start, 1), **{c: ss.Hdf5(tmp_path / f, f"/{c}") for c in "uv"}})
+        "t", columns=[ss.Column("time", "double", unit="s"), ss.Column("u", "double"), ss.Column("v", "double")],
+        parts=[ss.Part(arrays={"time": ss.Range(start, 1), **{c: ss.Hdf5(tmp_path / f, f"/{c}") for c in "uv"}})
          for f, start in (("a.h5", 0), ("b.h5", 200))], x="time")])
     keys = {c: lightspeed.pyramid_keys(spec, c) for c in "uv"}
     assert len(set(keys["u"] + keys["v"])) == 4
@@ -213,7 +213,7 @@ def test_a_part_with_no_rows_has_no_piece(tmp_path: Path, view_of) -> None:
 def test_axis_kinds() -> None:
     def kind(column: ss.Column | None) -> str:
         columns = [ss.Column("y", "double")] + ([column] if column is not None else [])
-        return ss.axis_kind(ss.Table("t", columns, x=column.name if column is not None else None))
+        return ss.axis_kind(ss.Table("t", columns=columns, x=column.name if column is not None else None))
 
     assert kind(ss.Column("t", "double", unit="s")) == "elapsed s"
     assert kind(ss.Column("t", "integer", unit="ms")) == "elapsed ms"
@@ -284,8 +284,8 @@ def test_calendar_x(tmp_path: Path) -> None:
     assert mdates.num2date(plot.lines[0].get_xdata()[0]).isoformat() == "2024-03-29T15:00:00+00:00"
 
     anchored = ss.RecordingSpec(id="m", tables=[ss.Table(
-        "t", [ss.Column("month", "calendarPeriod", render_anchor="periodEnd"), ss.Column("v", "double")],
-        [ss.Part(arrays={"month": ss.Range("2024-01", "1 month"), "v": ss.Csv(tmp_path / "monthly.csv", "rain")})],
+        "t", columns=[ss.Column("month", "calendarPeriod", render_anchor="periodEnd"), ss.Column("v", "double")],
+        parts=[ss.Part(arrays={"month": ss.Range("2024-01", "1 month"), "v": ss.Csv(tmp_path / "monthly.csv", "rain")})],
         x="month")])
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], anchored)
     assert [mdates.num2date(x).date().isoformat() for x in plot.lines[0].get_xdata()] == [

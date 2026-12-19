@@ -47,18 +47,18 @@ def _mixed(folder):
         f["names"] = np.array([f"n{i % 7}" for i in range(70_000)], dtype=h5py.string_dtype())
         f["other"] = np.zeros(10)
     csv = lambda name: ss.Csv(folder / "trial.csv", name)
-    spec = ss.RecordingSpec("mixed", [
-        ss.Table("csv", [ss.Column("time", "double", unit="ms"), ss.Column("a", "double"),
+    spec = ss.RecordingSpec("mixed", tables=[
+        ss.Table("csv", columns=[ss.Column("time", "double", unit="ms"), ss.Column("a", "double"),
                          ss.Column("b", "integer")],
-                 [ss.Part({"time": ss.Range("0", "1"), "a": csv("a"), "b": csv("b")})], x="time"),
-        ss.Table("npy", [ss.Column("ms", "double", unit="ms"), ss.Column("ramp", "double")],
-                 [ss.Part({"ms": ss.Range("0", "1"), "ramp": ss.Npy(folder / "ramp.npy", rows=(1000, 70_000))})],
+                 parts=[ss.Part({"time": ss.Range("0", "1"), "a": csv("a"), "b": csv("b")})], x="time"),
+        ss.Table("npy", columns=[ss.Column("ms", "double", unit="ms"), ss.Column("ramp", "double")],
+                 parts=[ss.Part({"ms": ss.Range("0", "1"), "ramp": ss.Npy(folder / "ramp.npy", rows=(1000, 70_000))})],
                  x="ms"),
-        ss.Table("raw", [ss.Column("x", "integer"), ss.Column("y", "double")],
-                 [ss.Part({"x": ss.Raw(folder / "pairs.bin", "<i2", stride=10, rows=(0, 69_000)),
+        ss.Table("raw", columns=[ss.Column("x", "integer"), ss.Column("y", "double")],
+                 parts=[ss.Part({"x": ss.Raw(folder / "pairs.bin", "<i2", stride=10, rows=(0, 69_000)),
                            "y": ss.Raw(folder / "pairs.bin", "<f8", offset=2, stride=10, rows=(1000, 70_000))})]),
-        ss.Table("h5", [ss.Column("g", "double"), ss.Column("f", "integer"), ss.Column("n", "text")],
-                 [ss.Part({"g": ss.Hdf5(folder / "run.h5", "/grid", column=1, rows=(0, 66_000)),
+        ss.Table("h5", columns=[ss.Column("g", "double"), ss.Column("f", "integer"), ss.Column("n", "text")],
+                 parts=[ss.Part({"g": ss.Hdf5(folder / "run.h5", "/grid", column=1, rows=(0, 66_000)),
                            "f": ss.Hdf5(folder / "run.h5", "/rec", field="x", rows=(0, 66_000)),
                            "n": ss.Hdf5(folder / "run.h5", "/names", rows=(0, 66_000))})]),
     ])
@@ -101,11 +101,11 @@ def test_files_lists_local_files_once_in_order(tmp_path):
 
 def test_files_leaves_out_urls_and_refuses_an_unknown_self(tmp_path):
     url = ss.Url("https://example.org/r.npy", "0" * 64, 10)
-    spec = ss.RecordingSpec("u", [ss.Table("t", [ss.Column("r", "double")],
-                                           [ss.Part({"r": ss.Npy(url)})])])
+    spec = ss.RecordingSpec("u", tables=[ss.Table("t", columns=[ss.Column("r", "double")],
+                                           parts=[ss.Part({"r": ss.Npy(url)})])])
     assert spec.files() == [] and spec.urls() == [url]
-    selfish = ss.RecordingSpec("s", [ss.Table("t", [ss.Column("r", "double")],
-                                              [ss.Part({"r": ss.Hdf5(ss.SELF, "/r")})])])
+    selfish = ss.RecordingSpec("s", tables=[ss.Table("t", columns=[ss.Column("r", "double")],
+                                              parts=[ss.Part({"r": ss.Hdf5(ss.SELF, "/r")})])])
     with pytest.raises(ss.SpecError, match="file holding the spec"):
         selfish.files()
 
@@ -197,8 +197,8 @@ def test_two_sources_of_one_name_get_distinct_names(tmp_path):
     for sub in ("a", "b"):
         (tmp_path / sub).mkdir()
         np.save(tmp_path / sub / "x.npy", np.arange(5.0) + (sub == "b"))
-    spec = ss.RecordingSpec("two", [ss.Table("t", [ss.Column("p", "double"), ss.Column("q", "double")],
-                                             [ss.Part({"p": ss.Npy(tmp_path / "a" / "x.npy"),
+    spec = ss.RecordingSpec("two", tables=[ss.Table("t", columns=[ss.Column("p", "double"), ss.Column("q", "double")],
+                                             parts=[ss.Part({"p": ss.Npy(tmp_path / "a" / "x.npy"),
                                                        "q": ss.Npy(tmp_path / "b" / "x.npy")})])]).checked()
     bundled = ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "two.ssrec")
     assert [os.path.basename(p) for p in bundled.files()] == ["x.npy", "x-2.npy"]
@@ -226,8 +226,8 @@ def test_bundle_copies_a_downloaded_url_and_refuses_one_not_downloaded(tmp_path)
     data = local.read_bytes()
     url = ss.Url("https://data.example.org/runs/r%20one.npy", hashlib.sha256(data).hexdigest(), len(data))
     checked_local = ss.Npy(local).checked()
-    spec = ss.RecordingSpec("u", [ss.Table("t", [ss.Column("r", "double")],
-                                           [ss.Part({"r": ss.Npy(url, rows=checked_local.rows,
+    spec = ss.RecordingSpec("u", tables=[ss.Table("t", columns=[ss.Column("r", "double")],
+                                           parts=[ss.Part({"r": ss.Npy(url, rows=checked_local.rows,
                                                                  check=checked_local.check)})])])
     with pytest.raises(ss.NotDownloaded):
         ss.bundle(spec, tmp_path / "out", tmp_path / "out" / "u.ssrec")
@@ -263,8 +263,8 @@ def _xs(column, parts, x="t", start=0, stop=None):
     arrays = []
     for n, (array, rows) in enumerate(parts):
         arrays.append(ss.Part({"t": array, "v": ss.Npy(_npys_at(n, rows))}))
-    table = ss.Table("t", [column, ss.Column("v", "double")], arrays, x=x)
-    with ss.RecordingSpec("i", [table]).open() as recording:
+    table = ss.Table("t", columns=[column, ss.Column("v", "double")], parts=arrays, x=x)
+    with ss.RecordingSpec("i", tables=[table]).open() as recording:
         return [part.x.read(start, part.row_count if stop is None else stop)
                 if part.x.dtype != "text" else part.x.read(start, part.row_count)
                 for part in recording.table("t").parts()]
@@ -286,8 +286,8 @@ def _folder(tmp_path):
 
 def test_a_tables_without_x_has_no_part_x(tmp_path):
     a, b = _npys(tmp_path, 4, 3)
-    table = ss.Table("t", [ss.Column("v", "double")], [ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)})])
-    with ss.RecordingSpec("i", [table]).open() as recording:
+    table = ss.Table("t", columns=[ss.Column("v", "double")], parts=[ss.Part({"v": ss.Npy(a)}), ss.Part({"v": ss.Npy(b)})])
+    with ss.RecordingSpec("i", tables=[table]).open() as recording:
         assert [p.x for p in recording.table("t").parts()] == [None, None]
 
 
@@ -309,9 +309,9 @@ def test_range_values_by_start_row_and_a_range():
     column = ss.Column("t", "datetime")
     start = "2026-01-01T00:00:00Z"
     parts = [(ss.Range(start, "1 s"), 4), (ss.Range(start, "1 s", start_row=10), 5)]
-    table = ss.Table("t", [column, ss.Column("v", "double")],
-                     [ss.Part({"t": r, "v": ss.Npy(_npys_at(n, rows))}) for n, (r, rows) in enumerate(parts)], x="t")
-    with ss.RecordingSpec("i", [table]).open() as recording:
+    table = ss.Table("t", columns=[column, ss.Column("v", "double")],
+                     parts=[ss.Part({"t": r, "v": ss.Npy(_npys_at(n, rows))}) for n, (r, rows) in enumerate(parts)], x="t")
+    with ss.RecordingSpec("i", tables=[table]).open() as recording:
         second = list(recording.table("t").parts())[1]
         assert second.x.start == Fraction(1767225610) and second.x.step == 1
         assert second.x.read(1, 3).tolist() == np.array(["2026-01-01T00:00:11", "2026-01-01T00:00:12"],
@@ -487,16 +487,16 @@ def test_ranges_refuse_what_is_not_finite():
 def test_a_part_range_is_checked_against_its_column(tmp_path):
     a, b = _npys(tmp_path, 3, 3)
     columns = [ss.Column("t", "datetime"), ss.Column("v", "double")]
-    time = ss.Table("t", columns,
-                    [ss.Part({"t": ss.Range(dt.datetime(2026, 1, 1, tzinfo=UTC), dt.timedelta(seconds=1)),
+    time = ss.Table("t", columns=columns,
+                    parts=[ss.Part({"t": ss.Range(dt.datetime(2026, 1, 1, tzinfo=UTC), dt.timedelta(seconds=1)),
                               "v": ss.Npy(a)}),
                      ss.Part({"t": ss.Range(np.datetime64("2026-01-01T00:01:00"), "1 s"), "v": ss.Npy(b)})], x="t")
     assert time.to_json()["parts"][1]["arrays"]["t"] == {"kind": "range", "start": "2026-01-01T00:01:00Z",
                                                          "step": "1 s"}
     with pytest.raises(ss.SpecError, match="is a moment"):
-        ss.Table("t", columns, [ss.Part({"t": ss.Range(10.25, "1 s"), "v": ss.Npy(a)})], x="t")
+        ss.Table("t", columns=columns, parts=[ss.Part({"t": ss.Range(10.25, "1 s"), "v": ss.Npy(a)})], x="t")
     with pytest.raises(ss.SpecError, match="a number and a unit"):
-        ss.Table("t", columns, [ss.Part({"t": ss.Range("2026-01-01T00:00:00Z", 0.5), "v": ss.Npy(a)})], x="t")
+        ss.Table("t", columns=columns, parts=[ss.Part({"t": ss.Range("2026-01-01T00:00:00Z", 0.5), "v": ss.Npy(a)})], x="t")
 
 
 # --------------------------------------------------------------- write_json_atomic

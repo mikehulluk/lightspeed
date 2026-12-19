@@ -23,7 +23,7 @@ T0 = "2026-12-18T09:00:00Z"
 
 
 def _table(name="t", columns=None, parts=(), **kw):
-    return ss.Table(name, columns or [ss.Column("x", "double")], parts, **kw)
+    return ss.Table(name, columns=columns or [ss.Column("x", "double")], parts=parts, **kw)
 
 
 def _timed(*parts, **kw):
@@ -34,7 +34,7 @@ def _timed(*parts, **kw):
 
 
 def _spec(*tables, codes=None):
-    return ss.RecordingSpec("r", tables or [_table()], status_codes=codes)
+    return ss.RecordingSpec("r", tables=tables or [_table()], status_codes=codes)
 
 
 def _read(spec, column):
@@ -304,7 +304,7 @@ def test_same_as_rules(tmp_path):
     mixed = _csv_spec(tmp_path).checked()
     part = mixed.tables[0].parts[0]
     with pytest.raises(ss.SpecError, match="must all be checked, or none"):
-        _spec(ss.Table("t", mixed.tables[0].columns, x="t", parts=[ss.Part(
+        _spec(ss.Table("t", columns=mixed.tables[0].columns, x="t", parts=[ss.Part(
             {**part.arrays, "x": ss.Csv(tmp_path / "a.csv", "x")}, status=part.status)]), codes=ss.VALID_INVALID)
 
 
@@ -601,15 +601,15 @@ def test_checked_refuses_a_stored_type_its_column_cannot_take(tmp_path):
         f["v"] = np.zeros(10)
         f["s"] = np.full(10, 0.5)
         f["i"] = np.arange(10)
-    codes = [ss.StatusCode(0, "valid", "ok")]
-    float_status = ss.RecordingSpec("a", [ss.Table("a", [ss.Column("v", "double")],
-                                                   [ss.Part(arrays={"v": ss.Hdf5(path, "v")},
+    codes = [ss.StatusCode(0, "valid", label="ok")]
+    float_status = ss.RecordingSpec("a", tables=[ss.Table("a", columns=[ss.Column("v", "double")],
+                                                   parts=[ss.Part(arrays={"v": ss.Hdf5(path, "v")},
                                                             status={"v": ss.Hdf5(path, "s")})])],
                                     status_codes=codes)
     with pytest.raises(ss.SourceChangedError, match="integer column"):
         float_status.checked()
-    integers_as_text = ss.RecordingSpec("a", [ss.Table("a", [ss.Column("v", "text")],
-                                                       [ss.Part(arrays={"v": ss.Hdf5(path, "i")})])])
+    integers_as_text = ss.RecordingSpec("a", tables=[ss.Table("a", columns=[ss.Column("v", "text")],
+                                                       parts=[ss.Part(arrays={"v": ss.Hdf5(path, "i")})])])
     with pytest.raises(ss.SourceChangedError, match="text column"):
         integers_as_text.checked()
 
@@ -624,11 +624,11 @@ def test_a_recording_of_5000_columns_is_made_and_searched_in_linear_time(tmp_pat
     # machine does not fail it.
     np.save(tmp_path / "v.npy", np.arange(3.0))
     names = [f"c{i}" for i in range(5000)]
-    table = ss.Table("t", [ss.Column(n, "double") for n in names], [ss.Part({n: ss.Npy(tmp_path / "v.npy")
+    table = ss.Table("t", columns=[ss.Column(n, "double") for n in names], parts=[ss.Part({n: ss.Npy(tmp_path / "v.npy")
                                                                             for n in names})])
     began = time.perf_counter()
-    spec = ss.RecordingSpec("r", [table, ss.Table("u", [ss.Column("other", "double")],
-                                                 [ss.Part({"other": ss.Npy(tmp_path / "v.npy")})])])
+    spec = ss.RecordingSpec("r", tables=[table, ss.Table("u", columns=[ss.Column("other", "double")],
+                                                 parts=[ss.Part({"other": ss.Npy(tmp_path / "v.npy")})])])
     spec = dataclasses.replace(spec, title="wide")
     assert all(spec.column(n).name == n and spec.table_of(n) is spec.tables[0] for n in names)
     assert spec.table_of("other").name == "u" and spec.tables[0].columns[names[-1]].name == names[-1]
@@ -636,8 +636,8 @@ def test_a_recording_of_5000_columns_is_made_and_searched_in_linear_time(tmp_pat
     with pytest.raises(KeyError):
         spec.column("nothing")
     with pytest.raises(ss.SpecError, match="'c7' is in two tables"):
-        ss.RecordingSpec("r", [table, ss.Table("u", [ss.Column("c7", "double")],
-                                               [ss.Part({"c7": ss.Npy(tmp_path / "v.npy")})])])
+        ss.RecordingSpec("r", tables=[table, ss.Table("u", columns=[ss.Column("c7", "double")],
+                                               parts=[ss.Part({"c7": ss.Npy(tmp_path / "v.npy")})])])
 
 
 # --- one column through every part (recording.column) ------------------------------
@@ -689,3 +689,11 @@ def test_a_range_x_column_reads_as_its_values(tmp_path):
                         parts=[ss.Part({"t": ss.Range(0, "0.5"), "x": a})]))
     with spec.open() as recording:
         assert recording.column("t").read().tolist() == [0.0, 0.5, 1.0]
+
+
+def test_fields_after_the_name_are_keywords():
+    with pytest.raises(TypeError):
+        ss.Column("force", "double", "N")
+    assert ss.Column("force", "double", unit="N").unit == "N"
+    with pytest.raises(TypeError):
+        ss.Table("t", [ss.Column("x", "double")])

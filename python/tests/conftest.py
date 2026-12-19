@@ -39,7 +39,7 @@ def npy_spec(folder: Path, values: np.ndarray, *, name: str = "y", step: str | N
                    status={name: ss.Npy(folder / f"{name}-status.npy")} if status is not None else None)
     if status is not None:
         np.save(folder / f"{name}-status.npy", np.asarray(status))
-    return ss.RecordingSpec(id=name, tables=[ss.Table("t", columns, [part], x="time" if step else None)],
+    return ss.RecordingSpec(id=name, tables=[ss.Table("t", columns=columns, parts=[part], x="time" if step else None)],
                             status_codes=codes if status is not None else None)
 
 
@@ -48,8 +48,8 @@ def irregular_spec(folder: Path, x: np.ndarray, y: np.ndarray) -> ss.RecordingSp
     np.save(folder / "x.npy", np.asarray(x))
     np.save(folder / "y.npy", np.asarray(y))
     return ss.RecordingSpec(id="xy", tables=[ss.Table(
-        "t", [ss.Column("x", "double"), ss.Column("y", "double")],
-        [ss.Part(arrays={"x": ss.Npy(folder / "x.npy"), "y": ss.Npy(folder / "y.npy")})], x="x")])
+        "t", columns=[ss.Column("x", "double"), ss.Column("y", "double")],
+        parts=[ss.Part(arrays={"x": ss.Npy(folder / "x.npy"), "y": ss.Npy(folder / "y.npy")})], x="x")])
 
 
 @pytest.fixture

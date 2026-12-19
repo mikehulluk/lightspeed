@@ -18,7 +18,7 @@ import math
 import os
 import re
 import string
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from fractions import Fraction
 from typing import Any, Callable, Iterable, Mapping
 
@@ -78,6 +78,7 @@ class Hdf5Options:
     """How HDF5 files are written: no compression (the default), or gzip at
     `level` 1 to 9 with the shuffle filter, which every HDF5 library reads."""
 
+    _: KW_ONLY
     compression: str | None = None
     level: int = 4
 
@@ -95,6 +96,7 @@ class CsvOptions:
     spec reads back exactly what was written. A header is always written;
     `units_row` adds a row of units under it."""
 
+    _: KW_ONLY
     delimiter: str | None = None
     quote: str | None = None
     encoding: str | None = None
@@ -441,7 +443,7 @@ class _Hdf5File:
                     column = self.columns[state.name, kind, name]
                     (arrays if kind == "arrays" else status)[name] = Hdf5(
                         path, f"/{state.name}/{column.name}", rows=rows, check=_within(checks[kind, name], rows, tail))
-                made.append((Part(arrays, status or None, row_count=count), x_range))
+                made.append((Part(arrays, status=status or None, row_count=count), x_range))
             out[state.name] = made
         return out
 
@@ -614,7 +616,7 @@ class _CsvFile:
 
         state = self.state
         part = Part({name: column(name) for name in state.written},
-                    {name: column(name + ".status") for name in state.status} or None, row_count=self.rows)
+                    status={name: column(name + ".status") for name in state.status} or None, row_count=self.rows)
         return {state.name: [(part, state.x_range)]}
 
     def finish(self, spec: RecordingSpec) -> None:
@@ -811,7 +813,7 @@ class RecordingWriter:
             raise ValueError(f"table {name!r}: x_name names the column of a range x; x={x!r} is not a range")
         elif x is not None and not isinstance(x, str):
             raise TypeError(f"table {name!r}: x is a column's name, an ss.Range, or None, not {type(x).__name__}")
-        table = Table(name, columns, x=x, gap_over=gap_over)
+        table = Table(name, columns=columns, x=x, gap_over=gap_over)
         status = tuple(status)
         if isinstance(status, str) or not all(isinstance(s, str) for s in status):
             raise TypeError("status lists the names of columns that carry status codes")
@@ -921,7 +923,7 @@ class RecordingWriter:
         # Everything but the files, checked before anything is written.
         probe = {key: _probe_axis(axis, f"/{name}/{_AXIS_KEYS[key]}") for key, axis in axes.items()}
         shape = values.shape if values.size else None
-        Image(name, Array2D.npy("probe.npy", shape=shape), dtype, unit, label, description, categories, **probe)
+        Image(name, Array2D.npy("probe.npy", shape=shape), dtype=dtype, unit=unit, label=label, description=description, categories=categories, **probe)
         if not values.size:
             raise ValueError(f"{where} is {values.shape[0]} × {values.shape[1]}: an image has at least one cell")
         stored = self._image_values(values, dtype, categories, where)
@@ -939,7 +941,7 @@ class RecordingWriter:
             if axis is not None and _AXIS_KEYS[key] in written:
                 axis = replace(axis, **{axis.stored_as: written[_AXIS_KEYS[key]]})
             made[key] = axis
-        self._images[name] = Image(name, array, dtype, unit, label, description, categories, **made)
+        self._images[name] = Image(name, array, dtype=dtype, unit=unit, label=label, description=description, categories=categories, **made)
 
     def _image_values(self, values: np.ndarray, dtype: str, categories: Mapping[int, str] | None,
                       where: str) -> np.ndarray:
@@ -1145,7 +1147,7 @@ class RecordingWriter:
 
     def _recording(self, tables: list[Table]) -> RecordingSpec:
         codes = self._codes() if any(s.status for s in self._tables.values()) else self.status_codes
-        return RecordingSpec(self.id, tables, self.title, self.provenance, codes, images=list(self._images.values()))
+        return RecordingSpec(self.id, tables=tables, title=self.title, provenance=self.provenance, status_codes=codes, images=list(self._images.values()))
 
     def _signed(self, spec: RecordingSpec) -> RecordingSpec:
         if not self.signers:
@@ -1225,7 +1227,7 @@ class RecordingWriter:
         return RecordingSpecTemplate(
             files=Glob(os.path.join(self.folder, self._glob)), parts_from_files=True, updates="append", id=self.id,
             title=self.title, provenance=self.provenance, status_codes=codes,
-            tables=[TableTemplate(s.name, s.columns, x=s.table.x, gap_over=s.table.gap_over)
+            tables=[TableTemplate(s.name, columns=s.columns, x=s.table.x, gap_over=s.table.gap_over)
                     for s in self._tables.values()])
 
 

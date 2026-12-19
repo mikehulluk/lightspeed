@@ -18,7 +18,7 @@ def _many_parts(folder, count, checked=False):
         parts.append(ss.Part(arrays={"time": ss.Range("0", "1", start_row=10 * number),
                                      "y": ss.Npy(folder / f"p{number:03d}.npy")}))
     spec = ss.RecordingSpec(id="many", tables=[ss.Table(
-        "t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")], parts, x="time")])
+        "t", columns=[ss.Column("time", "double", unit="s"), ss.Column("y", "double")], parts=parts, x="time")])
     return spec.checked() if checked else spec
 
 

@@ -22,7 +22,7 @@ import os
 import re
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from typing import Any, Callable
 
 import numpy as np
@@ -70,6 +70,7 @@ class CsvFormat:
     """How a CSV is written (section 5.4). Each field left out (None) takes
     its default; `to_json` writes only what was set."""
 
+    _: KW_ONLY
     delimiter: str | None = None  # ","
     quote: str | None = None  # '"'
     encoding: str | None = None  # "utf-8"
@@ -232,6 +233,7 @@ class Csv(ArraySpec):
 
     file: File
     column: str | None = None
+    _: KW_ONLY
     column_number: int | None = None
     format: CsvFormat | None = None
     byte_range: tuple[int, int] | None = None

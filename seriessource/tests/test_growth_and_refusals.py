@@ -18,7 +18,7 @@ B = ss.BLOCK_ROWS
 def _template(folder, array, glob, updates, x=None, columns=None, drop=None):
     return ss.RecordingSpecTemplate(
         files=ss.Glob(str(folder / glob)), updates=updates, drop=drop, id="rig",
-        tables=[ss.TableTemplate("t", columns or [ss.Column("v", "double")], ss.Part(arrays=array), x=x)])
+        tables=[ss.TableTemplate("t", columns=columns or [ss.Column("v", "double")], part=ss.Part(arrays=array), x=x)])
 
 
 # --- A1: earlier .npy and HDF5 files that grew are noticed ------------------------
@@ -60,8 +60,8 @@ def test_npy_files_that_did_not_grow_pass(tmp_path):
 
 
 def _raw_spec(path, **selection):
-    return ss.RecordingSpec("r", [ss.Table("t", [ss.Column("x", "double")],
-                                           [ss.Part({"x": ss.Raw(path, "<f4", **selection)})])]).checked()
+    return ss.RecordingSpec("r", tables=[ss.Table("t", columns=[ss.Column("x", "double")],
+                                           parts=[ss.Part({"x": ss.Raw(path, "<f4", **selection)})])]).checked()
 
 
 def test_after_refuses_a_raw_array_at_another_offset(tmp_path):
@@ -129,8 +129,8 @@ def test_since_naming_a_url_or_self(tmp_path, file):
     template = _template(tmp_path, {"v": ss.Csv(ss.FILE, "v")}, "run-*.csv", "append")
     scanned = template.scan()
     part = scanned.tables[0].parts[0]
-    bad = ss.RecordingSpec("rig", [ss.Table("t", [ss.Column("v", "double")],
-                                            [ss.Part({"v": ss.Csv(file, "v")})])])
+    bad = ss.RecordingSpec("rig", tables=[ss.Table("t", columns=[ss.Column("v", "double")],
+                                            parts=[ss.Part({"v": ss.Csv(file, "v")})])])
     with pytest.raises(ss.SpecError, match="not scanned from this template"):
         template.scan(since=bad)
     assert part.arrays["v"].file.path.endswith("run-1.csv")
@@ -148,7 +148,7 @@ def test_from_hdf5_without_h5py_is_a_seriessource_error(tmp_path, monkeypatch):
 
 
 def _small(**kwargs):
-    return ss.RecordingSpec(kwargs.pop("id", "r"), [ss.Table("t", [ss.Column("x", "double")])],
+    return ss.RecordingSpec(kwargs.pop("id", "r"), tables=[ss.Table("t", columns=[ss.Column("x", "double")])],
                             **kwargs)
 
 
@@ -213,8 +213,8 @@ def test_none_takes_up_a_corrected_unit_and_title(tmp_path):
     def template(unit, title):
         return ss.RecordingSpecTemplate(
             files=ss.Glob(str(tmp_path / "run-*.csv")), id="rig", title=title,
-            tables=[ss.TableTemplate("t", [ss.Column("v", "double", unit=unit)],
-                                     ss.Part(arrays={"v": ss.Csv(ss.FILE, "v")}))])
+            tables=[ss.TableTemplate("t", columns=[ss.Column("v", "double", unit=unit)],
+                                     part=ss.Part(arrays={"v": ss.Csv(ss.FILE, "v")}))])
 
     first = template("N", "old").scan()
     again = template("kN", "new").scan(since=first)
@@ -236,8 +236,8 @@ def test_equal_ranges_have_one_identity(tmp_path):
     np.save(tmp_path / "x.npy", np.arange(3.0))
 
     def spec(x):
-        return ss.RecordingSpec("r", [ss.Table("t", [ss.Column("n", "integer"), ss.Column("x", "double")],
-                                               [ss.Part({"n": x, "x": ss.Npy(tmp_path / "x.npy")})], x="n")]).checked()
+        return ss.RecordingSpec("r", tables=[ss.Table("t", columns=[ss.Column("n", "integer"), ss.Column("x", "double")],
+                                               parts=[ss.Part({"n": x, "x": ss.Npy(tmp_path / "x.npy")})], x="n")]).checked()
 
     assert spec(ss.Range("0", "1")).identity() == spec(ss.Range(0, 1, start_row=0)).identity()
     assert spec(ss.Range("2", "2")).identity() == spec(ss.Range("0", "2", start_row=1)).identity()

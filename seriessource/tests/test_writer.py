@@ -502,8 +502,8 @@ def test_parts_from_files_json_round_trip_and_identity(tmp_path):
                          part=ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
                                        "v": ss.Hdf5(ss.FILE, "/t/v")}))]).identity()
     with pytest.raises(ss.SpecError, match="no part"):
-        replace(template, tables=[ss.TableTemplate("t", template.tables[0].columns,
-                                                   ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
+        replace(template, tables=[ss.TableTemplate("t", columns=template.tables[0].columns,
+                                                   part=ss.Part({"time": ss.Range("2026-12-18T00:00:00Z", "1 s"),
                                                             "v": ss.Hdf5(ss.FILE, "/t/v")}), x="time")])
     with pytest.raises(ss.SpecError, match="each have a part"):
         replace(template, parts_from_files=False)
@@ -671,8 +671,8 @@ def test_a_range_of_durations_from_a_start_that_is_not_one_says_so(tmp_path, sta
 
 def test_a_range_in_json(tmp_path):
     np.save(tmp_path / "v.npy", np.arange(3.0))
-    spec = ss.RecordingSpec("r", [ss.Table("t", [ss.Column("time", "double", unit="s"), ss.Column("v", "double")],
-                                           [ss.Part({"time": ss.Range("0", "0.5", start_row=7),
+    spec = ss.RecordingSpec("r", tables=[ss.Table("t", columns=[ss.Column("time", "double", unit="s"), ss.Column("v", "double")],
+                                           parts=[ss.Part({"time": ss.Range("0", "0.5", start_row=7),
                                                      "v": ss.Npy(tmp_path / "v.npy")})], x="time", gap_over="2")])
     spec.save(tmp_path / "r.ssrec")
     saved = json.loads((tmp_path / "r.ssrec").read_text())["tables"][0]

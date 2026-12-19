@@ -151,8 +151,8 @@ def test_the_cache_limit(tmp_path: Path, view_of) -> None:
 def _parts(folder: Path, count: int, rows: int) -> ss.RecordingSpec:
     for k in range(count):
         np.save(folder / f"{k}.npy", np.arange(float(rows)) + k)
-    return ss.RecordingSpec(id="r", tables=[ss.Table("t", [ss.Column("time", "double", unit="s"),
-                                                           ss.Column("y", "double")], [
+    return ss.RecordingSpec(id="r", tables=[ss.Table("t", columns=[ss.Column("time", "double", unit="s"),
+                                                           ss.Column("y", "double")], parts=[
         ss.Part(arrays={"time": ss.Range(k * rows, 1), "y": ss.Npy(folder / f"{k}.npy")}) for k in range(count)],
         x="time")])
 
@@ -211,8 +211,8 @@ if sys.argv[3] == "on disk":
     lightspeed.pyramid._IN_MEMORY_BUCKETS = 0
 for k in range(parts):
     np.save(folder / f"y{k}.npy", np.arange(100.0) + k)
-spec = ss.RecordingSpec(id="m", tables=[ss.Table("t", [ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
-    [ss.Part(arrays={"time": ss.Range(k * 100, 1), "y": ss.Npy(folder / f"y{k}.npy")}) for k in range(parts)],
+spec = ss.RecordingSpec(id="m", tables=[ss.Table("t", columns=[ss.Column("time", "double", unit="s"), ss.Column("y", "double")],
+    parts=[ss.Part(arrays={"time": ss.Range(k * 100, 1), "y": ss.Npy(folder / f"y{k}.npy")}) for k in range(parts)],
     x="time")])
 resource.setrlimit(resource.RLIMIT_NOFILE, (128, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 for attempt in ("built", "opened"):

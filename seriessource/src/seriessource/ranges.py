@@ -13,7 +13,7 @@ import datetime as _dt
 import decimal as _decimal
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from fractions import Fraction
 from typing import Any
 
@@ -401,6 +401,7 @@ class Range:
 
     start: Any
     step: Any
+    _: KW_ONLY
     start_row: int = 0
     kind = "range"
 
@@ -454,7 +455,7 @@ class Range:
         for key in ("start", "step"):
             if not isinstance(obj.get(key), str):
                 raise SpecError(f"a range's {key} is text, such as \"2026-12-18T09:00:00Z\", \"1 ms\" or \"0.5\"")
-        return cls(obj["start"], obj["step"], _optional(obj, "startRow", int, "a range") or 0)
+        return cls(obj["start"], obj["step"], start_row=_optional(obj, "startRow", int, "a range") or 0)
 
 
 @dataclass(frozen=True)

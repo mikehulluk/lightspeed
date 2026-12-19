@@ -139,14 +139,14 @@ def test_confined_template(tmp_path):
 @pytest.mark.parametrize("bad", ["", ".", "..", "-x", "_x", ".x", "a b", "a/b", "é", "a\n", "x'y"])
 def test_ids_are_refused(bad, tmp_path):
     with pytest.raises(ss.SpecError, match="id"):
-        ss.RecordingSpec(bad, [ss.Table("t", [ss.Column("x", "double")])])
+        ss.RecordingSpec(bad, tables=[ss.Table("t", columns=[ss.Column("x", "double")])])
     with pytest.raises(ss.SpecError, match="id"):
-        ss.RecordingSpecTemplate(ss.Glob(str(tmp_path / "*.csv")), [ss.TableTemplate("t", [ss.Column("x", "double")], ss.Part({"x": ss.Csv(ss.FILE, "x")}))], id=bad)
+        ss.RecordingSpecTemplate(bad, files=ss.Glob(str(tmp_path / "*.csv")), tables=[ss.TableTemplate("t", columns=[ss.Column("x", "double")], part=ss.Part({"x": ss.Csv(ss.FILE, "x")}))])
 
 
 @pytest.mark.parametrize("good", ["r", "Rig-2", "trial_07.a", "0", "a..b"])
 def test_ids_allowed(good):
-    assert ss.RecordingSpec(good, [ss.Table("t", [ss.Column("x", "double")])]).id == good
+    assert ss.RecordingSpec(good, tables=[ss.Table("t", columns=[ss.Column("x", "double")])]).id == good
 
 
 def test_helpers_make_a_valid_default_id(tmp_path):
@@ -210,7 +210,7 @@ def _joins(tmp_path, xs, x_column=None, gap_over=None, t=None):
         parts.append(ss.Part(arrays))
     if x_column is not None:
         columns.insert(0, x_column)
-    spec = ss.RecordingSpec("r", [ss.Table("t", columns, parts, x="t" if x_column else None, gap_over=gap_over)])
+    spec = ss.RecordingSpec("r", tables=[ss.Table("t", columns=columns, parts=parts, x="t" if x_column else None, gap_over=gap_over)])
     with spec.open() as recording:
         return [p.joins_previous for p in recording.table("t").parts()]
 
@@ -281,15 +281,15 @@ def test_content_sha256_leaves_out_where_files_are(tmp_path):
     assert spec.content_sha256() == moved.content_sha256()
     data = (tmp_path / "y.csv").read_bytes()
     url = ss.Url("https://example.com/x.csv", hashlib.sha256(data).hexdigest(), len(data))
-    remote = ss.RecordingSpec("r", [ss.Table("t", spec.tables[0].columns, [ss.Part(
+    remote = ss.RecordingSpec("r", tables=[ss.Table("t", columns=spec.tables[0].columns, parts=[ss.Part(
         {"x": ss.Csv(url, "x", byte_range=a.byte_range, check=a.check)}, row_count=2)
         for a in [spec.tables[0].parts[0].arrays["x"]]])])
     assert remote.content_sha256() == spec.content_sha256()
     # Anything else it says counts: a unit, a title, a signature does not.
     assert spec.content_sha256() != ss.from_csv(tmp_path / "y.csv", id="r", units={"x": "N"}).checked().content_sha256()
-    signed = ss.RecordingSpec(spec.id, spec.tables, signatures=[{"kind": "ed25519", "signature": "ab"}])
+    signed = ss.RecordingSpec(spec.id, tables=spec.tables, signatures=[{"kind": "ed25519", "signature": "ab"}])
     assert signed.content_sha256() == spec.content_sha256()
-    titled = ss.RecordingSpec(spec.id, spec.tables, title="T")
+    titled = ss.RecordingSpec(spec.id, tables=spec.tables, title="T")
     assert titled.content_sha256() != spec.content_sha256()
 
 

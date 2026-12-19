@@ -170,7 +170,7 @@ def _build(source: str, found: list[tuple[str, ArraySpec, str]], status_found: M
         raise SpecError("codes= says what status codes mean: give it with status=")
     status_codes = (tuple(codes) if codes is not None else VALID_INVALID) if status_found else None
     return RecordingSpec(id=_default_id(source) if id is None else id,
-                         tables=[Table("t", columns, [part], x=x)], status_codes=status_codes)
+                         tables=[Table("t", columns=columns, parts=[part], x=x)], status_codes=status_codes)
 
 
 def _default_id(source: str) -> str:

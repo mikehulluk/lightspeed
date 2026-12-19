@@ -42,7 +42,7 @@ def _part(tmp_path: Path, column: ss.Column, x: Any, rows: int) -> tuple[ss.Reco
             np.save(tmp_path / "x.npy", np.asarray(x))
             x = ss.Npy(tmp_path / "x.npy")
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", [column, ss.Column("v", "double")], [ss.Part({column.name: x, "v": ss.Npy(tmp_path / "v.npy")})],
+        "t", columns=[column, ss.Column("v", "double")], parts=[ss.Part({column.name: x, "v": ss.Npy(tmp_path / "v.npy")})],
         x=column.name)])
     return spec
 
@@ -75,8 +75,8 @@ def test_calendar_periods_without_a_loop_match_seriessources(tmp_path: Path, fir
         np.save(tmp_path / "v.npy", np.zeros(400))
         unit = ss.Column("d", "date", unit=start.kind, render_anchor=anchor)
         spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-            "t", [unit, ss.Column("v", "double")],
-            [ss.Part({"d": ss.Csv(tmp_path / "x.csv", "x"), "v": ss.Npy(tmp_path / "v.npy")})], x="d")])
+            "t", columns=[unit, ss.Column("v", "double")],
+            parts=[ss.Part({"d": ss.Csv(tmp_path / "x.csv", "x"), "v": ss.Npy(tmp_path / "v.npy")})], x="d")])
         assert _stored(spec, 0, 400) == expected
 
 
@@ -131,8 +131,8 @@ def test_axis_x_of_a_stored_column(tmp_path: Path) -> None:
             np.testing.assert_array_equal(axis.axis_x(next(recording.table("t").parts())), times)
     # Numbers counted from a moment are datetimes.
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", [ss.Column("t", "datetime"), ss.Column("v", "double")],
-        [ss.Part({"t": ss.Npy(tmp_path / "s.npy", unit="h", origin="2024-01-01T00:00:00Z"),
+        "t", columns=[ss.Column("t", "datetime"), ss.Column("v", "double")],
+        parts=[ss.Part({"t": ss.Npy(tmp_path / "s.npy", unit="h", origin="2024-01-01T00:00:00Z"),
                   "v": ss.Npy(tmp_path / "v.npy")})], x="t")])
     np.save(tmp_path / "s.npy", np.array([0.0, 6.0]))
     np.save(tmp_path / "v.npy", np.zeros(2))
@@ -145,7 +145,7 @@ def test_each_part_is_placed_by_its_own_range(tmp_path: Path) -> None:
     parts = [ss.Part({"t": ss.Range("60", "0.25"), "y": ss.Npy(tmp_path / "y.npy")}),
              ss.Part({"t": ss.Range("70", "1/3"), "y": ss.Npy(tmp_path / "y.npy")})]
     spec = ss.RecordingSpec(id="r", tables=[ss.Table(
-        "t", [ss.Column("t", "double", unit="s"), ss.Column("y", "double")], parts, x="t")])
+        "t", columns=[ss.Column("t", "double", unit="s"), ss.Column("y", "double")], parts=parts, x="t")])
     assert ss.axis_kind(spec.tables[0]) == "elapsed s"
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "y")
     np.testing.assert_array_equal(_rows_drawn_x(plot)[:4], [60.0, 60.25, 60.5, 60.75])
@@ -165,8 +165,8 @@ def test_a_column_of_dates_starting_periods(tmp_path: Path, unit: str, anchor: s
 
     (tmp_path / "m.csv").write_text("d,v\n2024-01-01,1\n2024-04-01,2\n2024-07-01,3\n")
     spec = ss.RecordingSpec(id="m", tables=[ss.Table(
-        "t", [ss.Column("d", "date", unit=unit, render_anchor=anchor), ss.Column("v", "double")],
-        [ss.Part(arrays={c: ss.Csv(tmp_path / "m.csv", c) for c in "dv"})], x="d")])
+        "t", columns=[ss.Column("d", "date", unit=unit, render_anchor=anchor), ss.Column("v", "double")],
+        parts=[ss.Part(arrays={c: ss.Csv(tmp_path / "m.csv", c) for c in "dv"})], x="d")])
     plot = lightspeed.mpl.plot_series(plt.subplots()[1], spec, "v")
     assert [mdates.num2date(x).date().isoformat() for x in _rows_drawn_x(plot)] == expected
     plt.close("all")
@@ -196,8 +196,8 @@ def test_the_key_holds_only_what_shapes_the_stored_coordinates(tmp_path: Path) -
     def spec(x_name="t", unit="s", x=None, **table) -> ss.RecordingSpec:
         x = x or ss.Npy(tmp_path / "t.npy")
         return ss.RecordingSpec(id="a", tables=[ss.Table(
-            "t", [ss.Column(x_name, "double", unit=unit), ss.Column("y", "double")],
-            [ss.Part(arrays={x_name: x, "y": ss.Npy(tmp_path / "y.npy")})], x=x_name, **table)])
+            "t", columns=[ss.Column(x_name, "double", unit=unit), ss.Column("y", "double")],
+            parts=[ss.Part(arrays={x_name: x, "y": ss.Npy(tmp_path / "y.npy")})], x=x_name, **table)])
 
     key = lightspeed.pyramid_keys(spec(), "y")
     assert lightspeed.pyramid_keys(spec(gap_over="5"), "y") == key

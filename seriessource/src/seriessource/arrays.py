@@ -16,7 +16,7 @@ import stat
 import re
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import Any, Iterator, Protocol, runtime_checkable
 
 import numpy as np
@@ -430,6 +430,7 @@ class Hdf5(ArraySpec):
 
     file: File
     dataset: str
+    _: KW_ONLY
     column: int | None = None
     field: str | None = None
     rows: tuple[int, int] | None = None
@@ -472,6 +473,7 @@ class Npy(ArraySpec):
     """A 1-D `.npy` file of plain numbers."""
 
     file: File
+    _: KW_ONLY
     rows: tuple[int, int] | None = None
     check: BlockCheck | None = None
     unit: str | None = None
@@ -500,6 +502,7 @@ class Raw(ArraySpec):
 
     file: File
     dtype: str
+    _: KW_ONLY
     offset: int | None = None
     stride: int | None = None
     rows: tuple[int, int] | None = None

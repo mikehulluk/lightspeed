@@ -392,10 +392,10 @@ def test_spec_urls_list_each_file_once_with_its_size_and_host(tmp_path, server):
     local = tmp_path / "x.csv"
     local.write_bytes(data)
     url = _url(data, "https://Data.Example.org/x.csv")
-    spec = ss.RecordingSpec("r", [
-        ss.Table("t", [ss.Column("x", "double"), ss.Column("y", "double")],
-                 [ss.Part({"x": ss.Csv(url, "x"), "y": ss.Csv(url, "x")})]),
-        ss.Table("u", [ss.Column("z", "double")], [ss.Part({"z": ss.Csv(local, "x")})])])
+    spec = ss.RecordingSpec("r", tables=[
+        ss.Table("t", columns=[ss.Column("x", "double"), ss.Column("y", "double")],
+                 parts=[ss.Part({"x": ss.Csv(url, "x"), "y": ss.Csv(url, "x")})]),
+        ss.Table("u", columns=[ss.Column("z", "double")], parts=[ss.Part({"z": ss.Csv(local, "x")})])])
     [found] = spec.urls()
     assert found == url and found.host == "data.example.org" and found.size_bytes == len(data)
     assert ss.Csv(url, "x").urls() == [url] and ss.Csv(local, "x").urls() == []
@@ -412,8 +412,8 @@ def test_a_url_array_is_signed_only_with_block_checks(tmp_path):
     url = _url(data, "https://data.example.org/x.csv")
 
     def spec(array):
-        return ss.RecordingSpec("r", [ss.Table("t", [ss.Column("x", "double")],
-                                               [ss.Part({"x": array}, row_count=2)])])
+        return ss.RecordingSpec("r", tables=[ss.Table("t", columns=[ss.Column("x", "double")],
+                                               parts=[ss.Part({"x": array}, row_count=2)])])
 
     with pytest.raises(ss.SpecError, match="block checks"):
         spec(ss.Csv(url, "x")).signing_digest()

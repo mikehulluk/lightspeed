@@ -71,6 +71,12 @@ incremental read is a `RecordingSpec`**: the spec of what was read.
 lightspeed, timeseries.basis and limelight all take a `RecordingSpec` as their
 input (decided 2026-12-18), never a format-specific source.
 
+**In Python, the fields that name a thing are positional and the rest are
+keywords**, as pfig's model is: `ss.Column("force", "double", unit="N")`,
+`ss.Table("fast", columns=[...], parts=[...], x="time")`,
+`ss.Hdf5("run.h5", "/force", column=2)`. `ss.Column("force", "double", "N")`
+is a `TypeError`, so a value cannot land in the wrong field.
+
 ### 4.1 Rules for every JSON form
 
 - **Tagged.** Every object that is one of several kinds has a `"kind"` field,
@@ -496,7 +502,7 @@ ordered along, section 7.2), `gapOver` (optional, 7.2), `columns` (in order:
 limelight's `ArraySchema`, `name`, `dtype`, and optional `label`, `unit`,
 `description`, `nullable`, default false; a calendar column's `timeZone` and
 `renderAnchor`, 7.2), `parts`, and `firstPosition` (optional, section 7.3).
-Python: `ss.Table(name, columns, parts, x=, gap_over=, first_position=)`.
+Python: `ss.Table(name, *, columns, parts=(), x=, gap_over=, first_position=)`.
 Column names are unique across the recording, so a reference names a column
 without its table: two tables each with an x column of times name them
 apart (`"time_fast"`, `"time_slow"`). A recording sampled at two rates has
@@ -574,7 +580,7 @@ each column to a level-1 spec, or for the x column a range (7.2); every
 column must be given, and all must have the same number of rows, or reading
 raises (7.4). `status` (optional) maps a column to a level-1 spec of integer
 codes as long as it (section 7.6), and `rowCount` (optional, written by a
-scan). Python: `ss.Part(arrays, status=None, row_count=None)`. A part whose
+scan). Python: `ss.Part(arrays, *, status=None, row_count=None)`. A part whose
 columns come from several files is allowed: the arrays name their own files.
 
 ### 7.2 The x column
@@ -599,7 +605,7 @@ nothing stored,
 {"kind": "range", "start": "2026-12-18T09:00:00Z", "step": "1 ms", "startRow": 3600}
 ```
 
-Python: `ss.Range(start, step, start_row=0)`. Row n of the part is at
+Python: `ss.Range(start, step, *, start_row=0)`. Row n of the part is at
 `start + (startRow + n) × step`, exactly (`startRow` is left out when 0).
 
 - **Only the x column** may be a range; a range anywhere else, or in
@@ -1062,8 +1068,8 @@ template = ss.RecordingSpecTemplate(
                                                   "x": ss.Csv(ss.FILE, "Position (mm)")}))])
 ```
 
-`ss.RecordingSpecTemplate(files, tables, id, updates="none", drop=None,
-title=, provenance=, status_codes=)`; `ss.TableTemplate(name, columns,
+`ss.RecordingSpecTemplate(id, *, files, tables, updates="none", drop=None,
+title=, provenance=, status_codes=)`; `ss.TableTemplate(name, *, columns,
 part, x=, gap_over=)`; `ss.Glob(pattern)`; `ss.FilePattern(text)`, and `ss.FILE`,
 which is `ss.FilePattern("{file}")` (decided 2026-12-18, from the reviewed
 examples in `examples/l3`).
