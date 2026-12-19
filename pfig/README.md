@@ -30,9 +30,9 @@ package = pfig.FigurePackage(
                    artists=[pfig.Scatter(data="readings", x="temperature", y="pressure", color="#2c7fb8")])]),
     views=[pfig.View(id="scatter")])
 
-pfig.write("scatter.pfig", package, {"readings": readings}, preview_png=png)   # png: bytes the caller drew
+pfig.write("scatter.pfig", package, [readings], preview_png=png)   # png: bytes the caller drew
 with pfig.open("scatter.pfig") as opened:              # entries, document and held data, all checked
-    pfig.check(opened.package, {**opened.held, **shared})   # and the referenced data, by whoever has it
+    pfig.check(opened.package, [*opened.held.values(), *shared])   # and the referenced data, by whoever has it
 ```
 
 ## API
@@ -67,12 +67,13 @@ Unions, for annotations: `Dataset`, `Axis`, `Range`, `Artist`, `Decoration`,
 - `pfig.dumps(package) -> bytes`: the same rules, then canonical bytes
   (keys sorted, two-space indent, UTF-8, a final newline, only the fields
   set): the same document is always the same bytes.
-- `pfig.check(package, recordings: Mapping[str, ss.RecordingSpec])`: the
-  document against a recording of each of its datasets, by id (`DataError`).
-  Recordings it does not list are ignored.
+- `pfig.check(package, recordings: list[ss.RecordingSpec])`: the document
+  against a recording of each of its datasets, each found by its id
+  (`DataError`; two of one id are a `ValueError`). Recordings it does not
+  list are ignored.
 - `pfig.write(path, package, recordings, *, preview_png: bytes,
-  map_files=None, overwrite=False) -> Path`: checks everything (`recordings` holds every
-  dataset the package lists, held and referenced, and no other; `map_files`
+  map_files=None, overwrite=False) -> Path`: checks everything (`recordings`, a list, holds a
+  recording of every dataset the package lists, held and referenced, and no other; `map_files`
   the bytes of each GeoJSON file the map's layers name, by that name), then
   writes a zip (`*.pfig`: the held recordings' files copied in by
   `ss.bundle`, verified) or a folder (`*.pfigf`: they are named where they

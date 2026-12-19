@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as folder:
         datasets=[pfig.HeldDataset.of(camera), pfig.HeldDataset.of(sound)],
         figure=pfig.Figure(id="images", title="A frame, and a sound", panels=[frame, signal, spectrogram]),
         views=[pfig.View(id="images")])
-    path = pfig.write(folder / "images.pfig", package, {"camera": camera, "sound": sound}, preview_png=PREVIEW)
+    path = pfig.write(folder / "images.pfig", package, [camera, sound], preview_png=PREVIEW)
     with pfig.open(path) as opened:
         print([a.image for p in opened.package.figure.panels for a in p.artists if isinstance(a, pfig.Image)])
         # -> ['frame', 'spectrogram']
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as folder:
         bad = pfig.FigurePackage(datasets=package.datasets, views=package.views, figure=pfig.Figure(
             id="images", title="bad", panels=[pfig.Panel(id="p", x=x, y=y, artists=[artist])]))
         try:
-            pfig.check(bad, {"camera": camera, "sound": sound})
+            pfig.check(bad, [camera, sound])
         except pfig.Error as error:
             print("refused:", error)
 

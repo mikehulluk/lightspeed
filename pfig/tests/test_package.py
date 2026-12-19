@@ -32,7 +32,7 @@ def figure_of(readings: ss.RecordingSpec, *referenced: ss.RecordingSpec) -> pfig
 @pytest.fixture
 def written(tmp_path, readings, clock):
     value = figure_of(readings, clock)
-    path = pfig.write(tmp_path / "out" / "fig.pfig", value, {"readings": readings, "clock": clock},
+    path = pfig.write(tmp_path / "out" / "fig.pfig", value, [readings, clock],
                       preview_png=PREVIEW)
     return path, value
 
@@ -43,7 +43,7 @@ def written(tmp_path, readings, clock):
 @pytest.mark.parametrize("name", ["fig.pfig", "fig.pfigf"])
 def test_a_package_reads_back_as_written(tmp_path, readings, clock, name):
     value = figure_of(readings, clock)
-    path = pfig.write(tmp_path / name, value, {"readings": readings, "clock": clock}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / name, value, [readings, clock], preview_png=PREVIEW)
     assert path == tmp_path / name
     with pfig.open(path) as opened:
         assert opened.path == path
@@ -52,7 +52,7 @@ def test_a_package_reads_back_as_written(tmp_path, readings, clock, name):
         assert list(opened.held) == ["readings"]
         assert opened.held["readings"].data_sha256() == readings.data_sha256()
         opened.held["readings"].verify()                                # its values are the same
-        pfig.check(opened.package, {**opened.held, "clock": clock})
+        pfig.check(opened.package, [*opened.held.values(), clock])
 
 
 def test_a_zip_holds_a_copy_of_each_file_under_datasets_id(written):
@@ -70,7 +70,7 @@ def test_a_zip_holds_a_copy_of_each_file_under_datasets_id(written):
 
 def test_a_zip_is_deterministic(tmp_path, readings, clock, written):
     path, value = written
-    again = pfig.write(tmp_path / "elsewhere" / "fig.pfig", value, {"readings": readings, "clock": clock},
+    again = pfig.write(tmp_path / "elsewhere" / "fig.pfig", value, [readings, clock],
                        preview_png=PREVIEW)
     assert again.read_bytes() == path.read_bytes()
     with zipfile.ZipFile(path) as archive:
@@ -88,7 +88,7 @@ def test_hdf5_is_stored_and_the_rest_deflated(tmp_path):
                                                      parts=[ss.Part(arrays={"v": ss.Hdf5(tmp_path / "d.h5", "/v")})])])
     spec = spec.checked()
     path = pfig.write(tmp_path / "h.pfig", package(panel(pfig.Line(data="h", y="v")), datasets=[pfig.HeldDataset.of(spec)]),
-                      {"h": spec}, preview_png=PREVIEW)
+                      [spec], preview_png=PREVIEW)
     with zipfile.ZipFile(path) as archive:
         kinds = {info.filename: info.compress_type for info in archive.infolist()}
     assert kinds["datasets/h/h.h5"] == zipfile.ZIP_STORED
@@ -99,7 +99,7 @@ def test_hdf5_is_stored_and_the_rest_deflated(tmp_path):
 
 def test_a_folder_names_its_files_where_they_are(tmp_path, readings):
     value = figure_of(readings)
-    path = pfig.write(tmp_path / "build" / "fig.pfigf", value, {"readings": readings}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "build" / "fig.pfigf", value, [readings], preview_png=PREVIEW)
     entries = sorted(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file())
     assert entries == ["datasets/readings.ssrec", "preview.png", "spec.json"]
     assert (path / "spec.json").read_bytes() == pfig.dumps(value)
@@ -110,7 +110,7 @@ def test_a_folder_names_its_files_where_they_are(tmp_path, readings):
 
 def test_a_folder_may_hold_its_own_files(tmp_path, readings):
     """A folder may also hold the files its recordings name, inside it."""
-    path = pfig.write(tmp_path / "fig.pfigf", figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "fig.pfigf", figure_of(readings), [readings], preview_png=PREVIEW)
     (path / "datasets" / "readings.ssrec").unlink()
     ss.bundle(readings, path / "datasets", path / "datasets" / "readings.ssrec")
     pfig.open(path).close()
@@ -119,18 +119,18 @@ def test_a_folder_may_hold_its_own_files(tmp_path, readings):
 def test_a_folder_replaced_cannot_hold_the_files_its_recordings_read(tmp_path, readings):
     value = figure_of(readings)
     path = tmp_path / "fig.pfigf"
-    pfig.write(path, value, {"readings": readings}, preview_png=PREVIEW)
+    pfig.write(path, value, [readings], preview_png=PREVIEW)
     (path / "datasets" / "readings.ssrec").unlink()
     inside = ss.bundle(readings, path / "datasets", path / "datasets" / "readings.ssrec")
     with pytest.raises(pfig.PackageError, match="inside the package it would replace"):
-        pfig.write(path, value, {"readings": inside}, preview_png=PREVIEW, overwrite=True)
+        pfig.write(path, value, [inside], preview_png=PREVIEW, overwrite=True)
     pfig.open(path).close()                                             # as it was
 
 
 def test_remote_data_stays_remote(tmp_path, readings):
     spec = _remote(tmp_path)
     value = package(panel(pfig.Line(data="r", y="v")), datasets=[pfig.HeldDataset.of(spec)])
-    path = pfig.write(tmp_path / "r.pfig", value, {"r": spec}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "r.pfig", value, [spec], preview_png=PREVIEW)
     with zipfile.ZipFile(path) as archive:
         assert archive.namelist() == ["datasets/r.ssrec", "preview.png", "spec.json"]
         assert "https://example.org/v.npy" in archive.read("datasets/r.ssrec").decode()
@@ -140,7 +140,7 @@ def test_remote_data_stays_remote(tmp_path, readings):
     with pytest.raises(pfig.PackageError, match="both downloads"):
         pfig.write(tmp_path / "m.pfig", package(panel(pfig.Line(data="r", y="v")),
                                                 datasets=[pfig.HeldDataset.of(mixed)]),
-                   {"r": mixed}, preview_png=PREVIEW)
+                   [mixed], preview_png=PREVIEW)
 
 
 def _remote(tmp_path: Path) -> ss.RecordingSpec:
@@ -156,7 +156,7 @@ def _remote(tmp_path: Path) -> ss.RecordingSpec:
 
 def test_images_are_bundled(tmp_path, pictures):
     value = package(panel(pfig.Image(data="pictures", image="frame")), datasets=[pfig.HeldDataset.of(pictures)])
-    path = pfig.write(tmp_path / "p.pfig", value, {"pictures": pictures}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "p.pfig", value, [pictures], preview_png=PREVIEW)
     with pfig.open(path) as opened:
         opened.held["pictures"].verify()
 
@@ -179,9 +179,9 @@ def test_close_removes_a_zips_scratch_folder(written):
 def test_write_takes_exactly_the_recordings_listed(tmp_path, readings, clock):
     value = figure_of(readings, clock)
     with pytest.raises(pfig.DataError, match="no recording 'clock'"):
-        pfig.write(tmp_path / "f.pfig", value, {"readings": readings}, preview_png=PREVIEW)
+        pfig.write(tmp_path / "f.pfig", value, [readings], preview_png=PREVIEW)
     with pytest.raises(pfig.PackageError, match="'other' is given, and the package lists no dataset"):
-        pfig.write(tmp_path / "f.pfig", value, {"readings": readings, "clock": clock, "other": clock},
+        pfig.write(tmp_path / "f.pfig", value, [readings, clock, dataclasses.replace(clock, id="other")],
                    preview_png=PREVIEW)
     assert not (tmp_path / "f.pfig").exists()
 
@@ -190,10 +190,10 @@ def test_write_checks_the_document_and_its_data(tmp_path, readings):
     value = figure_of(readings)
     stale = dataclasses.replace(value, datasets=[pfig.HeldDataset(id="readings", data_sha256="0" * 64)])
     with pytest.raises(pfig.DataError, match="stale"):
-        pfig.write(tmp_path / "f.pfig", stale, {"readings": readings}, preview_png=PREVIEW)
+        pfig.write(tmp_path / "f.pfig", stale, [readings], preview_png=PREVIEW)
     broken = dataclasses.replace(value, views=[])
     with pytest.raises(pfig.FormatError, match="views"):
-        pfig.write(tmp_path / "f.pfig", broken, {"readings": readings}, preview_png=PREVIEW)
+        pfig.write(tmp_path / "f.pfig", broken, [readings], preview_png=PREVIEW)
 
 
 def test_write_needs_checked_recordings(tmp_path):
@@ -203,19 +203,19 @@ def test_write_needs_checked_recordings(tmp_path):
     value = package(panel(pfig.Line(data="u", y="v")), datasets=[pfig.HeldDataset.of(spec)])
     for name in ("u.pfig", "u.pfigf"):
         with pytest.raises(pfig.PackageError, match="block checks"):
-            pfig.write(tmp_path / name, value, {"u": spec}, preview_png=PREVIEW)
+            pfig.write(tmp_path / name, value, [spec], preview_png=PREVIEW)
 
 
 @pytest.mark.parametrize("preview", [b"", b"GIF89a", "a.png"])
 def test_the_preview_is_a_png(tmp_path, readings, preview):
     with pytest.raises(pfig.PackageError, match="preview_png is the bytes of a PNG"):
-        pfig.write(tmp_path / "f.pfig", figure_of(readings), {"readings": readings}, preview_png=preview)
+        pfig.write(tmp_path / "f.pfig", figure_of(readings), [readings], preview_png=preview)
 
 
 @pytest.mark.parametrize("name", ["f.zip", "f", ".pfig", "f.pfig.json", "f.PFIG"])
 def test_a_package_is_named_pfig_or_pfigf(tmp_path, readings, name):
     with pytest.raises(pfig.PackageError, match=r"\*\.pfig"):
-        pfig.write(tmp_path / name, figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
+        pfig.write(tmp_path / name, figure_of(readings), [readings], preview_png=PREVIEW)
     with pytest.raises(pfig.PackageError, match=r"\*\.pfig"):
         pfig.open(tmp_path / name)
 
@@ -224,18 +224,18 @@ def test_a_write_replaces_only_when_asked_and_only_once_whole(tmp_path, readings
     path, value = written
     before = path.read_bytes()
     with pytest.raises(FileExistsError):
-        pfig.write(path, value, {"readings": readings, "clock": clock}, preview_png=PREVIEW)
+        pfig.write(path, value, [readings, clock], preview_png=PREVIEW)
     os.unlink(readings.files()[0])                                      # the copy now fails its checks
     with pytest.raises(pfig.Error):
-        pfig.write(path, figure_of(readings), {"readings": readings}, preview_png=PREVIEW, overwrite=True)
+        pfig.write(path, figure_of(readings), [readings], preview_png=PREVIEW, overwrite=True)
     assert path.read_bytes() == before
     assert sorted(p.name for p in path.parent.iterdir()) == ["fig.pfig"]     # nothing staged is left
 
 
 def test_overwrite_replaces_a_folder_with_a_folder(tmp_path, readings):
-    path = pfig.write(tmp_path / "f.pfigf", figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "f.pfigf", figure_of(readings), [readings], preview_png=PREVIEW)
     (path / "old.txt").write_text("gone")
-    pfig.write(path, figure_of(readings), {"readings": readings}, preview_png=PREVIEW, overwrite=True)
+    pfig.write(path, figure_of(readings), [readings], preview_png=PREVIEW, overwrite=True)
     assert not (path / "old.txt").exists()
 
 
@@ -375,7 +375,7 @@ def test_open_needs_a_zip_or_a_folder(tmp_path):
 
 
 def test_what_a_folder_may_not_hold(tmp_path, readings):
-    path = pfig.write(tmp_path / "f.pfigf", figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "f.pfigf", figure_of(readings), [readings], preview_png=PREVIEW)
     (path / ".DS_Store").write_bytes(b"")
     with pytest.raises(pfig.PackageError, match="'.DS_Store' is not an entry"):
         pfig.open(path)
@@ -389,7 +389,7 @@ def test_what_a_folder_may_not_hold(tmp_path, readings):
 
 
 def test_a_folders_recording_may_name_only_checked_files_outside_it(tmp_path, readings):
-    path = pfig.write(tmp_path / "f.pfigf", figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "f.pfigf", figure_of(readings), [readings], preview_png=PREVIEW)
     saved = path / "datasets" / "readings.ssrec"
     value = json.loads(saved.read_text())
     value["tables"][1]["parts"][0]["arrays"]["c"].pop("check")
@@ -399,7 +399,7 @@ def test_a_folders_recording_may_name_only_checked_files_outside_it(tmp_path, re
 
 
 def test_open_checks_what_is_drawn_from_held_data(tmp_path, readings):
-    path = pfig.write(tmp_path / "f.pfig", figure_of(readings), {"readings": readings}, preview_png=PREVIEW)
+    path = pfig.write(tmp_path / "f.pfig", figure_of(readings), [readings], preview_png=PREVIEW)
     rezip(path, lambda m: m.update({"spec.json": m["spec.json"].replace(b'"y": "b"', b'"y": "name"')}))
     with pytest.raises(pfig.DataError, match="column 'name' of dataset 'readings' is text"):
         pfig.open(path)
@@ -436,7 +436,7 @@ def map_of(readings: ss.RecordingSpec) -> pfig.FigurePackage:
 
 @pytest.mark.parametrize("name", ["fig.pfig", "fig.pfigf"])
 def test_a_maps_geojson_files_are_entries_of_the_package(tmp_path, readings, name):
-    path = pfig.write(tmp_path / name, map_of(readings), {"readings": readings}, preview_png=PREVIEW,
+    path = pfig.write(tmp_path / name, map_of(readings), [readings], preview_png=PREVIEW,
                       map_files={"maps/coast.geojson": COAST})
     with pfig.open(path) as opened:
         assert opened.map_files == {"maps/coast.geojson": COAST}
@@ -457,13 +457,13 @@ def test_a_maps_geojson_files_are_entries_of_the_package(tmp_path, readings, nam
 ])
 def test_a_maps_geojson_files_are_given_and_checked(tmp_path, readings, map_files, said):
     with pytest.raises(pfig.PackageError, match=said):
-        pfig.write(tmp_path / "fig.pfig", map_of(readings), {"readings": readings}, preview_png=PREVIEW,
+        pfig.write(tmp_path / "fig.pfig", map_of(readings), [readings], preview_png=PREVIEW,
                    map_files=map_files)
     assert not (tmp_path / "fig.pfig").exists()
 
 
 def test_a_package_without_the_geojson_its_map_draws_is_refused(tmp_path, readings):
-    path = pfig.write(tmp_path / "fig.pfig", map_of(readings), {"readings": readings}, preview_png=PREVIEW,
+    path = pfig.write(tmp_path / "fig.pfig", map_of(readings), [readings], preview_png=PREVIEW,
                       map_files={"maps/coast.geojson": COAST})
     rezip(path, lambda m: m.pop("maps/coast.geojson"))
     with pytest.raises(pfig.PackageError, match="there is no maps/coast.geojson, and the map draws it") as caught:

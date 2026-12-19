@@ -9,7 +9,7 @@ read: a value that does not fit when drawn is the renderer's error.
 
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Iterable, Mapping
 
 import seriessource as ss
 
@@ -29,23 +29,36 @@ TIME_TYPES = ("datetime", "date", "calendarPeriod")
 CATEGORY_TYPES = ("text", "category", "boolean")
 
 
-def check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec]) -> None:
-    """Checks `package` against `recordings`, a recording of each of its
-    datasets by id (held and referenced; others are ignored, as a report
-    holds many). DataError naming the place of the first rule broken;
-    FormatError if the document itself breaks one."""
-    _check(package, recordings, partial=False)
+def check(package: m.FigurePackage, recordings: Iterable[ss.RecordingSpec]) -> None:
+    """Checks `package` against `recordings`, a list with a recording for
+    each of its datasets (held and referenced; others are ignored, as a
+    report holds many), each found by its id. DataError naming the place of
+    the first rule broken; FormatError if the document itself breaks one;
+    ValueError for two recordings of one id."""
+    _check(package, by_id(recordings), partial=False)
 
 
-def check_held(package: m.FigurePackage, held: Mapping[str, ss.RecordingSpec]) -> None:
-    """`check`, of everything drawn from the held datasets: what a package
-    opened alone can be checked for."""
-    _check(package, held, partial=True)
+def by_id(recordings: Iterable[ss.RecordingSpec]) -> dict[str, ss.RecordingSpec]:
+    """`recordings`, a list of `ss.RecordingSpec`, by id; TypeError for
+    anything else, ValueError for two of one id."""
+    if isinstance(recordings, (Mapping, str, ss.RecordingSpec)):
+        raise TypeError(f"recordings is a list of ss.RecordingSpec, each found by its id, not "
+                        f"{type(recordings).__name__}")
+    found: dict[str, ss.RecordingSpec] = {}
+    for spec in recordings:
+        if not isinstance(spec, ss.RecordingSpec):
+            raise TypeError(f"recordings is a list of ss.RecordingSpec, not of {type(spec).__name__}")
+        if spec.id in found:
+            raise ValueError(f"two recordings of id {spec.id!r} are given: give one")
+        found[spec.id] = spec
+    return found
 
 
 def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec], *, partial: bool,
            validated: bool = False) -> None:
-    """`check` (`partial`: `check_held`); `validated` when `package` has
+    """`check` of `recordings` by id (`partial`: of what is drawn from the
+    held datasets only, what a package opened alone can be checked for);
+    `validated` when `package` has
     just been checked against the format (by `loads` or `dumps`)."""
     if not validated:
         rules.validate(package)
@@ -57,9 +70,7 @@ def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec],
             if partial and isinstance(dataset, m.ReferencedDataset):
                 continue
             raise DataError(where, f"no recording {dataset.id!r} was given, and the figure draws it")
-        if not isinstance(spec, ss.RecordingSpec):
-            raise TypeError(f"recording {dataset.id!r} is an ss.RecordingSpec, not {type(spec).__name__}")
-        if spec.id != dataset.id:
+        if spec.id != dataset.id:  # a held dataset's .ssrec, opened
             raise DataError(where, f"the recording given for {dataset.id!r} is {spec.id!r}")
         if spec.data_sha256() != dataset.data_sha256:
             raise DataError(join(where, "dataSha256"),

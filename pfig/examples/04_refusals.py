@@ -60,7 +60,7 @@ table_only = pfig.FigurePackage(
         id="p", x=pfig.ContinuousAxis(), y=pfig.ContinuousAxis())]),
     views=[pfig.View(id="nothing")])
 with tempfile.TemporaryDirectory() as folder:
-    path = pfig.write(Path(folder) / "nothing.pfig", table_only, {}, preview_png=PREVIEW)
+    path = pfig.write(Path(folder) / "nothing.pfig", table_only, [], preview_png=PREVIEW)
     with zipfile.ZipFile(path, "a") as archive:
         archive.writestr("notes.txt", "hello")
     try:

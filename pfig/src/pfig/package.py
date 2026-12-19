@@ -32,12 +32,12 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 import seriessource as ss
 
 from . import model as m
-from .check import _check
+from .check import _check, by_id
 from .codec import dumps, loads
 from .errors import DataError, FormatError, PackageError
 
@@ -250,13 +250,13 @@ def _entries(root: Path) -> Iterator[str]:
 # --- writing ---------------------------------------------------------------------------------
 
 
-def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec], *,
+def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Iterable[ss.RecordingSpec], *,
           preview_png: bytes, map_files: Mapping[str, bytes] | None = None, overwrite: bool = False) -> Path:
     """Writes `package` as the figure package `path` (`*.pfig`, a zip;
     `*.pfigf`, a folder); returns `path`.
 
-    `recordings` has a recording for each dataset the package lists, by id:
-    the held ones are written into the package, the referenced ones are only
+    `recordings` is a list with a recording for each dataset the package
+    lists, each found by its id (two of one id are a ValueError): the held ones are written into the package, the referenced ones are only
     checked against. Everything is checked first (`pfig.check`).
     `preview_png` is the PNG to hold, drawn by the caller. `map_files` has
     the bytes of each GeoJSON file the map's layers draw, by its `file`
@@ -269,6 +269,7 @@ def write(path: str | os.PathLike[str], package: m.FigurePackage, recordings: Ma
     document = dumps(package)
     if not isinstance(preview_png, bytes) or not preview_png.startswith(PNG_SIGNATURE):
         raise PackageError("", f"{target}: preview_png is the bytes of a PNG")
+    recordings = by_id(recordings)
     listed = {dataset.id for dataset in package.datasets}
     for given in recordings:
         if given not in listed:

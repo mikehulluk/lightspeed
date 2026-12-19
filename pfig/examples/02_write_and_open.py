@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
         ]),
         views=[pfig.View(id="two-panels")])
 
-    recordings = {"simulation": simulation, "rig": rig}
+    recordings = [simulation, rig]
     zipped = pfig.write(folder / "two-panels.pfig", package, recordings, preview_png=PREVIEW)
     print(sorted(__import__("zipfile").ZipFile(zipped).namelist()))
     # -> ['datasets/simulation.ssrec', 'datasets/simulation/predator.npy', 'datasets/simulation/prey.npy',
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as folder:
             print(path.name, sorted(opened.held), opened.held["simulation"].data_sha256() == simulation.data_sha256())
             # -> two-panels.pfig ['simulation'] True
             # The rig is referenced: checked by whoever has it, here a report adding the figure.
-            pfig.check(opened.package, {**opened.held, "rig": rig})
+            pfig.check(opened.package, [*opened.held.values(), rig])
 
     # Written again over itself only when asked.
     try:
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as folder:
             layers=[pfig.GeoJsonLayer(file="maps/outline.geojson", label="Outline")],   # fill #eeeeee, stroke #888888
             points=[pfig.MapPoints(data="places", longitude="longitude", latitude="latitude")])),
         views=[pfig.View(id="places")])
-    mapped = pfig.write(folder / "places.pfig", a_map, {"places": places}, preview_png=PREVIEW,
+    mapped = pfig.write(folder / "places.pfig", a_map, [places], preview_png=PREVIEW,
                         map_files={"maps/outline.geojson": outline})
     with pfig.open(mapped) as opened:
         print(sorted(opened.map_files))                  # -> ['maps/outline.geojson']
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory() as folder:
             datasets=[pfig.HeldDataset.of(places)],
             figure=pfig.Figure(id="places", title="Places", map=a_map.figure.map,
                                table=pfig.Table(data="places")),
-            views=[pfig.View(id="places")]), {"places": places}, preview_png=PREVIEW,
+            views=[pfig.View(id="places")]), [places], preview_png=PREVIEW,
             map_files={"maps/outline.geojson": outline})
     except pfig.FormatError as error:
         print("refused:", error)   # -> figure: a figure is one thing: ..., not table and map
