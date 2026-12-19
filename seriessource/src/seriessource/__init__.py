@@ -57,12 +57,12 @@ from .errors import (
 )
 from .jsontext import read_json
 from .files import EXTENSIONS, FILE, SELF, FilePattern, Path, SelfFile, Url
-from .hashing import BLOCK_ROWS
+from .hashing import BLOCK_ROWS, is_sha256
 from .helpers import from_csv, from_hdf5, from_npy, from_raw
 from .images import Image, ImageAxis, ImageAxisReader, ImageReader
 from .ranges import Range
 from .reading import ColumnSource, PartReader, RangeSource, Recording, TableReader
-from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, load
+from .recordings import VALID_INVALID, Column, Columns, Part, RecordingSpec, StatusCode, Table, is_id, load
 from .templates import Follow, Glob, RecordingSpecTemplate, TableTemplate
 from .writer import CsvOptions, Every, EveryRows, Hdf5Options, RecordingWriter
 
@@ -80,5 +80,5 @@ __all__ = [
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
     "Array2D", "Array2DReader", "ValueBlock", "ValueCheck", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
     "axis_kind", "is_color", "format_size", "MAX_TRIES",
-    "JsonError", "read_json",
+    "JsonError", "read_json", "is_id", "is_sha256",
 ]

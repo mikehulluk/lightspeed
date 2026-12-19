@@ -19,6 +19,7 @@ _FRAME_SLACK = 1e-9
 
 
 def join(path: str, name: str) -> str:
+    """The place of field `name` of the object at `path` (section 1, Errors)."""
     return f"{path}.{name}" if path else name
 
 

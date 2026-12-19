@@ -29,27 +29,23 @@ import numpy as np
 
 from .arrays import (
     _KINDS,
-    _all_safe,
     _os_error,
     DATA_TYPES,
     ArrayReader,
     ArraySpec,
     StringReader,
     _Core,
-    _expect_object,
-    _optional,
     _plain_int,
     _pread_into,
-    _required,
     _KEPT_BYTES,
-    _SHA256,
     _check_type,
     time_from_json,
 )
+from .jsontext import _all_safe, _expect_object, _optional, _required
 from .errors import SourceChangedError, SpecError
 from .ranges import counted_moments
 from .files import File, as_file
-from .hashing import BLOCK_ROWS
+from .hashing import BLOCK_ROWS, is_sha256
 
 
 # Types given out as strings.
@@ -159,7 +155,7 @@ class CsvBlock:
             raise SpecError("a CSV block's rows and end are whole numbers")
         object.__setattr__(self, "rows", int(self.rows))
         object.__setattr__(self, "end", int(self.end))
-        if not isinstance(self.sha256, str) or not _SHA256.match(self.sha256):
+        if not is_sha256(self.sha256):
             raise SpecError("a block's sha256 is 64 lower-case hex digits")
 
 
@@ -182,7 +178,7 @@ class CsvCheck:
             raise SpecError("a check's firstStart is a whole number of bytes from 0")
         object.__setattr__(self, "first_block", int(self.first_block))
         object.__setattr__(self, "first_start", int(self.first_start))
-        if not isinstance(self.header, str) or not _SHA256.match(self.header):
+        if not is_sha256(self.header):
             raise SpecError("a CSV check's header is a sha256: 64 lower-case hex digits")
         start = self.first_start
         for index, block in enumerate(self.blocks):

@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
+from typing import Any
 
 import numpy as np
 
 BLOCK_ROWS = 65536
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def is_sha256(value: Any) -> bool:
+    """Whether `value` is a SHA-256 digest as every form writes one: 64
+    lower-case hex digits."""
+    return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
 def type_name(dtype: np.dtype) -> str:

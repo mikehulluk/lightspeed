@@ -13,8 +13,9 @@ from urllib.parse import urlsplit
 
 from ._web import host_of
 from .errors import SpecError
+from .hashing import is_sha256
+from .jsontext import _expect_object, _required
 
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ class Url:
             raise SpecError(f"{self.url}: a URL needs a host")
         if parts.username is not None or parts.password is not None:
             raise SpecError(f"{self.url}: a URL may not hold a user name or password")
-        if not _SHA256.match(self.sha256):
+        if not is_sha256(self.sha256):
             raise SpecError(f"{self.url}: sha256 must be 64 lower-case hex digits")
         if not isinstance(self.size_bytes, int) or isinstance(self.size_bytes, bool) or self.size_bytes < 0:
             raise SpecError(f"{self.url}: sizeBytes must be a whole number of bytes")
@@ -207,15 +208,6 @@ def file_to_json(
     return {"kind": "path", "path": _relative(file.path, base)}
 
 
-def _field(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
-    if name not in obj or obj[name] is None:
-        raise SpecError(f"{where}: missing {name!r}")
-    value = obj[name]
-    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-        raise SpecError(f"{where}: {name!r} must be a {kind.__name__}")
-    return value
-
-
 _FIELDS = {"path": {"kind", "path"}, "url": {"kind", "url", "sha256", "sizeBytes"}, "self": {"kind"},
            "pattern": {"kind", "pattern"}}
 _DRIVE = re.compile(r"^[A-Za-z]:[/\\]")
@@ -252,11 +244,9 @@ def file_from_json(
         raise SpecError("a file is a JSON object")
     kind = obj.get("kind")
     if kind in _FIELDS:
-        unknown = sorted(set(obj) - _FIELDS[kind])
-        if unknown:
-            raise SpecError(f"a {kind} file has no field {', '.join(repr(name) for name in unknown)}")
+        _expect_object(obj, f"a {kind} file", _FIELDS[kind])
     if kind == "path":
-        path = _field(obj, "path", str, "file")
+        path = _required(obj, "path", str, "file")
         if confine:
             check_relative(path, "the file")
         if _DRIVE.match(path) and os.name != "nt":
@@ -265,9 +255,9 @@ def file_from_json(
             path = os.path.join(os.fspath(base), path)
         return Path(path)
     if kind == "url":
-        return Url(_field(obj, "url", str, "file"), _field(obj, "sha256", str, "file"), _field(obj, "sizeBytes", int, "file"))
+        return Url(_required(obj, "url", str, "file"), _required(obj, "sha256", str, "file"), _required(obj, "sizeBytes", int, "file"))
     if kind == "self":
         return Path(self_path) if self_path is not None else SELF
     if kind == "pattern":
-        return FilePattern(_field(obj, "pattern", str, "file"))
+        return FilePattern(_required(obj, "pattern", str, "file"))
     raise SpecError(f"a file's kind is path, url, self or pattern, not {kind!r}")

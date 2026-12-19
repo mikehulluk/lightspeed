@@ -104,3 +104,10 @@ def test_a_document_with_a_key_twice_or_a_null_is_refused(tmp_path):
     (tmp_path / "null.ssrec").write_text(text.replace('"id": "run"', '"id": "run", "title": null'))
     with pytest.raises(ss.JsonError, match="title: null is never a value"):
         ss.load(tmp_path / "null.ssrec")
+
+
+def test_ids_and_sha256_digests():
+    assert ss.is_id("rig-2") and ss.is_id("a.b_c") and not ss.is_id(".x") and not ss.is_id("a b") and not ss.is_id(3)
+    assert ss.is_sha256("0" * 64) and not ss.is_sha256("0" * 64 + "\n") and not ss.is_sha256("A" * 64)
+    with pytest.raises(ss.SpecError, match="sha256"):
+        ss.Block(1, "a" * 64 + "\n")

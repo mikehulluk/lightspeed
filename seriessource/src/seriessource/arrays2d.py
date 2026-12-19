@@ -23,30 +23,26 @@ import numpy as np
 from . import fetching as _fetching
 from .arrays import (
     _RAW_DTYPE,
-    _SHA256,
     Block,
     BlockCheck,
-    _all_safe,
     _check_within,
     _Core,
-    _expect_object,
     _h5py,
     _Hdf5Core,
     npy_header,
     _NpyCore,
-    _optional,
     _os_error,
     _plain_int,
     _RawCore,
-    _required,
     _stat,
     _state,
     check_confine,
 )
+from .jsontext import _all_safe, _expect_object, _optional, _required
 from .canonical import digest
 from .errors import Error, SourceChangedError, SpecError
 from .files import File, FilePattern, SelfFile, Url, as_file, file_from_json, file_to_json
-from .hashing import BLOCK_ROWS, type_name
+from .hashing import BLOCK_ROWS, is_sha256, type_name
 
 KINDS = ("hdf5", "npy", "raw", "image")
 
@@ -93,7 +89,7 @@ class ValueBlock:
         if not _plain_int(self.values):
             raise SpecError("a block's values is a whole number")
         object.__setattr__(self, "values", int(self.values))
-        if not isinstance(self.sha256, str) or not _SHA256.match(self.sha256):
+        if not is_sha256(self.sha256):
             raise SpecError("a block's sha256 is 64 lower-case hex digits")
 
 

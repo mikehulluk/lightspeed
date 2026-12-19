@@ -17,7 +17,8 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from .arrays import ArraySpec, _all_safe, _expect_object, _optional, _required, array_from_json
+from .arrays import ArraySpec, array_from_json
+from .jsontext import _all_safe, _expect_object, _optional, _required
 from .arrays2d import OPEN_TYPES, Array2D, Array2DReader, _region, array2d_from_json
 from .csvarrays import Csv
 from .errors import Error, SourceChangedError, SpecError

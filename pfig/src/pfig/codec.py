@@ -19,14 +19,11 @@ import seriessource as ss
 from . import rules
 from .errors import FormatError
 from .model import FigurePackage
+from .rules import join
 from .schema import describe, fields_of, models, shape
 
 FORMAT_VERSION = 3
 VERSION_FIELD = "pfig"
-
-
-def join(path: str, name: str) -> str:
-    return f"{path}.{name}" if path else name
 
 
 # --- reading --------------------------------------------------------------------------

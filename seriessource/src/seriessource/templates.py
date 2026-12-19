@@ -14,7 +14,8 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping
 
-from .arrays import _all_safe, _expect_object, _optional, _os_error, _required, selection_key
+from .arrays import _os_error, selection_key
+from .jsontext import _all_safe, _expect_object, _optional, _required
 from .canonical import digest
 from .csvarrays import Csv
 from .jsontext import read_json

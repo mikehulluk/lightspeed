@@ -16,6 +16,7 @@ import seriessource as ss
 from . import model as m
 from . import rules
 from .errors import DataError
+from .rules import join
 
 # line, scatter and stem artists read their columns whole: above this many
 # rows a column is drawn with a timeSeries artist.
@@ -74,10 +75,6 @@ def _check(package: m.FigurePackage, recordings: Mapping[str, ss.RecordingSpec],
             spec = found.get(points.data)
             if spec is not None:
                 _points(spec, points, f"figure.maps[{index}].points[{number}]")
-
-
-def join(path: str, name: str) -> str:
-    return f"{path}.{name}" if path else name
 
 
 def _column(spec: ss.RecordingSpec, name: str, path: str) -> tuple[ss.Table, ss.Column]:

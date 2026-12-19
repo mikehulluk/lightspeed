@@ -22,7 +22,6 @@ import hashlib
 import http.client
 import os
 import pathlib
-import re
 import sys
 import time
 import urllib.error
@@ -49,6 +48,7 @@ from .errors import (
     format_size,
 )
 from .files import Url, write_json_atomic
+from .hashing import is_sha256
 
 MODES = ("auto", "allowed", "never")
 MAX_TRIES = 3
@@ -56,7 +56,6 @@ MAX_RETRY_AFTER_SECONDS = 120
 _CHUNK = 1 << 20
 # How long to wait for another process downloading the same file.
 _LOCK_SECONDS = 3600
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 _mode = "auto"
 
@@ -223,7 +222,7 @@ def delete_downloads() -> int:
     except OSError as error:
         raise SourceMissingError(f"{folder} cannot be read: {error}") from error
     removed = 0
-    for sha in sorted({name.split(".")[0] for name in names if _SHA256.fullmatch(name.split(".")[0])}):
+    for sha in sorted({name.split(".")[0] for name in names if is_sha256(name.split(".")[0])}):
         files = [name for name in (sha, f"{sha}.part") if name in names]
         if not files:
             continue

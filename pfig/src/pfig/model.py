@@ -38,16 +38,13 @@ class Rule:
     text: str
 
 
-_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 TIME_PATTERN = re.compile(
     r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)")
 
-ID = Rule(lambda v: _ID.fullmatch(v) is not None,
-          "an id: a letter or digit, then letters, digits, '.', '_' or '-'")
+ID = Rule(ss.is_id, "an id: a letter or digit, then letters, digits, '.', '_' or '-'")
 NON_EMPTY = Rule(lambda v: len(v) > 0, "not empty")
 COLOUR = Rule(ss.is_color, "a colour: #rrggbb, #rrggbbaa or a CSS colour name")
-SHA256 = Rule(lambda v: _SHA256.fullmatch(v) is not None, "64 lowercase hex digits")
+SHA256 = Rule(ss.is_sha256, "64 lowercase hex digits")
 POSITIVE = Rule(lambda v: v > 0, "greater than 0")
 NOT_NEGATIVE = Rule(lambda v: v >= 0, "0 or more")
 UNIT = Rule(lambda v: 0 <= v <= 1, "within 0..1")

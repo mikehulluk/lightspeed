@@ -18,15 +18,11 @@ from typing import Any, Callable, Iterable, Iterator, Mapping
 from .arrays import (
     DATA_TYPES,
     ArraySpec,
-    _all_safe,
-    _expect_object,
-    _optional,
     _plain_int,
-    _required,
-    _safe,
     array_from_json,
     check_confine,
 )
+from .jsontext import _all_safe, _expect_object, _optional, _required, _safe
 from .canonical import digest
 from .colors import is_color
 from .csvarrays import Csv
@@ -61,8 +57,13 @@ _MAX_ABSENT = 30
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
+def is_id(value: Any) -> bool:
+    """Whether `value` is an id, a recording's or template's (and pfig's)."""
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
+
+
 def check_id(value: Any, what: str) -> None:
-    if not isinstance(value, str) or not _ID.fullmatch(value):
+    if not is_id(value):
         raise SpecError(f"{what}'s id is a letter or digit, then letters, digits, '.', '_' or '-' "
                         f"(such as \"rig-2\"), not {value!r}")
 

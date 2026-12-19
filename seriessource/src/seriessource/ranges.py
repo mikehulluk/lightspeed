@@ -19,7 +19,8 @@ from typing import Any
 
 import numpy as np
 
-from .arrays import _expect_object, _optional, _plain_int
+from .arrays import _plain_int
+from .jsontext import _expect_object, _optional
 from .errors import SpecError
 
 # --- numbers ----------------------------------------------------------------

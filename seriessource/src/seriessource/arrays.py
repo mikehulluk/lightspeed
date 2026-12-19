@@ -17,7 +17,7 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
-from typing import Any, Iterator, Mapping, Protocol, runtime_checkable
+from typing import Any, Iterator, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -25,7 +25,8 @@ from . import fetching as _fetching
 from .canonical import digest
 from .errors import Error, SourceChangedError, SourceMissingError, SpecError
 from .files import File, FilePattern, Path, SelfFile, Url, as_file, file_from_json, file_to_json
-from .hashing import BLOCK_ROWS, hash_values, type_name
+from .hashing import BLOCK_ROWS, hash_values, is_sha256, type_name
+from .jsontext import _all_safe, _expect_object, _optional, _required
 
 
 @runtime_checkable
@@ -61,7 +62,6 @@ class StringSource(Protocol):
 
 # --- checks -----------------------------------------------------------------
 
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _plain_int(value: Any) -> bool:
@@ -77,7 +77,7 @@ class Block:
         if not _plain_int(self.rows):
             raise SpecError("a block's rows is a whole number")
         object.__setattr__(self, "rows", int(self.rows))
-        if not isinstance(self.sha256, str) or not _SHA256.match(self.sha256):
+        if not is_sha256(self.sha256):
             raise SpecError("a block's sha256 is 64 lower-case hex digits")
 
 
@@ -143,80 +143,6 @@ _RAW_DTYPE = re.compile(r"^(?:[<>][fiu][248]|\|[iub]1)$")
 
 
 # --- JSON helpers -----------------------------------------------------------
-
-
-def _expect_object(obj: Any, where: str, allowed: set[str]) -> None:
-    """`obj` is a JSON object of the fields `allowed`, none of them null (a
-    field is given, or left out: section 4.1)."""
-    if not isinstance(obj, dict):
-        raise SpecError(f"{where} is a JSON object")
-    unknown = sorted(set(obj) - allowed)
-    if unknown:
-        raise SpecError(f"{where} has no field {', '.join(repr(name) for name in unknown)}")
-    nulls = sorted(name for name, value in obj.items() if value is None)
-    if nulls:
-        raise SpecError(f"{where}: {', '.join(repr(name) for name in nulls)} is null; null is never a value: leave "
-                        "the field out")
-
-
-def _required(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
-    if name not in obj:
-        raise SpecError(f"{where}: missing {name!r}")
-    return _typed(obj[name], name, kind, where)
-
-
-def _optional(obj: dict[str, Any], name: str, kind: type, where: str) -> Any:
-    return _typed(obj[name], name, kind, where) if name in obj else None
-
-
-def _typed(value: Any, name: str, kind: type, where: str) -> Any:
-    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-        raise SpecError(f"{where}: {name!r} must be a {kind.__name__}")
-    if kind is int:
-        _safe(value, f"{where}: {name!r}")
-    return value
-
-
-_SAFE = 2**53 - 1  # JSON integers every reader holds exactly (section 4.1)
-
-
-def _safe(value: int, where: str) -> int:
-    if abs(value) > _SAFE:
-        raise SpecError(f"{where}: {value} is beyond ±(2^53 − 1), which not every JSON reader holds exactly")
-    return value
-
-
-def _text_ok(text: str, where: str) -> None:
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        raise SpecError(f"{where}: {text!r} is not valid Unicode (it holds a lone surrogate)") from None
-
-
-def _all_safe(value: Any, where: str) -> None:
-    """A JSON form a spec may hold (section 4.1): every integer within
-    ±(2^53 − 1), no floats, every string valid Unicode, nothing that is not
-    JSON."""
-    if value is None or isinstance(value, bool):
-        return
-    if isinstance(value, int):
-        _safe(value, where)
-    elif isinstance(value, float):
-        raise SpecError(f"{where}: {value!r} is a JSON float; a spec holds none: write it as a whole number or as "
-                        "text, such as \"1.5\"")
-    elif isinstance(value, str):
-        _text_ok(value, where)
-    elif isinstance(value, Mapping):
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise SpecError(f"{where}: a JSON object's keys are text, not {key!r}")
-            _text_ok(key, where)
-            _all_safe(item, where)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            _all_safe(item, where)
-    else:
-        raise SpecError(f"{where}: {type(value).__name__} is not JSON")
 
 
 def _rows_from_json(obj: dict[str, Any], where: str) -> tuple[int, int] | None:
