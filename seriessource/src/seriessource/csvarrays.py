@@ -123,7 +123,7 @@ class CsvFormat:
         return {name: default if getattr(self, name) is None else getattr(self, name)
                 for name, default in defaults.items()}
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         r = self.resolved()
         r["encoding"] = codecs.lookup(r["encoding"]).name
         return {self._JSON[name]: value for name, value in r.items()}
@@ -199,7 +199,7 @@ class CsvCheck:
         start = self.first_start if index == 0 else self.blocks[index - 1].end
         return start, self.blocks[index].end, self.blocks[index]
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         return {"firstBlock": self.first_block, "firstStart": self.first_start, "header": self.header,
                 "blocks": [[b.rows, b.end, b.sha256] for b in self.blocks]}
 
@@ -308,7 +308,7 @@ class Csv(ArraySpec):
 
     def _identity_selection(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"column": self.column} if self.column is not None else {"columnNumber": self.column_number}
-        obj["format"] = (self.format or DEFAULT_FORMAT).identity_json()
+        obj["format"] = (self.format or DEFAULT_FORMAT)._identity_json()
         return {**obj, **self._time_json()}
 
     def _read_selection(self) -> dict[str, Any]:

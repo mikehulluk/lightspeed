@@ -529,7 +529,9 @@ name as well as by place (`spec.tables["fast"]`, `table.columns["force"]`);
 `spec.table_of("x", "force")` is the one table holding every column named
 (a `SpecError` naming the tables when they are in more than one), and
 `spec.column(name)` a column. `table.row_count` is the sum of its parts'
-`row_count`, or None when one is not known.
+`row_count`, or None when one is not known. `spec.is_checked` says whether every
+array (of its tables and images) has block checks and an extent;
+`spec.require_checked(why)` raises a `SpecError` saying which has none.
 Column names are unique across the recording, so a reference names a column
 without its table: two tables each with an x column of times name them
 apart (`"time_fast"`, `"time_slow"`). A recording sampled at two rates has
@@ -848,7 +850,7 @@ any other (`read(start, stop)`, `iter_blocks`, `dtype`, `length`,
 the part's rows are: `start`, the exact place of the part's row 0 (its
 `startRow` folded in), and `step`: `Fraction`s of a second since
 1970-01-01T00:00:00Z for `datetime`, `Fraction`s in the column's unit for
-numbers, or for a calendar the first period's text and a whole number of
+numbers, or for a calendar the first `ss.Period` (its `kind` and `ordinal`; `str()` its text) and a whole number of
 periods. Floats are made from these by the libraries, never stored.
 
 | x column | a range reads as |
@@ -956,7 +958,7 @@ the same spec reading moved files, with its checks, extents and identities
 unchanged; a path the spec does not read raises `SpecError`.
 `table.array_identity(part, kind, name)` is one array's identity at the
 type it opens as (`kind` `"arrays"`, at its column's type, or `"status"`,
-as `integer`; `part` a part number): what `identity_json` and lightspeed's
+as `integer`; `part` a part number): what `dataSha256` and lightspeed's
 pyramid keys hold.
 
 **Signatures** (limelight's Ed25519 `DocumentSignature`) sign SHA-256 of

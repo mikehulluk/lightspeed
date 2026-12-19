@@ -287,7 +287,7 @@ class RecordingSpecTemplate:
 
     # -- identity (templateSha256)
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"files": self.files.pattern, "updates": self.mode, "drop": self.drop}
         if self.parts_from_files:
             obj["partsFromFiles"] = True
@@ -296,7 +296,7 @@ class RecordingSpecTemplate:
                                   for c in sorted(self.status_codes, key=lambda c: c.code)]
         tables = []
         for table in sorted(self.tables, key=lambda t: t.name):
-            entry = table._table().identity_json()
+            entry = table._table()._identity_json()
             if table.part is not None:
                 part = _part_to_json(table._table(), table.part, None)
                 for kind in ("arrays", "status"):
@@ -311,7 +311,7 @@ class RecordingSpecTemplate:
     def template_sha256(self) -> str:
         """`templateSha256`: what files are read, and how; never names,
         titles, labels or units."""
-        return digest(self.identity_json())
+        return digest(self._identity_json())
 
     # -- JSON
 
@@ -404,7 +404,7 @@ class RecordingSpecTemplate:
         if len(counts) > 1:
             raise SpecError("since was not scanned from this template: its tables have different numbers of parts")
         for table in self.tables:
-            if since.tables[table.name].identity_json() != table._table().identity_json():
+            if since.tables[table.name]._identity_json() != table._table()._identity_json():
                 raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns, "
                                 "x or gapOver")
         files: list[str] = []
@@ -564,7 +564,7 @@ class RecordingSpecTemplate:
         parts = []
         for table in self.tables:
             own = spec.tables[table.name]
-            if own.identity_json() != table._table().identity_json():
+            if own._identity_json() != table._table()._identity_json():
                 raise SpecError(f"{path} holds other columns, x or gapOver than the template's table "
                                 f"{table.name!r}")
             if len(own.parts) != 1 or own.first_position:
@@ -656,7 +656,7 @@ class RecordingSpecTemplate:
         if sorted(t.name for t in since.tables) != sorted(t.name for t in self.tables):
             raise SpecError("since was not scanned from this template: its tables differ")
         for table in self.tables:
-            if since.tables[table.name].identity_json() != table._table().identity_json():
+            if since.tables[table.name]._identity_json() != table._table()._identity_json():
                 raise SpecError(f"since was not scanned from this template: table {table.name!r} has other columns, "
                                 "x or gapOver")
         counts = {len(since.tables[t.name].parts) for t in self.tables}
@@ -690,7 +690,7 @@ def _located(spec: RecordingSpec) -> dict[str, Any]:
     if "statusCodes" in obj:
         obj["statusCodes"] = [{"code": c.code, "meaning": c.meaning} for c in spec.status_codes]
     for entry, table in zip(obj["tables"], spec.tables):
-        entry["columns"] = [c.identity_json() for c in table.columns]
+        entry["columns"] = [c._identity_json() for c in table.columns]
     return obj
 
 

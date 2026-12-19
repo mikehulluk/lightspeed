@@ -412,7 +412,7 @@ def test_array_identity_is_the_identity_level_2_reads(tmp_path):
     path.write_text("v,c,s\n1,2,0\n2,3,1\n")
     spec = ss.from_csv(path, step='1 s', status={'v': 's'}, codes=ss.VALID_ABSENT, columns=[ss.Column('c', 'category', categories={2: 'two', 3: 'three'})]).checked()
     table = spec.tables[0]
-    parts = spec.identity_json()["tables"][0]["parts"][0]
+    parts = spec._identity_json()["tables"][0]["parts"][0]
     assert table.array_identity(0, "arrays", "v") == parts["arrays"]["v"]
     assert table.array_identity(0, "arrays", "c") == table.parts[0].arrays["c"].identity("integer")
     assert table.array_identity(0, "status", "v") == parts["status"]["v"]

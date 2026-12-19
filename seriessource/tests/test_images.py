@@ -252,7 +252,7 @@ def test_identity(files, tmp_path):
                                     column_axis=a.images[0].column_axis))
     assert renamed.data_sha256() != a.data_sha256()
     no_images = ss.RecordingSpec("r", tables=[_table(files)])
-    assert "images" not in no_images.identity_json() and "images" not in no_images.to_json()
+    assert "images" not in no_images._identity_json() and "images" not in no_images.to_json()
 
 
 def test_json_save_and_load(files):
@@ -271,7 +271,7 @@ def test_json_save_and_load(files):
     assert "rowAxis" not in obj["images"][1] and obj["images"][1]["categories"][0] == {"code": 0, "label": "c0"}
     loaded = ss.load(path)
     assert loaded == spec and loaded.data_sha256() == spec.data_sha256()
-    content = spec.content_json()
+    content = spec._content_json()
     assert "file" not in content["images"][0]["values"] and "file" not in content["images"][0]["rowAxis"]["edges"]
     with pytest.raises(ss.SpecError, match="has no field 'frames'"):
         ss.RecordingSpec.from_json({**obj, "images": [{**entry, "frames": 3}]}, base=files)

@@ -18,7 +18,6 @@ from typing import Any
 
 import numpy as np
 import seriessource as ss
-from seriessource.ranges import parse_period
 
 _EPOCH = datetime.datetime(1970, 1, 1)
 _EPOCH_ORDINAL = _EPOCH.toordinal()
@@ -76,7 +75,7 @@ def stored_x(table: ss.Table, x: Any, start: int, stop: int) -> np.ndarray:
     column = table.x_column
     anchor = column.render_anchor
     if isinstance(x, ss.RangeSource):  # a calendar range: periods, worked out
-        first = parse_period(x.start, "a period")
+        first = x.start  # an ss.Period
         ordinals = first.ordinal + np.arange(start, stop, dtype=np.int64) * x.step
         return _anchored(*_period_days(first.kind, ordinals), anchor)
     values = x.read(start, stop)
@@ -158,12 +157,24 @@ def _after(days: np.ndarray, unit: str) -> np.ndarray:
         "datetime64[D]").view(np.int64)
 
 
+def _period_kind(text: str) -> str:
+    """The kind of a calendar period's text, as seriessource writes and
+    checks it: 2024, 2024-Q1, 2024-W03, 2024-03 or 2024-03-30."""
+    if len(text) == 4:
+        return "year"
+    if text[5] == "Q":
+        return "quarter"
+    if text[5] == "W":
+        return "week"
+    return "month" if len(text) == 7 else "day"
+
+
 def _parse_periods(values: np.ndarray) -> tuple[str, np.ndarray]:
     """calendarPeriod text (one kind, as seriessource reads it) as (kind,
     ordinals), without a loop over rows."""
     if not len(values):
         return "day", np.array([], dtype=np.int64)
-    kind = parse_period(str(values[0]), "a period").kind
+    kind = _period_kind(str(values[0]))
     text = np.asarray(values, dtype="U10")
     if kind in ("day", "month", "year"):
         unit = {"day": "D", "month": "M", "year": "Y"}[kind]

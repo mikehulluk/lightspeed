@@ -44,7 +44,7 @@ def _same_images(spec: RecordingSpec, previous: RecordingSpec) -> None:
         if image.name not in old:
             raise SourceRewrittenError(f"image {image.name!r} is new since previous: an image never grows, so "
                                        "after() gives no part of one")
-        if old.pop(image.name).identity_json() != image.identity_json():
+        if old.pop(image.name)._identity_json() != image._identity_json():
             raise SourceRewrittenError(f"image {image.name!r} is not what it was in previous: an image never grows, "
                                        "so after() gives no part of one")
     if old:
@@ -158,10 +158,10 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
             except KeyError:
                 raise SpecError(f"previous has no table {table.name!r}") from None
             # Columns as dataSha256 sees them: a label or unit may change.
-            if old.identity_json() != table.identity_json():
+            if old._identity_json() != table._identity_json():
                 raise SpecError(f"table {table.name!r} has other columns, x or gapOver than in previous")
             reader = old_reading.tables[table.name]
-            counts = [reader.count(n) for n in range(len(old.parts))]
+            counts = [reader._count(n) for n in range(len(old.parts))]
             position = (old.first_position or 0) + sum(counts)
             # Parts of previous wholly before spec's firstPosition were dropped
             # (drop: "oldest"); the rest must be a prefix of spec (section 10).
@@ -213,7 +213,7 @@ def after(spec: RecordingSpec, previous: RecordingSpec) -> RecordingSpec:
                 rest = replace(new_part, arrays={n: arrays[("arrays", n)] for n in new_part.arrays},
                                status={n: arrays[("status", n)] for n in new_part.status} if new_part.status else None,
                                row_count=None if new_part.row_count is None else new_part.row_count - before)
-                if rest.known_count() != 0:
+                if rest._known_count() != 0:
                     parts.append(rest)
                     checks.append((table.name, last, before))
                 elif len(table.parts) > len(olds):
@@ -236,7 +236,7 @@ def _check_order(spec: RecordingSpec, checks: list[tuple[str, int, int]]) -> Non
             if table.x is None:
                 continue
             reader = reading.tables[name]
-            while number < len(table.parts) and reader.count(number) <= row:
+            while number < len(table.parts) and reader._count(number) <= row:
                 number, row = number + 1, 0
             if number < len(table.parts):
                 reader._source(number, "arrays", table.x).read(row, row + 1)

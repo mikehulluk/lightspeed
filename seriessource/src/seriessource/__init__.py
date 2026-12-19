@@ -58,7 +58,7 @@ from .files import EXTENSIONS, FILE, SELF, FilePattern, Path, SelfFile, Url
 from .hashing import BLOCK_ROWS, is_sha256
 from .helpers import from_csv, from_hdf5, from_npy, from_raw
 from .images import Image, ImageAxis, ImageAxisReader, ImageReader
-from .ranges import Range
+from .ranges import Period, Range
 from .reading import ColumnReader, ColumnSource, PartReader, RangeSource, Recording, TableReader
 from .recordings import VALID_ABSENT, Column, Columns, Images, Part, Tables, RecordingSpec, StatusCode, Table, is_id, load, load_template
 from .templates import Follow, Glob, RecordingSpecTemplate, TableTemplate
@@ -71,7 +71,7 @@ __all__ = [
     "digest", "download_folder", "downloads",
     "DownloadCancelled", "DownloadRefused", "NeedsSignIn", "NoAccess", "NotDownloaded", "RetryLater", "SignInCancelled",
     "SignInDenied", "SignInError", "SignInExpired", "SignInRefused", "delete_downloads", "fetch", "signin",
-    "Column", "ColumnReader", "ColumnSource", "Columns", "Images", "Tables", "Part", "PartReader", "Range", "RangeSource", "Recording", "RecordingSpec",
+    "Column", "ColumnReader", "ColumnSource", "Columns", "Images", "Tables", "Part", "PartReader", "Period", "Range", "RangeSource", "Recording", "RecordingSpec",
     "StatusCode", "Table", "TableReader", "VALID_ABSENT", "from_csv", "from_hdf5", "from_npy",
     "from_raw", "load", "load_template",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",

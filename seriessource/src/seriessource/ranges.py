@@ -267,8 +267,10 @@ _PERIOD_FORMS = (("day", re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")), ("week", re.
 
 @dataclass(frozen=True, order=True)
 class Period:
-    """A calendar period: its kind and its number among periods of that kind
-    (days and weeks from 0001-01-01, months from year 0, and so on)."""
+    """A calendar period: its kind ("day", "week", "month", "quarter",
+    "year") and its `ordinal`, its number among periods of that kind (days
+    and weeks from 0001-01-01, months from year 0, and so on); `str()` is its
+    text ("2024-03", "2024-W10"), `first_day()` its first day."""
 
     kind: str
     ordinal: int
@@ -479,7 +481,7 @@ class RangeX:
         place = self.at(row)
         return (place.kind, place.first_day().toordinal()) if self.kind == "period" else place
 
-    def identity_json(self, count: int) -> dict[str, Any]:
+    def _identity_json(self, count: int) -> dict[str, Any]:
         """What an array of `count` rows of it holds (section 7.5): equal
         ranges have one identity, however they were written."""
         if self.kind == "moment":

@@ -187,7 +187,7 @@ class Column:
     def is_nullable(self) -> bool:
         return bool(self.nullable)
 
-    def open_type(self) -> tuple[str, bool]:
+    def _open_type(self) -> tuple[str, bool]:
         """The type its arrays are opened as (section 7.1): its own, except
         that a category column with categories holds integer codes."""
         if self.categories is not None:
@@ -212,7 +212,7 @@ class Column:
                 obj[key] = getattr(self, name)
         return obj
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         """What its values, and where a calendar draws them, depend on: its
         name and type, a date's period, a calendar's anchor and time zone;
         never its label, description or a number's unit."""
@@ -324,7 +324,7 @@ class Part:
         for key, spec in (self.status or {}).items():
             yield "status", key, spec
 
-    def known_count(self) -> int | None:
+    def _known_count(self) -> int | None:
         """Its row count when no file is needed: `row_count`, else a binary
         array's `rows` extent."""
         if self.row_count is not None:
@@ -407,7 +407,7 @@ class Table:
         counts = [part.row_count for part in self.parts]
         return None if None in counts else sum(counts)
 
-    def range_x(self, part: int) -> RangeX | None:
+    def _range_x(self, part: int) -> RangeX | None:
         """Part `part`'s x range, exactly, or None if its x is stored or it
         has no x."""
         return self._ranges[part]
@@ -463,7 +463,7 @@ class Table:
                             "of period")
         last, before = None, None
         for number, part in enumerate(self.parts):
-            count = part.known_count()
+            count = part._known_count()
             if count == 0:
                 continue
             resolved = self._ranges[number]
@@ -490,14 +490,14 @@ class Table:
         if name not in arrays:
             raise KeyError(f"table {self.name!r}, part {part} has no {kind}[{name!r}]")
         if isinstance(arrays[name], Range):
-            return digest(self._ranges[part].identity_json(self._count(part)))
+            return digest(self._ranges[part]._identity_json(self._count(part)))
         dtype, nullable = _open_type(self, name, kind)
         return arrays[name].identity(dtype, nullable=nullable)
 
     def _count(self, number: int) -> int:
         """Part `number`'s row count: known, or its first file array's length."""
         part = self.parts[number]
-        count = part.known_count()
+        count = part._known_count()
         if count is None:
             kind, name, spec = next(part.all_arrays())
             dtype, nullable = _open_type(self, name, kind)
@@ -517,7 +517,7 @@ class Table:
             obj["firstPosition"] = self.first_position
         return obj
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         """Its name, x, gapOver (exactly) and columns, as dataSha256 holds
         them, without parts: what must match for parts to be one table's."""
         obj: dict[str, Any] = {"name": self.name, "x": self.x}
@@ -526,7 +526,7 @@ class Table:
             dtype = self.x_column.dtype
             obj["gapOver"] = {"seconds" if dtype == "datetime" else "days" if dtype in CALENDAR_TYPES else
                               "value": exact(gap)}
-        obj["columns"] = [c.identity_json() for c in self.columns]
+        obj["columns"] = [c._identity_json() for c in self.columns]
         return obj
 
 
@@ -822,7 +822,7 @@ class RecordingSpec:
 
     # -- identity (section 7.5)
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         """The object `dataSha256` hashes."""
         obj: dict[str, Any] = {}
         if self.status_codes is not None:
@@ -837,16 +837,16 @@ class RecordingSpec:
                 if part.status:
                     entry["status"] = {name: table.array_identity(number, "status", name) for name in part.status}
                 parts.append(entry)
-            tables.append({**table.identity_json(), "parts": parts})
+            tables.append({**table._identity_json(), "parts": parts})
         obj["tables"] = tables
         if self.images:
-            obj["images"] = [image.identity_json() for image in sorted(self.images, key=lambda i: i.name)]
+            obj["images"] = [image._identity_json() for image in sorted(self.images, key=lambda i: i.name)]
         return obj
 
     def data_sha256(self) -> str:
         """`dataSha256`, as hex: what the recording's values are, never where
         they are."""
-        return digest(self.identity_json())
+        return digest(self._identity_json())
 
     def urls(self) -> "list[Url]":
         """Every `url` file its arrays read, once each, in order: each with
@@ -921,7 +921,7 @@ class RecordingSpec:
             tables.append(replace(table, parts=parts))
         return replace(self, tables=tables, images=[image.changed(change) for image in self.images])
 
-    def content_json(self) -> dict[str, Any]:
+    def _content_json(self) -> dict[str, Any]:
         """The object `contentSha256` hashes: the spec as saved, without its
         signatures and without any array's `file` (checks, extents and
         selections kept), so it survives moving the files, bundling them,
@@ -943,7 +943,7 @@ class RecordingSpec:
     def content_sha256(self) -> str:
         """`contentSha256`: everything the spec says but where its files
         are: what a signature covers."""
-        return digest(self.content_json())
+        return digest(self._content_json())
 
     def signing_digest(self) -> bytes:
         """The 32 bytes a signature signs: SHA-256 of
@@ -952,6 +952,13 @@ class RecordingSpec:
         needs block checks and an extent, so the signature covers the data."""
         self.require_checked("a signed spec has block checks on every array")
         return hashlib.sha256(SIGNATURE_DOMAIN + bytes.fromhex(self.content_sha256())).digest()
+
+    @property
+    def is_checked(self) -> bool:
+        """Whether every array, of its tables and images, has block checks
+        and an extent (what `checked()` gives): `require_checked` without
+        raising."""
+        return all(array.check is not None and array._has_extent() for _, array in self._every_array())
 
     def require_checked(self, why: str) -> None:
         """Every array has block checks (and an extent), or SpecError."""
@@ -1033,7 +1040,7 @@ class RecordingSpec:
             parts = [(table, [(p.number, p.row_count) for p in table.parts()]) for table in recording.tables]
         total = sum(count * len(list(table.table.parts[number].all_arrays()))
                     for table, found in parts for number, count in found)
-        total += sum(image.values.check.end_row + sum(axis.stored_length() or 0 for _, axis in image.axes())
+        total += sum(image.values.check.end_row + sum(axis._stored_length() or 0 for _, axis in image.axes())
                      for image in self.images)
         done = 0
         if progress is not None:
@@ -1066,7 +1073,7 @@ class RecordingSpec:
                 for _, axis in (("rowAxis", reader.row_axis), ("columnAxis", reader.column_axis)):
                     if axis.axis.stored_as is not None:
                         axis.centres()
-                        done += axis.axis.stored_length() or 0
+                        done += axis.axis._stored_length() or 0
                         if progress is not None:
                             progress(done, total)
 
@@ -1087,7 +1094,7 @@ def _checked_image(image: Image) -> Image:
     """An image with block checks on its values and its axes' stored
     coordinates, each of the length its cells need (section 18.2)."""
     values = image.values.checked()
-    with values.open(image.open_type):  # its stored type suits its dtype (7.1)
+    with values.open(image._open_type):  # its stored type suits its dtype (7.1)
         pass
     done = {id(image.values): values}
     for key, axis in image.axes():
@@ -1105,7 +1112,7 @@ def _checked_image(image: Image) -> Image:
 def _open_type(table: Table, name: str, kind: str) -> tuple[str, bool]:
     if kind == "status":
         return "integer", False
-    dtype, nullable = table.columns[name].open_type()
+    dtype, nullable = table.columns[name]._open_type()
     return dtype, nullable
 
 

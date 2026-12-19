@@ -756,3 +756,9 @@ def test_a_step_names_its_column_one_way_in_the_helpers_and_the_writer(tmp_path)
         out.write("t", {"w": [1.0]})
         out.close()
         assert helped.x == out.spec.tables[0].x == name
+
+
+def test_is_checked(tmp_path):
+    _npy(tmp_path / "x.npy", [1.0, 2.0])
+    spec = ss.from_npy(tmp_path / "x.npy", step="1 ms")
+    assert not spec.is_checked and spec.checked().is_checked

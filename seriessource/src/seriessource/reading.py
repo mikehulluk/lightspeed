@@ -145,15 +145,15 @@ class RangeSource:
     exactly, as its column's type gives them. `start` is the exact place of
     the part's row 0 and `step` the step: `Fraction`s of a second (a
     `datetime`, its start since 1970-01-01T00:00:00Z), `Fraction`s in the
-    column's unit (a number), or for a calendar the first period's text and
-    a whole number of periods. `array` is the `ss.Range`."""
+    column's unit (a number), or for a calendar the first `ss.Period` and a
+    whole number of periods. `array` is the `ss.Range`."""
 
     def __init__(self, table: "TableReader", number: int, name: str, count: int) -> None:
-        resolved = table.table.range_x(number)
+        resolved = table.table._range_x(number)
         self.array = table.table.parts[number].arrays[name]
         self._table, self._number, self._resolved = table, number, resolved
         self._where = f"table {table.name!r}, part {number}, arrays[{name!r}]"
-        self.start = str(resolved.first) if resolved.kind == "period" else resolved.first
+        self.start = resolved.first
         self.step = resolved.step
         self.length = count
         self.dtype = np.dtype(object) if resolved.dtype == "calendarPeriod" else resolved.values(0, 0).dtype
@@ -173,7 +173,7 @@ class RangeSource:
             yield self.read(start, min(start + block_size, self.length))
 
     def identity(self) -> str:
-        return digest(self._resolved.identity_json(self.length))
+        return digest(self._resolved._identity_json(self.length))
 
     def close(self) -> None:
         pass
@@ -309,7 +309,7 @@ class TableReader:
     def __init__(self, recording: "Recording", table: Table) -> None:
         self.recording = recording
         self.table = table
-        self._counts: list[int | None] = [part.known_count() for part in table.parts]
+        self._counts: list[int | None] = [part._known_count() for part in table.parts]
         self._sources: dict[tuple[int, str, str], Any] = {}
         self._shares: dict[Any, CsvShare] = {}  # one per CSV file, format, range and check of a part
         self._lock = recording._lock
@@ -322,7 +322,7 @@ class TableReader:
     def columns(self) -> Any:
         return self.table.columns
 
-    def count(self, number: int) -> int:
+    def _count(self, number: int) -> int:
         """Part `number`'s row count: its `rowCount`, a binary extent, or the
         length of its first file array, opened for it."""
         with self._lock:
@@ -339,12 +339,12 @@ class TableReader:
         position = table.first_position or 0
         previous = None  # the part before with rows
         for number, part in enumerate(table.parts):
-            count = self.count(number)
+            count = self._count(number)
             if count == 0:
                 continue
-            resolved, before = table.range_x(number), None if previous is None else table.range_x(previous)
+            resolved, before = table._range_x(number), None if previous is None else table._range_x(previous)
             if resolved is not None and before is not None and \
-                    not resolved.key(0) > before.key(self.count(previous) - 1):
+                    not resolved.key(0) > before.key(self._count(previous) - 1):
                 raise SourceChangedError(f"table {table.name!r}: part {number} begins before part {previous} ends "
                                          f"(it has {count} rows); parts may not overlap")
             yield PartReader(self, number, (position, position + count),
@@ -362,11 +362,11 @@ class TableReader:
         with self._lock:
             if gap is not None:
                 return key_gap(self._last_key(previous), self._first_key(number)) <= gap
-        resolved, before = table.range_x(number), table.range_x(previous)
+        resolved, before = table._range_x(number), table._range_x(previous)
         if resolved is None:
             return True
         return before is not None and before.step == resolved.step and \
-            before.at(self.count(previous)) == resolved.at(0)
+            before.at(self._count(previous)) == resolved.at(0)
 
     # -- opening arrays
 
@@ -380,7 +380,7 @@ class TableReader:
             part = table.parts[number]
             spec = getattr(part, kind)[name]
             if isinstance(spec, Range):
-                source = RangeSource(self, number, name, self.count(number))
+                source = RangeSource(self, number, name, self._count(number))
                 self._sources[key] = source
                 return source
             where = f"table {table.name!r}, part {number}, {kind}[{name!r}]"
@@ -427,15 +427,15 @@ class TableReader:
 
     def _first_key(self, number: int) -> Any:
         """The exact place of part `number`'s first row (reading it if stored)."""
-        resolved = self.table.range_x(number)
+        resolved = self.table._range_x(number)
         if resolved is not None:
             return resolved.key(0)
         return self._stored_key(number, 0)
 
     def _last_key(self, number: int) -> Any:
         """The exact place of part `number`'s last row (reading it if stored)."""
-        count = self.count(number)
-        resolved = self.table.range_x(number)
+        count = self._count(number)
+        resolved = self.table._range_x(number)
         if resolved is not None:
             return resolved.key(count - 1)
         return self._stored_key(number, count - 1)
@@ -449,7 +449,7 @@ class TableReader:
     def _previous(self, number: int) -> int | None:
         """The part before part `number` with rows, if any."""
         for previous in range(number - 1, -1, -1):
-            if self.count(previous):
+            if self._count(previous):
                 return previous
         return None
 
@@ -458,7 +458,7 @@ class TableReader:
         part before it (range parts are checked against each other in
         parts())."""
         previous = self._previous(number)
-        if previous is None or self.table.range_x(previous) is not None:
+        if previous is None or self.table._range_x(previous) is not None:
             return
         _not_before(self._last_key(previous), self._first_key(number), where, "its first row")
 
@@ -512,7 +512,7 @@ class TableReader:
                 if block in checked:
                     continue
                 low = block * BLOCK_ROWS
-                high = min(low + BLOCK_ROWS, self.count(number))
+                high = min(low + BLOCK_ROWS, self._count(number))
                 if low >= start and high <= end:
                     rows = values[low - start:high - start]
                 else:

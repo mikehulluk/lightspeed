@@ -101,7 +101,7 @@ class BlockCheck:
             return self.first_block * BLOCK_ROWS
         return (self.first_block + len(self.blocks) - 1) * BLOCK_ROWS + self.blocks[-1].rows
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         return {"dtype": self.dtype, "firstBlock": self.first_block,
                 "blocks": [[b.rows, b.sha256] for b in self.blocks]}
 
@@ -271,7 +271,7 @@ class _FileSpec:
         SHA-256; else the local file's state, `state` (as a reader opened
         it) or as it is now, named by its stat, not opened."""
         if self.check is not None:
-            return {"check": self.check.identity_json()}
+            return {"check": self.check._identity_json()}
         if isinstance(self.file, Url):
             return {"sha256": self.file.sha256}
         if state is None:

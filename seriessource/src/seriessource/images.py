@@ -147,14 +147,14 @@ class ImageAxis:
             raise SpecError(f"{what}: its step is not 0")
         return RangeX("number", first, step, "double")
 
-    def exact_range(self) -> ExactRange | None:
+    def _exact_range(self) -> ExactRange | None:
         """Its range of centres, exactly; None if it has none."""
         if not isinstance(self.centres, Range):
             return None
         resolved = self._resolve(self.centres, "an image axis")
         return ExactRange(resolved.first, resolved.step)
 
-    def stored_length(self) -> int | None:
+    def _stored_length(self) -> int | None:
         """How many values its stored coordinates have, when known without
         opening a file."""
         coordinates = self.coordinates
@@ -192,7 +192,7 @@ class ImageAxis:
         return cls(**{name: _optional(obj, name, str, where) for name in _TEXT},
                    dtype=_optional(obj, "dtype", str, where), **found)
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         """Its type and coordinates (a range exactly, an array's identity),
         as dataSha256 holds them; never its name, unit, label or
         description."""
@@ -297,10 +297,10 @@ class Image:
         if self.values.shape is not None:
             for name, count in (("row_axis", self.values.shape[0]), ("column_axis", self.values.shape[1])):
                 axis = getattr(self, name)
-                check_length(axis, axis.stored_length(), count, f"{where}, {_KEYS[name]}", SpecError)
+                check_length(axis, axis._stored_length(), count, f"{where}, {_KEYS[name]}", SpecError)
 
     @property
-    def open_type(self) -> str:
+    def _open_type(self) -> str:
         """The type its values are opened as: category codes are integers."""
         return "integer" if self.dtype == "category" else self.dtype
 
@@ -365,15 +365,15 @@ class Image:
                    label=_optional(obj, "label", str, where), description=_optional(obj, "description", str, where), categories=categories,
                    **axes)
 
-    def identity_json(self) -> dict[str, Any]:
+    def _identity_json(self) -> dict[str, Any]:
         """What dataSha256 holds of it: its name, type, categories, values'
         identity and its axes' types and coordinates."""
         obj: dict[str, Any] = {"name": self.name, "dtype": self.dtype}
         if self.categories is not None:
             obj["categories"] = [{"code": code, "label": label} for code, label in sorted(self.categories.items())]
-        obj["values"] = self.values.identity(self.open_type)
+        obj["values"] = self.values.identity(self._open_type)
         for key, axis in self.axes():
-            obj[key] = axis.identity_json()
+            obj[key] = axis._identity_json()
         return obj
 
 
@@ -403,7 +403,7 @@ class ImageAxisReader:
     def __init__(self, image: "ImageReader", axis: ImageAxis, key: str, dimension: int) -> None:
         self.axis = axis
         self.dtype = axis.dtype
-        self.range = axis.exact_range()
+        self.range = axis._exact_range()
         self._image, self._key, self._dimension = image, key, dimension
         self._stored: np.ndarray | None = None
 
@@ -520,7 +520,7 @@ class ImageReader:
             self._recording._check_open()
             if self._reader is None:
                 with _marked(self.image.values):
-                    self._reader = self.image.values.open(self.image.open_type)
+                    self._reader = self.image.values.open(self.image._open_type)
             return self._reader
 
     @property
