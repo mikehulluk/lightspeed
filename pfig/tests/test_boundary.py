@@ -30,3 +30,23 @@ def test_pfig_imports_only_seriessource_and_the_standard_library():
             for name in names:
                 top = name.split(".")[0]
                 assert top == "seriessource" or top in sys.stdlib_module_names, f"{path.name} imports {name}"
+
+
+def test_pfig_mpl_alone_draws_with_matplotlib_and_lightspeed():
+    """pfig.mpl is the one part that draws: importing it loads matplotlib
+    (not pyplot, until a name that needs it is used) and no GUI, typesetting
+    or limelight."""
+    code = ("import sys, pfig.mpl\n"
+            "print(','.join(sorted(m for m in sys.modules if m.split('.')[0] in "
+            "('PySide6', 'PyQt5', 'PyQt6', 'typst', 'limelight') or m == 'matplotlib.pyplot')))")
+    loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+    assert loaded == ""
+
+
+def test_pfig_mpl_imports_no_limelight():
+    for path in sorted((SOURCE / "mpl").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom) and node.level == 0:
+                assert (node.module or "").split(".")[0] != "limelight", f"mpl/{path.name} imports {node.module}"
+            if isinstance(node, ast.Import):
+                assert all(alias.name.split(".")[0] != "limelight" for alias in node.names), path.name

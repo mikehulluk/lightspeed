@@ -11,13 +11,19 @@ requires-python = ">=3.10"
 license = "MIT"
 authors = [{ name = "Mike Hull" }]
 # The format needs seriessource (recordings, axis kinds, the colour rule)
-# and nothing that draws: no matplotlib, Qt, Typst, Pillow or lightspeed.
+# and nothing that draws: no matplotlib, Qt, Typst, Pillow or lightspeed;
+# pfig.mpl, which captures and draws with matplotlib, is the `mpl` extra.
 dependencies = [
     "seriessource",
 ]
 
+[project.optional-dependencies]
+# pfig.mpl: figure packages captured from matplotlib, and drawn with it (large
+# series through lightspeed).
+mpl = ["matplotlib>=3.8", "lightspeed-series[mpl]>=0.1,<0.2", "numpy>=1.26"]
+
 [dependency-groups]
-dev = ["pytest>=8.0", "hypothesis>=6.100", "h5py>=3.10", "numpy>=1.26"]
+dev = ["pytest>=8.0", "hypothesis>=6.100", "h5py>=3.10", "numpy>=1.26", "matplotlib>=3.8", "lightspeed-series[mpl]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -29,6 +35,7 @@ pfig = ["py.typed"]
 # root is a uv workspace).
 [tool.uv.sources]
 seriessource = { workspace = true }
+lightspeed-series = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

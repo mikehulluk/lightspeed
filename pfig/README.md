@@ -11,6 +11,11 @@ pfig is the format and nothing else. It draws nothing, and depends on
 lightspeed or limelight (a test holds it to that). limelight writes and
 reads its figure packages with it; renderers read its model.
 
+The one part that draws is `pfig.mpl`, the `mpl` extra (`pip install
+"pfig[mpl]"`, which brings matplotlib and lightspeed): figure packages
+captured from ordinary matplotlib calls, and drawn with matplotlib.
+`import pfig` never loads it.
+
 Its principle is the format's: **it works, or it explodes when it might be
 wrong.** Anything it does not know is refused, with the place it is, as a
 JSON path: `figure.panels[0].artists[2].colormap: 'jet' is not one of ...`.
@@ -105,7 +110,49 @@ Unions, for annotations: `Dataset`, `Axis`, `Range`, `Artist`, `Decoration`,
 
 **Errors**: `pfig.Error`, with `path` (the JSON path, or `""`) and `text`;
 its kinds `FormatError` (the document), `DataError` (against its data) and
-`PackageError` (entries, files, writing).
+`PackageError` (entries, files, writing). A numpy scalar anywhere in the
+model is a `TypeError`: pfig holds Python's own numbers.
+
+## pfig.mpl: capturing and drawing with matplotlib
+
+```python
+import pfig.mpl
+
+fig, ax = pfig.mpl.subplots()                      # plt.subplots, each call also recorded
+ax.plot(t, v, label="v")                           # a pfig.Line over a recording the package holds
+ax.axvspan(1.0, 2.0, label="stimulus")             # a pfig.XSpan
+fig.configure(id="trace", title="A trace")
+fig.view("trace-start").xlim(0.0, 1.0)
+fig.write_pfig("trace.pfig")                       # checked by pfig, its preview drawn from the package
+
+with pfig.open("trace.pfig") as opened:
+    pfig.mpl.draw(opened, view="trace-start").savefig("trace.png")
+```
+
+- **Capturing**: `subplots(...)` returns matplotlib's own shapes, a
+  `CapturingFigure` and `CapturingAxes`; `with capture() as figures:` does
+  the same for an unmodified pyplot script. Arrays become a recording
+  written with seriessource's writer (a large series through lightspeed); a
+  column of a dataset read with `read_dataset` is referred to, not copied.
+  What a package cannot hold still draws, with a `CaptureWarning`.
+  `CapturingFigure` has `configure(id=, title=, caption=, size=, forms=,
+  ...)`, `view(id)` (a `ViewBuilder`: `.xlim`, `.ylim`, `.vline`, `.shade`,
+  ...), `to_figure()` and `write_pfig(path, *, preview=None)`.
+- **Drawing**: `draw(package, recordings=(), fig=None, *, view=None,
+  parameters=None, width=680, text=None, files=None)` draws a
+  `FigurePackage` (with its recordings) or an `OpenedPackage` on `fig`, or
+  on a figure of its own; `preview_png(package, recordings, *,
+  preview=Preview())` is the PNG a package holds. `Preview(column_px, dpi,
+  text, draft)` says how. `FigureText` is what a figure's text is set in
+  (`FigureText.default()`, matplotlib's own); `Source` is what drawing
+  reads, for a viewer that draws many figures.
+- **Data and builders**: `Dataset`, `read_dataset`, `write_dataset`,
+  `csv_dataset`, `column`; `ControlParameter` (`.when()` for an artist's
+  `visible_when=`, `.dropdown()`, `.slider()`), `TextOption`, and the
+  decorations `vline`, `hline`, `vspan`, `hspan`, `shade`, `arrow`.
+
+Examples: [05_capture.py](examples/05_capture.py),
+[06_draw.py](examples/06_draw.py).
 
 ## Developing
 

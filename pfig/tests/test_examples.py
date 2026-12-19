@@ -9,7 +9,7 @@ SCRIPTS = sorted(EXAMPLES.glob("*.py"))
 
 
 def test_there_are_examples():
-    assert len(SCRIPTS) == 4
+    assert len(SCRIPTS) == 6
 
 
 @pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: p.name)

@@ -3,7 +3,7 @@
 The interface, written before the code. The `*.spec.json` files are what a
 package's `spec.json` holds ([../doc/pfig-format.md](../doc/pfig-format.md));
 their `dataSha256` values are placeholders, with no recordings behind them.
-The Python examples run (`tests/test_examples.py` runs each).
+The Python examples run (`tests/test_examples.py` runs each); 05 and 06 write what they make to `examples/_build/`.
 
 | File | Shows |
 |---|---|
@@ -18,3 +18,5 @@ The Python examples run (`tests/test_examples.py` runs each).
 | [`02_write_and_open.py`](02_write_and_open.py) | `write` and `open`: a held and a referenced recording, a zip and a folder, the same bytes twice, `check` with the referenced data |
 | [`03_images.py`](03_images.py) | images: a camera frame upright and to scale; a spectrogram on the time axis of its sound; what an image may not be |
 | [`04_refusals.py`](04_refusals.py) | refusals, each naming its place: unknown fields and kinds, `null`, enumerations, colours, cross-references, versions, JSON, package entries |
+| [`05_capture.py`](05_capture.py) | `pfig.mpl` (the `mpl` extra): a matplotlib script whose calls are captured as a figure package, its arrays written with seriessource's writer; a view; an unmodified pyplot script under `capture()` |
+| [`06_draw.py`](06_draw.py) | `pfig.mpl.draw` and `preview_png`: a package built with the model drawn whole, as one of its views with a parameter set, opened from disk, and on a figure of your own |

@@ -1898,11 +1898,24 @@ dependencies = [
     { name = "seriessource" },
 ]
 
+[package.optional-dependencies]
+mpl = [
+    { name = "lightspeed-series", extra = ["mpl"] },
+    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "h5py" },
     { name = "hypothesis", version = "6.168.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "hypothesis", version = "6.177.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "lightspeed-series", extra = ["mpl"] },
+    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -1910,12 +1923,20 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "seriessource", editable = "seriessource" }]
+requires-dist = [
+    { name = "lightspeed-series", extras = ["mpl"], marker = "extra == 'mpl'", editable = "python" },
+    { name = "matplotlib", marker = "extra == 'mpl'", specifier = ">=3.8" },
+    { name = "numpy", marker = "extra == 'mpl'", specifier = ">=1.26" },
+    { name = "seriessource", editable = "seriessource" },
+]
+provides-extras = ["mpl"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "h5py", specifier = ">=3.10" },
     { name = "hypothesis", specifier = ">=6.100" },
+    { name = "lightspeed-series", extras = ["mpl"], editable = "python" },
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pytest", specifier = ">=8.0" },
 ]
