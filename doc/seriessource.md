@@ -2043,7 +2043,7 @@ changed. Doubles may be `inf` and `-inf` (7.1), which v1 refused.
 lightspeed/
   python/          lightspeed-series: depends on seriessource
   seriessource/    seriessource: numpy, filelock; h5py as an extra
-  haskell/
+  pfig/            pfig: the .pfig figure-package format; depends on seriessource
   doc/seriessource-format.md                  the JSON forms, specified
 ```
 

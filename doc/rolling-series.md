@@ -259,7 +259,6 @@ becomes give the same picture.
   a schema version 4 (cache-format.md, section 9, issue 7).
 - **Several writers**: one thread appends; queries are from the same thread
   (Aperture's GUI thread does both).
-- **Haskell**: on hold.
 
 ## 9. Open questions
 

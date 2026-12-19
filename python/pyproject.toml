@@ -7,8 +7,7 @@ build-backend = "setuptools.build_meta"
 # light-speed project, so the distribution is lightspeed-series; the import
 # name stays lightspeed.
 name = "lightspeed-series"
-# Released by pushing the tag python-v<version>, which must match this; the
-# Haskell package is tagged haskell-v* and released on its own.
+# Released by pushing the tag python-v<version>, which must match this.
 version = "0.1.0"
 description = "Fast, zoomable plots of very large recordings described by seriessource specs, from min/max level-of-detail pyramids cached in HDF5."
 readme = "README.md"

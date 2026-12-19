@@ -6,8 +6,7 @@ name: Publish Python package to PyPI
 # environment name below are what the publisher on PyPI is registered
 # against; change either and the upload is refused.
 #
-# Only python-v* tags publish. The Haskell package (haskell-v* tags) is
-# released separately, by hand; see the README.
+# Only python-v* tags publish.
 #
 # There is deliberately no manual trigger. A release on PyPI cannot be
 # replaced, so the only way to publish is the tag that names the version.

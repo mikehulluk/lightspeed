@@ -1,14 +1,12 @@
 # The lightspeed cache format
 
-This is the contract between the Python and Haskell implementations. A cache
-directory written by one must be read, extended and shared by the other, while
-both are running. It describes **schema version 6**, what the Python package
+This is lightspeed's pyramid cache: what a cache directory holds, so that
+several processes can read, extend and share one while they run. It describes **schema version 6**, what the Python package
 writes as of `lightspeed-series` 0.1.0.
 
-Anything here that the Python code does differently is a bug in one or the
-other; fix the code or this document, never leave them apart. A change to what
-is written bumps `schema_version` (section 3.1) and is made in both
-implementations together.
+Anything here that the code does differently is a bug in one or the other;
+fix the code or this document, never leave them apart. A change to what is
+written bumps `schema_version` (section 3.1).
 
 The words *must*, *must not* and *should* are used in their usual
 specification sense.
