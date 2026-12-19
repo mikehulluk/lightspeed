@@ -179,7 +179,147 @@ def _stat(path: str) -> _Stat:
 # --- specs ------------------------------------------------------------------
 
 
-class ArraySpec:
+class _FileSpec:
+    """What a level-1 spec does with the one file it reads, whatever the
+    shape of its array: `ArraySpec` (a column) and `Array2D` use it. Each
+    gives `kind`, `file`, `check`, `_confined`, `_make_core`,
+    `_selection_json`, `_identity_selection` and `_extent_json`."""
+
+    kind: str
+    file: File
+    check: BlockCheck | None
+    _confined: str | None
+
+    def _whole_download(self) -> bool:
+        """Whether a `url` file is hashed whole when downloaded (a spec
+        without a check has no blocks to verify it by)."""
+        return self.check is None
+
+    def _local_path(self) -> str:
+        if isinstance(self.file, FilePattern):
+            raise SpecError(f"{self.file} is a template's file pattern, filled in when the template is scanned")
+        if isinstance(self.file, SelfFile):
+            raise SpecError("this spec names the file holding it, which is not known here: load it from that file")
+        if isinstance(self.file, Url):
+            return str(_fetching.local_copy(self.file, whole=self._whole_download()))
+        if self._confined is not None:
+            _check_within(self.file.path, self._confined)
+        return self.file.path
+
+    def _core(self) -> "_Core":
+        return self._make_core(self._local_path())  # type: ignore[attr-defined]
+
+    def _open_core(self, dtype: str | None, nullable: bool) -> "_Core":
+        """A core reading the file, giving its values as column type `dtype`
+        (None: as stored)."""
+        core = self._core()
+        if dtype is not None:
+            try:
+                core.set_type(dtype, nullable)
+            except BaseException:
+                core.close()
+                raise
+        return core
+
+    def urls(self) -> "list[Url]":
+        """The `url` file it reads, if it reads one (section 5.5)."""
+        return [self.file] if isinstance(self.file, Url) else []
+
+    def checked(self) -> Any:
+        """The same spec with its extent and block checks, from reading the
+        file once. A spec already checked is verified against its check, block
+        by block, and returned as it is: a changed file raises, rather than
+        being checked anew."""
+        core = self._core()
+        try:
+            if self.check is not None:
+                for _block in core.iter_read(0, core.length, BLOCK_ROWS):
+                    pass
+                core.watch()
+                return self
+            fields = self._check_fields(core)
+            core.watch()  # a file changed while it was hashed raises
+        finally:
+            core.close()
+        return replace(self, **fields)  # type: ignore[type-var]
+
+    def _check_fields(self, core: "_Core") -> dict[str, Any]:
+        """The fields `checked()` sets, from the open core."""
+        return core.make_check()
+
+    def to_json(self, *, base: str | os.PathLike[str] | None = None,
+                self_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
+        """The JSON form: paths relative to `base` where they can be, the file
+        `self_path` as self, and only the fields that were set."""
+        obj: dict[str, Any] = {"kind": self.kind, "file": file_to_json(self.file, base=base, self_path=self_path)}
+        obj.update(self._selection_json())  # type: ignore[attr-defined]
+        obj.update(self._extent_json())  # type: ignore[attr-defined]
+        if self.check is not None:
+            obj["check"] = self._check_json()
+        return obj
+
+    def _check_json(self) -> dict[str, Any]:
+        assert self.check is not None
+        return self.check.to_json()
+
+    def _read_as(self, dtype: str | None, nullable: bool) -> dict[str, Any] | None:
+        """How values are read, as far as it changes them: a column type, and
+        `nullable` where it changes the type given (integers and booleans
+        become float64 with NaN). A binary category is its integer codes."""
+        if dtype is None:
+            return None
+        if dtype == "category":
+            dtype = "integer"
+        obj: dict[str, Any] = {"dtype": dtype}
+        # nullable changes values for these (NaN for integers and booleans,
+        # None for an HDF5 empty string); never for double.
+        if nullable and dtype in ("integer", "natural", "boolean", "text", "calendarPeriod"):
+            obj["nullable"] = True
+        return obj
+
+    def _content(self, state: dict[str, str] | None = None) -> dict[str, Any]:
+        """What the identity says the values are: the check; else a `url`'s
+        SHA-256; else the local file's state, `state` (as a reader opened
+        it) or as it is now, named by its stat, not opened."""
+        if self.check is not None:
+            return {"check": self.check.identity_json()}
+        if isinstance(self.file, Url):
+            return {"sha256": self.file.sha256}
+        if state is None:
+            path = os.path.realpath(self._local_path())
+            try:
+                state = _state(path, _stat(path))
+            except OSError as error:
+                raise _os_error(path, error, "looked at") from error
+        return state
+
+    def _identity(self, content: dict[str, Any], read_as: dict[str, Any] | None = None) -> str:
+        """The identity (section 7.5) of what `_content` says; `read_as` how
+        a reader parses the values, when that is not the spec's alone (a
+        column's type)."""
+        obj = {"kind": self.kind, "selection": self._identity_selection(),  # type: ignore[attr-defined]
+               "extent": self._extent_json(), "content": content}  # type: ignore[attr-defined]
+        if read_as is not None:
+            obj["readAs"] = read_as
+        return digest(obj)
+
+    def _confine(self, confined: bool, base: Any) -> Any:
+        """The spec read with `confine`, keeping its file within `base`."""
+        return replace(self, _confined=os.path.realpath(os.fspath(base))) if confined else self  # type: ignore[type-var]
+
+
+def confined_by(obj: dict[str, Any], base: Any, confine: Any) -> bool:
+    """Whether an array read from `obj` with `confine` (see `ss.load`) keeps
+    its file within `base`: always with True, and with "checked" when it has
+    no check."""
+    check_confine(confine)
+    confined = confine is True or (confine == "checked" and "check" not in obj)
+    if confined and base is None:
+        raise SpecError("confine keeps files within the folder of the document read: give base")
+    return confined
+
+
+class ArraySpec(_FileSpec):
     """A level-1 spec: one array from a file. `Hdf5`, `Npy` and `Raw` are its
     kinds; this base holds what they share."""
 
@@ -257,16 +397,11 @@ class ArraySpec:
         """The extent as JSON fields: `rows` here, `bytes` for CSV."""
         return {"rows": list(self.rows)} if self.rows is not None else {}
 
-    def _local_path(self) -> str:
-        if isinstance(self.file, FilePattern):
-            raise SpecError(f"{self.file} is a template's file pattern, filled in when the template is scanned")
-        if isinstance(self.file, SelfFile):
-            raise SpecError("this spec names the file holding it, which is not known here: load it from that file")
-        if isinstance(self.file, Url):
-            return str(_fetching.local_copy(self.file, whole=self.check is None))
-        if self._confined is not None:
-            _check_within(self.file.path, self._confined)
-        return self.file.path
+    def _bundle_end(self) -> int | None:
+        """How far into its file a bundle copies (`ss.bundle`): the rows of
+        a `.npy` or dataset to its extent's end; bytes for raw and CSV."""
+        assert self.rows is not None
+        return self.rows[1]
 
     def open(self, dtype: str | None = None, *, nullable: bool = False) -> "ArrayReader | StringReader":
         """A reader of the array: its values as the file holds them, or, with
@@ -274,60 +409,8 @@ class ArraySpec:
         (section 7.1, "Column types"). Checks are verified as blocks are
         read."""
         _check_type(dtype, nullable)
-        dtype = self._counted_type(dtype)
-        core = self._make_core(self._local_path())
-        if dtype is not None:
-            try:
-                core.set_type(dtype, nullable)
-            except BaseException:
-                core.close()
-                raise
+        core = self._open_core(self._counted_type(dtype), nullable)
         return StringReader(core) if core.strings else ArrayReader(core)
-
-    def _counted_type(self, dtype: str | None) -> str | None:
-        """The type an array with a `unit` opens as: always datetime."""
-        if getattr(self, "unit", None) is None:
-            return dtype
-        if dtype not in (None, "datetime"):
-            raise SpecError(f"{self.file}: its numbers count {self.unit} from {self.origin}, so it holds datetimes, "
-                            f"not {dtype}")
-        return "datetime"
-
-    def _core(self) -> "_Core":
-        return self._make_core(self._local_path())
-
-    def urls(self) -> "list[Url]":
-        """The `url` file it reads, if it reads one (section 5.5)."""
-        return [self.file] if isinstance(self.file, Url) else []
-
-    def checked(self) -> "ArraySpec":
-        """The same spec with its extent and block checks, from reading the
-        file once. A spec already checked is verified against its check, block
-        by block, and returned as it is: a changed file raises, rather than
-        being checked anew."""
-        core = self._core()
-        try:
-            if self.check is not None:
-                for _block in core.iter_read(0, core.length, BLOCK_ROWS):
-                    pass
-                core.watch()
-                return self
-            fields = core.make_check()
-            core.watch()  # a file changed while it was hashed raises
-        finally:
-            core.close()
-        return replace(self, **fields)
-
-    def to_json(self, *, base: str | os.PathLike[str] | None = None,
-                self_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
-        """The JSON form: paths relative to `base` where they can be, the file
-        `self_path` as self, and only the fields that were set."""
-        obj: dict[str, Any] = {"kind": self.kind, "file": file_to_json(self.file, base=base, self_path=self_path)}
-        obj.update(self._selection_json())
-        obj.update(self._extent_json())
-        if self.check is not None:
-            obj["check"] = self.check.to_json()
-        return obj
 
     def identity(self, dtype: str | None = None, *, nullable: bool = False) -> str:
         """What the array holds, read as `dtype` (a column type, or None for
@@ -338,47 +421,17 @@ class ArraySpec:
         spec's. An unchecked local file is opened to learn its extent and the
         file state the identity names; a `url` is never downloaded for it."""
         _check_type(dtype, nullable)
-        read_as = self._read_as(self._counted_type(dtype), nullable)
-        if self.check is not None or isinstance(self.file, Url):
-            return self._identity(self._extent_json(), None, read_as)
-        # Unchecked: the file as it is now, named by its stat; not opened.
-        path = os.path.realpath(self._local_path())
-        try:
-            st = _stat(path)
-        except OSError as error:
-            raise _os_error(path, error, "looked at") from error
-        return self._identity(self._extent_json(), _state(path, st), read_as)
+        return self._identity(self._content(), self._read_as(self._counted_type(dtype), nullable))
 
-    def _read_as(self, dtype: str | None, nullable: bool) -> dict[str, Any] | None:
-        """How values are read, as far as it changes them: a column type, and
-        `nullable` where it changes the type given (integers and booleans
-        become float64 with NaN). A binary category is its integer codes."""
-        if dtype is None:
-            return None
-        if dtype == "category":
-            dtype = "integer"
-        obj: dict[str, Any] = {"dtype": dtype}
-        # nullable changes values for these (NaN for integers and booleans,
-        # None for an HDF5 empty string); never for double.
-        if nullable and dtype in ("integer", "natural", "boolean", "text", "calendarPeriod"):
-            obj["nullable"] = True
-        return obj
+    def _counted_type(self, dtype: str | None) -> str | None:
+        """The type an array with a `unit` opens as: always datetime."""
+        if getattr(self, "unit", None) is None:
+            return dtype
+        if dtype not in (None, "datetime"):
+            raise SpecError(f"{self.file}: its numbers count {self.unit} from {self.origin}, so it holds datetimes, "
+                            f"not {dtype}")
+        return "datetime"
 
-    def _identity(self, extent: dict[str, Any], state: dict[str, str] | None,
-                  read_as: dict[str, Any] | None = None) -> str:
-        """`extent` as `_extent_json` gives it; `read_as` how a reader parses
-        the values, when that is not the spec's alone (a CSV column's type)."""
-        if self.check is not None:
-            content: dict[str, Any] = {"check": self.check.identity_json()}
-        elif isinstance(self.file, Url):
-            content = {"sha256": self.file.sha256}
-        else:
-            assert state is not None
-            content = state
-        obj = {"kind": self.kind, "selection": self._identity_selection(), "extent": extent, "content": content}
-        if read_as is not None:
-            obj["readAs"] = read_as
-        return digest(obj)
 
 
 @dataclass(frozen=True)
@@ -506,6 +559,15 @@ class Raw(ArraySpec):
         return {"dtype": self.dtype, "offset": int(self.offset or 0),
                 "stride": int(self.stride) if self.stride is not None else itemsize, **self._time_json()}
 
+    def _bundle_end(self) -> int | None:
+        assert self.rows is not None
+        end = self.rows[1]
+        if end == 0:
+            return 0
+        itemsize = np.dtype(self.dtype).itemsize
+        stride = self.stride if self.stride is not None else itemsize
+        return (self.offset or 0) + (end - 1) * stride + itemsize
+
     def _make_core(self, path: str) -> "_Core":
         return _RawCore(self, path, np.dtype(self.dtype), int(self.offset or 0),
                         int(self.stride) if self.stride is not None else None)
@@ -551,12 +613,9 @@ def array_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
         raise SpecError(f"an array's kind is one of {', '.join(_KINDS)}, not {kind!r}")
     fields, make = _KINDS[kind]
     _expect_object(obj, f"{kind} array", {"kind", "file", "check"} | fields)
-    check_confine(confine)
-    confined = confine is True or (confine == "checked" and obj.get("check") is None)
-    if confined and base is None:
-        raise SpecError("confine keeps files within the folder of the document read: give base")
-    made = make(obj, file_from_json(obj.get("file"), base=base, self_path=self_path, confine=confined))
-    return replace(made, _confined=os.path.realpath(os.fspath(base))) if confined else made
+    confined = confined_by(obj, base, confine)
+    return make(obj, file_from_json(obj.get("file"), base=base, self_path=self_path, confine=confined))._confine(
+        confined, base)
 
 
 def _rows_and_check(obj: dict[str, Any], what: str) -> dict[str, Any]:
@@ -871,11 +930,8 @@ class _Core:
         with self._lock:
             self._check_open()
             self.watch()
-            spec = self.spec
-            if spec.check is not None or isinstance(spec.file, Url):
-                return spec._identity(spec._extent_json(), None, read_as)
             # As the spec's own: its extent as given, the file as it was opened.
-            return spec._identity(spec._extent_json(), _state(self._realpath, self._opened), read_as)
+            return self.spec._identity(self.spec._content(_state(self._realpath, self._opened)), read_as)
 
     def _check_open(self) -> None:
         if self._closed:
@@ -1043,9 +1099,17 @@ class _RawCore(_Core):
             handle.close()
 
 
-def npy_header(handle: Any) -> tuple[tuple[int, ...], bool, np.dtype]:
-    """(shape, fortran order, dtype) of the `.npy` file open in `handle`,
-    which is left at its first value; ValueError if it is not one."""
+def npy_header(handle: Any, path: str) -> tuple[tuple[int, ...], bool, np.dtype]:
+    """(shape, fortran order, dtype) of the `.npy` file `path`, open in
+    `handle`, which is left at its first value; SourceChangedError if it is
+    not one."""
+    try:
+        return _npy_header(handle)
+    except (ValueError, SyntaxError) as error:
+        raise SourceChangedError(f"{path} is not a .npy file: {error}") from error
+
+
+def _npy_header(handle: Any) -> tuple[tuple[int, ...], bool, np.dtype]:
     fmt = np.lib.format
     version = fmt.read_magic(handle)
     if version == (1, 0):
@@ -1070,10 +1134,7 @@ class _NpyCore(_RawCore):
     def _header(self) -> tuple[int, np.dtype, int]:
         """(rows, dtype, data offset), read from the open handle."""
         self._handle.seek(0)
-        try:
-            shape, fortran, dtype = npy_header(self._handle)
-        except (ValueError, SyntaxError) as error:
-            raise SourceChangedError(f"{self.path} is not a .npy file: {error}") from error
+        shape, fortran, dtype = npy_header(self._handle, self.path)
         if len(shape) != 1:
             raise SourceChangedError(f"{self.path} holds a {len(shape)}-D array; a .npy array is 1-D")
         if dtype.hasobject or dtype.fields is not None or dtype.kind not in "fiub":
@@ -1102,6 +1163,43 @@ def _h5py() -> Any:
     return h5py
 
 
+def open_hdf5(path: str) -> Any:
+    """The HDF5 file `path`, open to read: the plain OSError for a folder or
+    a file that cannot be read, SourceChangedError for one that is not HDF5."""
+    h5py = _h5py()
+    with open(path, "rb"):
+        pass
+    try:
+        return h5py.File(path, "r")
+    except OSError as error:
+        raise SourceChangedError(f"{path} is not an HDF5 file: {error}") from error
+
+
+def open_hdf5_dataset(path: str, name: str) -> tuple[Any, Any]:
+    """(the open file, its dataset `name`), whose data is in that file and
+    nowhere else, or SourceChangedError (the file closed)."""
+    h5py = _h5py()
+    file = open_hdf5(path)
+    try:
+        try:
+            dataset = file.get(name)
+        except (KeyError, OSError) as error:  # a link that leads nowhere
+            raise SourceChangedError(f"{path}:{name} cannot be reached: {error}") from error
+        if not isinstance(dataset, h5py.Dataset):
+            raise SourceChangedError(f"{path} has no dataset {name}")
+        # Reached through an external link anywhere on its path, the dataset
+        # is in another file, which is not watched.
+        if dataset.file.id != file.id:
+            raise SourceChangedError(f"{path}:{name} is in another file, {dataset.file.filename}, which is not "
+                                     "watched")
+        if dataset.external or dataset.is_virtual:
+            raise SourceChangedError(f"{path}:{name} keeps its data in other files, which are not watched")
+    except BaseException:
+        file.close()
+        raise
+    return file, dataset
+
+
 class _Hdf5Core(_Core):
     # h5py keeps a file's metadata as it was when opened, so a growing HDF5
     # file is not seen to grow (section 17): any change raises.
@@ -1115,25 +1213,7 @@ class _Hdf5Core(_Core):
     def _open(self) -> None:
         h5py = _h5py()
         spec = self.spec
-        with open(self.path, "rb"):  # a plain error for a folder or a file that cannot be read
-            pass
-        try:
-            self._file = h5py.File(self.path, "r")
-        except OSError as error:
-            raise SourceChangedError(f"{self.path} is not an HDF5 file: {error}") from error
-        try:
-            dataset = self._file.get(spec.dataset)
-        except (KeyError, OSError) as error:  # a link that leads nowhere
-            raise SourceChangedError(f"{self.path}:{spec.dataset} cannot be reached: {error}") from error
-        if not isinstance(dataset, h5py.Dataset):
-            raise SourceChangedError(f"{self.path} has no dataset {spec.dataset}")
-        # Reached through an external link anywhere on its path, the dataset
-        # is in another file, which is not watched.
-        if dataset.file.id != self._file.id:
-            raise SourceChangedError(f"{self.path}:{spec.dataset} is in another file, {dataset.file.filename}, "
-                                     "which is not watched")
-        if dataset.external or dataset.is_virtual:
-            raise SourceChangedError(f"{self.path}:{spec.dataset} keeps its data in other files, which are not watched")
+        self._file, dataset = open_hdf5_dataset(self.path, spec.dataset)
         dtype = dataset.dtype
         if spec.field is not None:
             if dtype.fields is None or spec.field not in dtype.fields:

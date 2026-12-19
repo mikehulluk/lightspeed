@@ -25,7 +25,7 @@ from .arrays import (
     StringSource,
     array_from_json,
 )
-from .arrays2d import Array2D, Array2DReader, ValueBlock, ValueCheck
+from .arrays2d import Array2D, Array2DReader
 from .axes import axis_kind
 from .bundling import bundle
 from .colors import is_color
@@ -78,7 +78,7 @@ __all__ = [
     "from_raw", "load",
     "EXTENSIONS", "FILE", "FilePattern", "Follow", "Glob", "RecordingSpecTemplate", "TableTemplate",
     "CsvOptions", "Every", "EveryRows", "Hdf5Options", "RecordingWriter", "bundle",
-    "Array2D", "Array2DReader", "ValueBlock", "ValueCheck", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
+    "Array2D", "Array2DReader", "Image", "ImageAxis", "ImageAxisReader", "ImageReader",
     "axis_kind", "is_color", "format_size", "MAX_TRIES",
     "JsonError", "read_json", "is_id", "is_sha256", "user_cache_folder",
 ]

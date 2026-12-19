@@ -2695,8 +2695,9 @@ shorter. Each value is hashed as little-endian bytes of its type, booleans
 one byte, so compression, chunking and byte order never change a check, and
 an image's blocks are exactly those of its values flattened into a 1-D
 array. The check has no `firstBlock` (it is always 0: the array is whole)
-and its blocks say `values`, not `rows` (`ss.ValueCheck`, of
-`ss.ValueBlock`s). A 4,096 × 4,096 image is 256 blocks, about 25 kB of
+and its blocks say `values`, not `rows`, in its JSON form. In Python it is
+the column's `ss.BlockCheck`, from block 0, its blocks' `rows` counting
+values (one model, 2026-12-19). A 4,096 × 4,096 image is 256 blocks, about 25 kB of
 check. A file that has changed shape raises when opened, before any block
 is read. An image file's check is of its **decoded values**, not its
 bytes: an image saved again with other compression, or as a TIFF instead
@@ -3093,9 +3094,9 @@ seriessource without lightspeed (built 2026-12-19):
    proposal's l1 example opened a `uint16` frame as `double`; it opens it
    as `natural` now. A writer given integers for a `double` image converts
    them exactly only when `dtype="double"` is said (12.1).
-2. **The check is `ss.ValueCheck`** (`dtype`, `blocks` of
-   `ss.ValueBlock(values, sha256)`), its own class: no `firstBlock`, and
-   `values` where a column's check says `rows`. A check needs the `shape`
+2. **The check is a `ss.BlockCheck` from block 0** (it was its own
+   `ss.ValueCheck` class until 2026-12-19); its JSON form has no
+   `firstBlock`, and says `values` where a column's check says `rows`. A check needs the `shape`
    it was made from, and must cover `rows × columns` values (`SpecError`).
 3. **`channel` is Pillow's band name**, required for an image of several
    bands and refused for one of one. Only PNG, TIFF and JPEG are opened

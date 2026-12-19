@@ -56,7 +56,7 @@ def test_kinds_read_alike_and_check_alike(tmp_path, dtype):
     for spec in _kinds(tmp_path, values):
         checked = spec.checked()
         assert checked.shape == (301, 457)
-        assert [(b.values, b.sha256) for b in checked.check.blocks] == _blocks(values)
+        assert [(b.rows, b.sha256) for b in checked.check.blocks] == _blocks(values)
         checks.append(checked.check)
         with checked.open() as reader:
             assert reader.shape == (301, 457)
@@ -92,7 +92,7 @@ def test_hdf5_reads_blocks_across_row_ends(tmp_path):
     with h5py.File(tmp_path / "w.h5", "w") as f:
         f["a"] = values
     spec = ss.Array2D.hdf5(tmp_path / "w.h5", "/a").checked()
-    assert [b.values for b in spec.check.blocks] == [B, 120_000 - B]
+    assert [b.rows for b in spec.check.blocks] == [B, 120_000 - B]
     with spec.open() as reader:
         np.testing.assert_array_equal(reader.read(rows=slice(1, 2)), values[1:2])
 
@@ -209,17 +209,21 @@ def test_spec_refusals(tmp_path):
             (lambda: ss.Array2D("tiff", "a.tif"), "kind is one of hdf5, npy, raw, image"),
             (lambda: ss.Array2D.hdf5("a.h5", "/"), "dataset is the dataset's name"),
             (lambda: ss.Array2D.image("a.png", channel=""), "channel names one"),
-            (lambda: ss.Array2D.npy("a.npy", check=ss.ValueCheck("f8", [ss.ValueBlock(4, "0" * 64)])),
+            (lambda: ss.Array2D.npy("a.npy", check=ss.BlockCheck("f8", 0, [ss.Block(4, "0" * 64)])),
              "a check goes with the shape"),
-            (lambda: ss.Array2D.npy("a.npy", shape=(2, 3), check=ss.ValueCheck("f8", [ss.ValueBlock(4, "0" * 64)])),
+            (lambda: ss.Array2D.npy("a.npy", shape=(2, 3), check=ss.BlockCheck("f8", 0, [ss.Block(4, "0" * 64)])),
              "covers 4 values; shape .2, 3. has 6"),
-            (lambda: ss.Array2D.raw("r.bin", "<u2", (2, 2), check=ss.ValueCheck("f8", [ss.ValueBlock(4, "0" * 64)])),
+            (lambda: ss.Array2D.npy("a.npy", shape=(2, 3), check=ss.BlockCheck("f8", 0, [])),
+             "covers 0 values; shape .2, 3. has 6"),
+            (lambda: ss.Array2D.npy("a.npy", shape=(2, 2), check=ss.BlockCheck("f8", 1, [ss.Block(4, "0" * 64)])),
+             "starts at block 0"),
+            (lambda: ss.Array2D.raw("r.bin", "<u2", (2, 2), check=ss.BlockCheck("f8", 0, [ss.Block(4, "0" * 64)])),
              "cannot have a check made from f8"),
-            (lambda: ss.ValueCheck("str", [ss.ValueBlock(1, "0" * 64)]), "dtype is one of"),
-            (lambda: ss.ValueCheck("f8", []), "at least one block"),
-            (lambda: ss.ValueCheck("f8", [ss.ValueBlock(5, "0" * 64), ss.ValueBlock(5, "0" * 64)]),
+            (lambda: ss.Array2D.npy("a.npy", shape=(1, 1), check=ss.BlockCheck("str", 0, [ss.Block(1, "0" * 64)])),
+             "check's dtype is one of"),
+            (lambda: ss.BlockCheck("f8", 0, [ss.Block(5, "0" * 64), ss.Block(5, "0" * 64)]),
              "every block but the last"),
-            (lambda: ss.ValueBlock(5, "nope"), "64 lower-case hex"),
+            (lambda: ss.Block(5, "nope"), "64 lower-case hex"),
     ):
         with pytest.raises(ss.SpecError, match=text):
             make()

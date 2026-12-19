@@ -16,9 +16,7 @@ from urllib.parse import unquote, urlsplit
 
 import numpy as np
 
-from .arrays import Hdf5, Raw, _h5py, _os_error, npy_header
-from .arrays2d import Array2D
-from .csvarrays import Csv
+from .arrays import _h5py, _os_error, npy_header, open_hdf5
 from .errors import Error, NotDownloaded, SourceChangedError, SpecError
 from .files import Path, Url, create_temporary, require_extension
 from .hashing import BLOCK_ROWS
@@ -150,23 +148,17 @@ def _not_bundled(error: SourceChangedError, temporaries: dict[Any, str],
 
 
 def _copy(source: str, handle: int, temporary: str, arrays: list[Any]) -> None:
-    """Copies what `arrays` read of `source` into the open temporary file."""
+    """Copies what `arrays` read of `source` into the open temporary file:
+    each array says how far into the file it reads (`_bundle_end`)."""
     kind = arrays[0].kind
+    ends = [array._bundle_end() for array in arrays]
     try:
-        if isinstance(arrays[0], Csv):
-            _copy_bytes(source, handle, max(array.byte_range[1] for array in arrays))
-        elif kind == "raw":
-            _copy_bytes(source, handle, max(_raw_bytes(array) for array in arrays))
-        elif kind == "image":
+        if None in ends:  # an image, as it is
             _copy_bytes(source, handle, os.path.getsize(source))
+        elif kind in ("csv", "raw"):
+            _copy_bytes(source, handle, max(ends))
         elif kind == "npy":
-            whole = [array for array in arrays if isinstance(array, Array2D)]
-            if whole and len(whole) != len(arrays):
-                raise SpecError(f"{source} is read as a 1-D column and as a 2-D Array2D: it is one or the other")
-            if whole:
-                _copy_npy_2d(source, handle, whole[0].shape)
-            else:
-                _copy_npy(source, handle, max(array.rows[1] for array in arrays))
+            _copy_npy(source, handle, max(ends))
         else:
             os.close(handle)
             handle = -1
@@ -179,18 +171,6 @@ def _copy(source: str, handle: int, temporary: str, arrays: list[Any]) -> None:
                 os.close(handle)
             except OSError:
                 pass
-
-
-def _raw_bytes(array: Raw | Array2D) -> int:
-    """The bytes of a raw file its extent (or its whole Array2D) needs."""
-    if isinstance(array, Array2D):
-        return (array.offset or 0) + array.shape[0] * array.shape[1] * np.dtype(array.dtype).itemsize
-    end = array.rows[1]
-    if end == 0:
-        return 0
-    itemsize = np.dtype(array.dtype).itemsize
-    stride = array.stride if array.stride is not None else itemsize
-    return (array.offset or 0) + (end - 1) * stride + itemsize
 
 
 def _copy_bytes(source: str, handle: int, size: int, start: int = 0) -> None:
@@ -214,17 +194,17 @@ def _write_all(handle: int, data: bytes) -> None:
 
 
 def _copy_npy(source: str, handle: int, rows: int) -> None:
-    """An `.npy` file of the first `rows` values of `source`, of its type."""
+    """An `.npy` file of the first `rows` rows of `source` (1-D, or 2-D in C
+    order), of its type."""
     fmt = np.lib.format
     with open(source, "rb") as src:
-        try:
-            shape, fortran, dtype = npy_header(src)
-        except (ValueError, SyntaxError) as error:
-            raise SourceChangedError(f"{source} is not a .npy file: {error}") from error
+        shape, fortran, dtype = npy_header(src, source)
         offset = src.tell()
-    if len(shape) != 1 or shape[0] < rows:
-        raise SourceChangedError(f"{source} holds shape {shape}, not the {rows} rows the spec reads")
-    header = {"descr": fmt.dtype_to_descr(dtype), "fortran_order": False, "shape": (rows,)}
+    if not shape or shape[0] < rows or (fortran and len(shape) > 1 and min(shape) > 1):
+        raise SourceChangedError(f"{source} holds shape {shape}{' in Fortran order' if fortran else ''}, not the "
+                                 f"{rows} rows the spec reads")
+    rest = tuple(int(n) for n in shape[1:])
+    header = {"descr": fmt.dtype_to_descr(dtype), "fortran_order": False, "shape": (rows, *rest)}
     out = os.fdopen(os.dup(handle), "wb")
     try:
         try:
@@ -234,20 +214,7 @@ def _copy_npy(source: str, handle: int, rows: int) -> None:
         out.flush()
     finally:
         out.close()
-    _copy_bytes(source, handle, rows * dtype.itemsize, offset)
-
-
-def _copy_npy_2d(source: str, handle: int, shape: tuple[int, int]) -> None:
-    """A 2-D `.npy` file's header and values, as they are."""
-    with open(source, "rb") as src:
-        try:
-            found, _fortran, dtype = npy_header(src)
-        except (ValueError, SyntaxError) as error:
-            raise SourceChangedError(f"{source} is not a .npy file: {error}") from error
-        offset = src.tell()
-    if tuple(found) != tuple(shape):
-        raise SourceChangedError(f"{source} holds shape {found}, not the {tuple(shape)} the spec reads")
-    _copy_bytes(source, handle, offset + shape[0] * shape[1] * dtype.itemsize)
+    _copy_bytes(source, handle, rows * int(np.prod(rest, dtype=np.int64)) * dtype.itemsize, offset)
 
 
 def _copy_hdf5(source: str, temporary: str, arrays: list[Any]) -> None:
@@ -257,16 +224,8 @@ def _copy_hdf5(source: str, temporary: str, arrays: list[Any]) -> None:
     h5py = _h5py()
     ends: dict[str, int] = {}
     for array in arrays:
-        if isinstance(array, Array2D):
-            ends[array.dataset] = max(ends.get(array.dataset, 0), array.shape[0])
-            continue
-        assert isinstance(array, Hdf5)
-        ends[array.dataset] = max(ends.get(array.dataset, 0), array.rows[1])
-    try:
-        src = h5py.File(source, "r")
-    except OSError as error:
-        raise SourceChangedError(f"{source} is not an HDF5 file: {error}") from error
-    with src, h5py.File(temporary, "w") as out:
+        ends[array.dataset] = max(ends.get(array.dataset, 0), array._bundle_end())
+    with open_hdf5(source) as src, h5py.File(temporary, "w") as out:
         for name, end in ends.items():
             dataset = src.get(name)
             if not isinstance(dataset, h5py.Dataset) or dataset.ndim == 0 or dataset.shape[0] < end:

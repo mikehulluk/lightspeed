@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterable, Mapping
 import numpy as np
 
 from .arrays import BlockCheck, Block, Hdf5, _h5py
-from .arrays2d import Array2D, ValueBlock, ValueCheck
+from .arrays2d import Array2D
 from .csvarrays import CsvBlock, CsvCheck, Csv, CsvFormat
 from .errors import SpecError
 from .files import Path, write_json_atomic
@@ -327,6 +327,13 @@ def _empty_type(column: Column | None) -> np.dtype:
     return np.dtype(object)
 
 
+def _check_of(values: np.ndarray) -> BlockCheck:
+    """The check of 1-D `values` (a 2-D array's in C order), whole."""
+    return BlockCheck(type_name(values.dtype), 0, tuple(
+        Block(len(values[start:start + BLOCK_ROWS]), hash_values(values[start:start + BLOCK_ROWS]))
+        for start in range(0, len(values), BLOCK_ROWS)))
+
+
 class _Hdf5File:
     """One HDF5 file: a dataset per column, `/<table>/<column>`, and its
     status codes at `/<table>/<column>.status`."""
@@ -386,19 +393,12 @@ class _Hdf5File:
         group = self.file.create_group(name)
         group.create_dataset("values", data=values, **extra)
         path = Path(self.final)
-        flat = values.reshape(-1)
-        blocks = tuple(ValueBlock(len(flat[start:start + BLOCK_ROWS]), hash_values(flat[start:start + BLOCK_ROWS]))
-                       for start in range(0, len(flat), BLOCK_ROWS))
-        array = Array2D.hdf5(path, f"/{name}/values", shape=values.shape,
-                             check=ValueCheck(type_name(values.dtype), blocks))
+        array = Array2D.hdf5(path, f"/{name}/values", shape=values.shape, check=_check_of(values.reshape(-1)))
         written = {}
         for key, coordinates in axes.items():
             stored = coordinates.view(np.int64) if coordinates.dtype.kind == "M" else coordinates
             group.create_dataset(key, data=stored, **extra)
-            check = BlockCheck(type_name(stored.dtype), 0, tuple(
-                Block(len(stored[start:start + BLOCK_ROWS]), hash_values(stored[start:start + BLOCK_ROWS]))
-                for start in range(0, len(stored), BLOCK_ROWS)))
-            written[key] = Hdf5(path, f"/{name}/{key}", rows=(0, len(stored)), check=check)
+            written[key] = Hdf5(path, f"/{name}/{key}", rows=(0, len(stored)), check=_check_of(stored))
         return array, written
 
     def finish(self, spec: RecordingSpec) -> None:

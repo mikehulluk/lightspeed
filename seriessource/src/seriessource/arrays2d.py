@@ -15,34 +15,30 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from . import fetching as _fetching
 from .arrays import (
     _RAW_DTYPE,
     Block,
     BlockCheck,
-    _check_within,
     _Core,
-    _h5py,
+    _FileSpec,
     _Hdf5Core,
-    npy_header,
     _NpyCore,
-    _os_error,
     _plain_int,
     _RawCore,
-    _stat,
-    _state,
-    check_confine,
+    _h5py,
+    confined_by,
+    npy_header,
+    open_hdf5_dataset,
 )
-from .jsontext import _all_safe, _expect_object, _optional, _required
-from .canonical import digest
 from .errors import Error, SourceChangedError, SpecError
-from .files import File, FilePattern, SelfFile, Url, as_file, file_from_json, file_to_json
-from .hashing import BLOCK_ROWS, is_sha256, type_name
+from .files import File, as_file, file_from_json
+from .hashing import type_name
+from .jsontext import _all_safe, _expect_object, _optional, _required
 
 KINDS = ("hdf5", "npy", "raw", "image")
 
@@ -77,87 +73,36 @@ def _shape_ok(shape: Any, where: str) -> tuple[int, int]:
 # --- checks -------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class ValueBlock:
-    """One block of an `Array2D`'s check: `values` values (65,536, the last
-    1 to 65,536) and their SHA-256."""
-
-    values: int
-    sha256: str
-
-    def __post_init__(self) -> None:
-        if not _plain_int(self.values):
-            raise SpecError("a block's values is a whole number")
-        object.__setattr__(self, "values", int(self.values))
-        if not is_sha256(self.sha256):
-            raise SpecError("a block's sha256 is 64 lower-case hex digits")
+def _check_to_json(check: BlockCheck) -> dict[str, Any]:
+    """An `Array2D`'s check as its JSON form writes it (section 18.1): its
+    blocks count values, and there is no `firstBlock`, the array being
+    always whole."""
+    return {"kind": "blocks", "dtype": check.dtype,
+            "blocks": [{"values": b.rows, "sha256": b.sha256} for b in check.blocks]}
 
 
-@dataclass(frozen=True)
-class ValueCheck:
-    """Hashes of an `Array2D`'s values in C order, in blocks of 65,536 from
-    the first: block k holds values 65,536·k to 65,536·(k+1), the last
-    shorter (section 18.1). No `firstBlock`: the array is always whole."""
-
-    dtype: str
-    blocks: tuple[ValueBlock, ...]
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "blocks", tuple(self.blocks))
-        if self.dtype not in VALUE_TYPES:
-            raise SpecError(f"an Array2D check's dtype is one of {', '.join(VALUE_TYPES)}, not {self.dtype!r}")
-        if not self.blocks:
-            raise SpecError("an Array2D check has at least one block: an Array2D has at least one value")
-        for index, block in enumerate(self.blocks):
-            if not isinstance(block, ValueBlock):
-                raise SpecError("an Array2D check's blocks are ValueBlocks")
-            last = index == len(self.blocks) - 1
-            if not (0 < block.values <= BLOCK_ROWS) or (not last and block.values != BLOCK_ROWS):
-                raise SpecError(f"block {index} of a check has {block.values} values; every block but the last has "
-                                f"{BLOCK_ROWS}, the last 1 to {BLOCK_ROWS}")
-
-    @property
-    def values(self) -> int:
-        """How many values it covers."""
-        return (len(self.blocks) - 1) * BLOCK_ROWS + self.blocks[-1].values
-
-    def flat(self) -> BlockCheck:
-        """The same check as a 1-D array's: blocks of rows from block 0."""
-        return BlockCheck(self.dtype, 0, tuple(Block(b.values, b.sha256) for b in self.blocks))
-
-    @classmethod
-    def from_flat(cls, check: BlockCheck) -> "ValueCheck":
-        return cls(check.dtype, tuple(ValueBlock(b.rows, b.sha256) for b in check.blocks))
-
-    def identity_json(self) -> dict[str, Any]:
-        return {"dtype": self.dtype, "blocks": [[b.values, b.sha256] for b in self.blocks]}
-
-    def to_json(self) -> dict[str, Any]:
-        return {"kind": "blocks", "dtype": self.dtype,
-                "blocks": [{"values": b.values, "sha256": b.sha256} for b in self.blocks]}
-
-    @classmethod
-    def from_json(cls, obj: Any) -> "ValueCheck":
-        _expect_object(obj, "an Array2D check", {"kind", "dtype", "blocks"})
-        if obj.get("kind") != "blocks":
-            raise SpecError(f"a check's kind is 'blocks', not {obj.get('kind')!r}")
-        blocks = []
-        for entry in _required(obj, "blocks", list, "check"):
-            _expect_object(entry, "a block of an Array2D check", {"values", "sha256"})
-            blocks.append(ValueBlock(_required(entry, "values", int, "block"), _required(entry, "sha256", str, "block")))
-        return cls(_required(obj, "dtype", str, "check"), tuple(blocks))
+def _check_from_json(obj: Any) -> BlockCheck:
+    _expect_object(obj, "an Array2D check", {"kind", "dtype", "blocks"})
+    if obj.get("kind") != "blocks":
+        raise SpecError(f"a check's kind is 'blocks', not {obj.get('kind')!r}")
+    blocks = []
+    for entry in _required(obj, "blocks", list, "check"):
+        _expect_object(entry, "a block of an Array2D check", {"values", "sha256"})
+        blocks.append(Block(_required(entry, "values", int, "block"), _required(entry, "sha256", str, "block")))
+    return BlockCheck(_required(obj, "dtype", str, "check"), 0, tuple(blocks))
 
 
 # --- the spec -------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class Array2D:
+class Array2D(_FileSpec):
     """A level-1 spec of one whole 2-D array in one file (section 18.1).
     Made with `Array2D.hdf5(file, dataset)`, `Array2D.npy(file)`,
     `Array2D.raw(file, dtype=, shape=, offset=)` or `Array2D.image(file,
     channel=)`. `shape` is (rows, columns), in C order: given, it must be
-    the file's; `checked()` always sets it, with `check`."""
+    the file's; `checked()` always sets it, with `check`, a `BlockCheck` of
+    its values in C order from block 0 (its blocks' `rows` are values)."""
 
     kind: str
     file: File
@@ -166,7 +111,7 @@ class Array2D:
     shape: tuple[int, int] | None = None
     offset: int | None = None
     channel: str | None = None
-    check: ValueCheck | None = None
+    check: BlockCheck | None = None
     # The folder of the document it was loaded from with confine= (ss.load):
     # its file must lie within it. Not saved, not compared.
     _confined: str | None = dataclasses.field(default=None, compare=False, repr=False)
@@ -174,25 +119,25 @@ class Array2D:
     # -- making
 
     @classmethod
-    def hdf5(cls, file: Any, dataset: str, *, shape: Any = None, check: ValueCheck | None = None) -> "Array2D":
+    def hdf5(cls, file: Any, dataset: str, *, shape: Any = None, check: BlockCheck | None = None) -> "Array2D":
         """A dataset of exactly two dimensions of an HDF5 file."""
         return cls("hdf5", file, dataset=dataset, shape=shape, check=check)
 
     @classmethod
-    def npy(cls, file: Any, *, shape: Any = None, check: ValueCheck | None = None) -> "Array2D":
+    def npy(cls, file: Any, *, shape: Any = None, check: BlockCheck | None = None) -> "Array2D":
         """A 2-D `.npy` file in C order."""
         return cls("npy", file, shape=shape, check=check)
 
     @classmethod
     def raw(cls, file: Any, dtype: str, shape: Any, *, offset: int | None = None,
-            check: ValueCheck | None = None) -> "Array2D":
+            check: BlockCheck | None = None) -> "Array2D":
         """Values of `dtype` (with its byte order, such as "<u2"), packed row
         after row from byte `offset` (default 0)."""
         return cls("raw", file, dtype=dtype, shape=shape, offset=offset, check=check)
 
     @classmethod
     def image(cls, file: Any, *, channel: str | None = None, shape: Any = None,
-              check: ValueCheck | None = None) -> "Array2D":
+              check: BlockCheck | None = None) -> "Array2D":
         """A PNG, TIFF or JPEG image of one channel, or one `channel` ("R",
         "G", "B", "A"...) of an image of several; read with Pillow
         (`seriessource[images]`). Row 0 is the top of the image."""
@@ -226,13 +171,18 @@ class Array2D:
         if self.shape is not None:
             object.__setattr__(self, "shape", _shape_ok(self.shape, where))
         if self.check is not None:
-            if not isinstance(self.check, ValueCheck):
-                raise SpecError(f"{where}: check is an ss.ValueCheck")
+            if not isinstance(self.check, BlockCheck):
+                raise SpecError(f"{where}: check is an ss.BlockCheck")
+            if self.check.dtype not in VALUE_TYPES:
+                raise SpecError(f"{where}: its check's dtype is one of {', '.join(VALUE_TYPES)}, not "
+                                f"{self.check.dtype!r}")
+            if self.check.first_block != 0:
+                raise SpecError(f"{where}: its check starts at block 0: an Array2D is always whole")
             if self.shape is None:
                 raise SpecError(f"{where}: a check goes with the shape it was made from")
             rows, columns = self.shape
-            if self.check.values != rows * columns:
-                raise SpecError(f"{where}: its check covers {self.check.values} values; shape {self.shape} has "
+            if self.check.end_row != rows * columns:
+                raise SpecError(f"{where}: its check covers {self.check.end_row} values; shape {self.shape} has "
                                 f"{rows * columns}")
             if self.kind == "raw" and self.check.dtype != type_name(np.dtype(self.dtype)):
                 raise SpecError(f"{where}: a raw array of {self.dtype} cannot have a check made from "
@@ -248,17 +198,12 @@ class Array2D:
                 obj[name] = getattr(self, name)
         return obj
 
-    def to_json(self, *, base: str | os.PathLike[str] | None = None,
-                self_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
-        """The JSON form: paths relative to `base` where they can be, the file
-        `self_path` as self, and only the fields that were set."""
-        obj: dict[str, Any] = {"kind": self.kind, "file": file_to_json(self.file, base=base, self_path=self_path)}
-        obj.update(self._selection_json())
-        if self.shape is not None:
-            obj["shape"] = list(self.shape)
-        if self.check is not None:
-            obj["check"] = self.check.to_json()
-        return obj
+    def _extent_json(self) -> dict[str, Any]:
+        return {"shape": list(self.shape)} if self.shape is not None else {}
+
+    def _check_json(self) -> dict[str, Any]:
+        assert self.check is not None
+        return _check_to_json(self.check)
 
     # -- identity (section 7.5)
 
@@ -277,47 +222,31 @@ class Array2D:
         selection, shape and blocks when checked, never its path; unchecked,
         the file's state now (its path, size, times), not opened."""
         _open_type(dtype)
-        obj: dict[str, Any] = {"kind": self.kind, "selection": self._identity_selection(),
-                               "shape": None if self.shape is None else list(self.shape)}
-        if self.check is not None:
-            obj["content"] = {"check": self.check.identity_json()}
-        elif isinstance(self.file, Url):
-            obj["content"] = {"sha256": self.file.sha256}
-        else:
-            path = os.path.realpath(self._local_path())
-            try:
-                obj["content"] = _state(path, _stat(path))
-            except OSError as error:
-                raise _os_error(path, error, "looked at") from error
-        if dtype is not None:
-            obj["readAs"] = {"dtype": "integer" if dtype == "category" else dtype}
-        return digest(obj)
+        return self._identity(self._content(), self._read_as(dtype, False))
 
     # -- files
 
-    def urls(self) -> list[Url]:
-        """The `url` file it reads, if it reads one (section 5.5)."""
-        return [self.file] if isinstance(self.file, Url) else []
-
-    def _local_path(self) -> str:
-        if isinstance(self.file, FilePattern):
-            raise SpecError(f"{self.file} is a template's file pattern; an Array2D is read from one file")
-        if isinstance(self.file, SelfFile):
-            raise SpecError("this spec names the file holding it, which is not known here: load it from that file")
-        if isinstance(self.file, Url):
-            return str(_fetching.local_copy(self.file, whole=True))
-        if self._confined is not None:
-            _check_within(self.file.path, self._confined)
-        return self.file.path
+    def _whole_download(self) -> bool:
+        return True  # read whole, not by blocks
 
     def _has_extent(self) -> bool:
         """Checked: what signing, bundling and verifying need."""
         return self.check is not None
 
+    def _bundle_end(self) -> int | None:
+        """How far into its file a bundle copies (`ss.bundle`): all of an
+        image (None), a raw file's bytes, the rows of a `.npy` or a
+        dataset."""
+        assert self.shape is not None
+        if self.kind == "image":
+            return None
+        if self.kind == "raw":
+            return int(self.offset or 0) + self.shape[0] * self.shape[1] * np.dtype(self.dtype).itemsize
+        return self.shape[0]
+
     # -- reading
 
-    def _core(self) -> "_Core":
-        path = self._local_path()
+    def _make_core(self, path: str) -> "_Core":
         flat = _Flat(self)
         if self.kind == "hdf5":
             return _Hdf52DCore(flat, path)
@@ -333,32 +262,10 @@ class Array2D:
         column of that type gives them (section 7.1), cell by cell. Checks
         are verified as blocks are read."""
         _open_type(dtype)
-        core = self._core()
-        if dtype is not None:
-            try:
-                core.set_type(dtype, False)
-            except BaseException:
-                core.close()
-                raise
-        return Array2DReader(core)
+        return Array2DReader(self._open_core(dtype, False))
 
-    def checked(self) -> "Array2D":
-        """The same spec with its shape and block checks, from reading the
-        file once. A spec already checked is verified against its check,
-        block by block, and returned as it is."""
-        core = self._core()
-        try:
-            if self.check is not None:
-                for _block in core.iter_read(0, core.length, BLOCK_ROWS):
-                    pass
-                core.watch()
-                return self
-            fields = core.make_check()
-            core.watch()
-            shape = core.shape
-        finally:
-            core.close()
-        return replace(self, shape=shape, check=ValueCheck.from_flat(fields["check"]))
+    def _check_fields(self, core: Any) -> dict[str, Any]:
+        return {"shape": core.shape, "check": core.make_check()["check"]}
 
 
 def _open_type(dtype: str | None) -> None:
@@ -373,18 +280,15 @@ def array2d_from_json(obj: Any, *, base: str | os.PathLike[str] | None = None,
     kind = obj.get("kind")
     if kind not in KINDS:
         raise SpecError(f"an Array2D's kind is one of {', '.join(KINDS)}, not {kind!r}")
-    check_confine(confine)
-    confined = confine is True or (confine == "checked" and obj.get("check") is None)
-    if confined and base is None:
-        raise SpecError("confine keeps files within the folder of the document read: give base")
+    confined = confined_by(obj, base, confine)
     where = f"{kind} Array2D"
     shape = _optional(obj, "shape", list, where)
     made = Array2D(kind, file_from_json(obj.get("file"), base=base, self_path=self_path, confine=confined),
                    dataset=_optional(obj, "dataset", str, where), dtype=_optional(obj, "dtype", str, where),
                    shape=None if shape is None else tuple(shape), offset=_optional(obj, "offset", int, where),
                    channel=_optional(obj, "channel", str, where),
-                   check=None if obj.get("check") is None else ValueCheck.from_json(obj["check"]))
-    return replace(made, _confined=os.path.realpath(os.fspath(base))) if confined else made
+                   check=_check_from_json(obj["check"]) if "check" in obj else None)
+    return made._confine(confined, base)
 
 
 # --- reading: the 1-D cores, over the values in C order ---------------------------------
@@ -400,7 +304,7 @@ class _Flat:
         self.array = array
         self.file = array.file
         self.rows = None if array.shape is None else (0, array.shape[0] * array.shape[1])
-        self.check = None if array.check is None else array.check.flat()
+        self.check = array.check
 
     def _has_extent(self) -> bool:
         return True
@@ -460,10 +364,7 @@ class _Raw2DCore(_Core2D, _RawCore):
 class _Npy2DCore(_Core2D, _NpyCore):
     def _open(self) -> None:
         self._handle = open(self.path, "rb")
-        try:
-            shape, fortran, dtype = npy_header(self._handle)
-        except (ValueError, SyntaxError) as error:
-            raise SourceChangedError(f"{self.path} is not a .npy file: {error}") from error
+        shape, fortran, dtype = npy_header(self._handle, self.path)
         if len(shape) != 2:
             raise SourceChangedError(f"{self.path} holds a {len(shape)}-D array; an Array2D is 2-D" +
                                      (" (a 1-D .npy is a column: ss.Npy)" if len(shape) == 1 else ""))
@@ -486,23 +387,7 @@ class _Hdf52DCore(_Core2D, _Hdf5Core):
     def _open(self) -> None:
         h5py = _h5py()
         name = self.spec.array.dataset
-        with open(self.path, "rb"):  # a plain error for a folder or a file that cannot be read
-            pass
-        try:
-            self._file = h5py.File(self.path, "r")
-        except OSError as error:
-            raise SourceChangedError(f"{self.path} is not an HDF5 file: {error}") from error
-        try:
-            dataset = self._file.get(name)
-        except (KeyError, OSError) as error:
-            raise SourceChangedError(f"{self.path}:{name} cannot be reached: {error}") from error
-        if not isinstance(dataset, h5py.Dataset):
-            raise SourceChangedError(f"{self.path} has no dataset {name}")
-        if dataset.file.id != self._file.id:
-            raise SourceChangedError(f"{self.path}:{name} is in another file, {dataset.file.filename}, which is not "
-                                     "watched")
-        if dataset.external or dataset.is_virtual:
-            raise SourceChangedError(f"{self.path}:{name} keeps its data in other files, which are not watched")
+        self._file, dataset = open_hdf5_dataset(self.path, name)
         if dataset.ndim != 2:
             raise SourceChangedError(f"{self.path}:{name} is {dataset.ndim}-D: an Array2D is a 2-D dataset" +
                                      (" (a 1-D one is a column: ss.Hdf5)" if dataset.ndim == 1 else ""))
@@ -703,4 +588,4 @@ class Array2DReader:
         self.close()
 
 
-__all__ = ["Array2D", "Array2DReader", "ValueBlock", "ValueCheck", "array2d_from_json", "decode_image"]
+__all__ = ["Array2D", "Array2DReader", "array2d_from_json", "decode_image"]

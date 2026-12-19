@@ -292,6 +292,10 @@ class Csv(ArraySpec):
     def _has_extent(self) -> bool:
         return self.byte_range is not None
 
+    def _bundle_end(self) -> int | None:
+        assert self.byte_range is not None
+        return self.byte_range[1]
+
     def _extent_json(self) -> dict[str, Any]:
         return {"bytes": list(self.byte_range)} if self.byte_range is not None else {}
 

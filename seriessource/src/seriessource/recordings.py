@@ -1002,7 +1002,7 @@ class RecordingSpec:
             parts = [(table, [(p.number, p.row_count) for p in table.parts()]) for table in recording.tables]
         total = sum(count * len(list(table.table.parts[number].all_arrays()))
                     for table, found in parts for number, count in found)
-        total += sum(image.values.check.values + sum(axis.stored_length() or 0 for _, axis in image.axes())
+        total += sum(image.values.check.end_row + sum(axis.stored_length() or 0 for _, axis in image.axes())
                      for image in self.images)
         done = 0
         if progress is not None:
