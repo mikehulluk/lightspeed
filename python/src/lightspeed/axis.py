@@ -18,30 +18,16 @@ from typing import Any
 
 import numpy as np
 import seriessource as ss
-from seriessource.ranges import SECONDS, parse_period
+# The kind of axis a table draws on is seriessource's (section 18.5), so a
+# figure package can tell it without lightspeed; lightspeed.axis_kind is it.
+from seriessource import axis_kind
+from seriessource.ranges import parse_period
 
 _EPOCH = datetime.datetime(1970, 1, 1)
 _EPOCH_ORDINAL = _EPOCH.toordinal()
 _MONTHS = {"month": 1, "quarter": 3, "year": 12}
 _CALENDARS = ("date", "calendarPeriod")
 _DAY = Fraction(86400)
-
-
-def axis_kind(table: ss.Table) -> str:
-    """The kind of x axis a table draws on, from its x column: `utc` (days
-    since 1970, UTC, as matplotlib's dates) for datetimes and for calendar
-    periods with a time zone, `dates` (days, no time zone) for calendar
-    periods without one, `elapsed <unit>` for numbers in a time unit, and
-    `number` for other numbers and for a table with no x (row numbers). Two
-    series share an axis only if their kinds are equal."""
-    column = table.x_column
-    if column is None:
-        return "number"
-    if column.dtype == "datetime":
-        return "utc"
-    if column.dtype in _CALENDARS:
-        return "utc" if column.time_zone is not None else "dates"
-    return f"elapsed {column.unit}" if column.unit in SECONDS else "number"
 
 
 def axis_x(part: ss.PartReader, start: int = 0, stop: int | None = None) -> np.ndarray:
