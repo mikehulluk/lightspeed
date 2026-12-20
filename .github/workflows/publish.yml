@@ -1,12 +1,16 @@
-name: Publish Python package to PyPI
+name: Publish a Python package to PyPI
 
-# A pushed python-v* tag uploads the Python sdist and wheel to PyPI through
-# Trusted Publishing: PyPI accepts this workflow's OIDC token in place of an
-# API token, so there is no secret to store. The workflow file name and the
-# environment name below are what the publisher on PyPI is registered
-# against; change either and the upload is refused.
+# A pushed tag uploads one package's sdist and wheel to PyPI through Trusted
+# Publishing: PyPI accepts this workflow's OIDC token in place of an API
+# token, so there is no secret to store. Each project's publisher on PyPI is
+# registered against this workflow's file name (publish.yml) and the
+# environment below (pypi); change either and the upload is refused.
 #
-# Only python-v* tags publish.
+# The tag names the package and its version:
+#
+#   seriessource-v0.0.1  ->  seriessource/   (seriessource)
+#   figo-v0.0.1          ->  figo/           (figo)
+#   python-v0.1.0        ->  python/         (lightspeed-series)
 #
 # There is deliberately no manual trigger. A release on PyPI cannot be
 # replaced, so the only way to publish is the tag that names the version.
@@ -14,6 +18,8 @@ name: Publish Python package to PyPI
 on:
   push:
     tags:
+      - "seriessource-v*"
+      - "figo-v*"
       - "python-v*"
 
 permissions:
@@ -28,27 +34,41 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    defaults:
-      run:
-        working-directory: python
     steps:
       - uses: actions/checkout@v7
 
       - uses: astral-sh/setup-uv@v10.1.0
 
+      - name: Find the package the tag names
+        id: package
+        run: |
+          case "$GITHUB_REF_NAME" in
+            seriessource-v*) folder=seriessource; dist=seriessource ;;
+            figo-v*)         folder=figo;         dist=figo ;;
+            python-v*)       folder=python;       dist=lightspeed_series ;;
+            *) echo "::error::no package for tag $GITHUB_REF_NAME"; exit 1 ;;
+          esac
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          echo "expected=$dist-${GITHUB_REF_NAME#*-v}" >> "$GITHUB_OUTPUT"
+
       - name: Run the tests
+        working-directory: ${{ steps.package.outputs.folder }}
         run: uv run pytest -q
 
       - name: Build the sdist and wheel
-        # In the workspace uv builds into the root's dist/; keep python/dist.
-        run: uv build --out-dir dist
+        working-directory: ${{ steps.package.outputs.folder }}
+        # --no-sources builds with the dependencies as PyPI will see them, not
+        # the workspace's; --out-dir keeps the files beside the package, since
+        # in the workspace uv would build into the root's dist/.
+        run: uv build --no-sources --out-dir dist
 
       # The version is pyproject.toml's, so a mismatch here means the tag is
       # not on the release commit. Better to stop than to upload a version
       # that can never be removed.
       - name: Check the built version matches the tag
+        working-directory: ${{ steps.package.outputs.folder }}
         run: |
-          expected="lightspeed_series-${GITHUB_REF_NAME#python-v}"
+          expected="${{ steps.package.outputs.expected }}"
           ls dist
           for file in dist/*; do
             case "$(basename "$file")" in
@@ -59,4 +79,4 @@ jobs:
 
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: python/dist/
+          packages-dir: ${{ steps.package.outputs.folder }}/dist/

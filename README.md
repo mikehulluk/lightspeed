@@ -35,15 +35,23 @@ uv build --out-dir dist   # sdist and wheel into python/dist/
 
 ## Releases
 
-lightspeed is released from its git tags. Its version is `version` in
-`python/pyproject.toml`; push the tag `python-v<version>` and
-`.github/workflows/publish.yml` runs the tests, builds, checks the built
-version matches the tag, and uploads to PyPI through Trusted Publishing (no
-token):
+Each package is released on its own, from its own git tag. Its version is
+`version` in its `pyproject.toml`; push the tag that names the package and
+that version, and `.github/workflows/publish.yml` runs its tests, builds it
+as PyPI will see it (`uv build --no-sources`), checks the built version
+matches the tag, and uploads to PyPI through Trusted Publishing (no token):
+
+| Tag | Package |
+| --- | --- |
+| `seriessource-v<version>` | `seriessource/` (seriessource) |
+| `figo-v<version>` | `figo/` (figo) |
+| `python-v<version>` | `python/` (lightspeed-series) |
+
+Release seriessource before the packages that need a new version of it:
 
 ```sh
-git tag -a python-v0.1.0 -m "lightspeed (Python) 0.1.0"
-git push origin python-v0.1.0
+git tag -a seriessource-v0.0.1 -m "seriessource 0.0.1"
+git push origin seriessource-v0.0.1
 ```
 
 ## Licence
