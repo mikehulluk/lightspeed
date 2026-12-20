@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "figo"
+name = "figo-format"
 version = "0.0.1"
 description = "The .figo figure-package format: one figure, its views and parameters, and the seriessource recordings it draws."
 readme = "README.md"

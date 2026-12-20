@@ -1,5 +1,7 @@
 # figo
 
+Installed with `pip install figo-format`, imported as `figo`.
+
 The `.figo` figure-package format: one figure, compiled, with its views,
 its parameters and the seriessource recordings it draws, in a zip (`.figo`)
 or a folder (`.figof`). The format is
@@ -12,7 +14,7 @@ lightspeed or limelight (a test holds it to that). limelight writes and
 reads its figure packages with it; renderers read its model.
 
 The one part that draws is `figo.mpl`, the `mpl` extra (`pip install
-"figo[mpl]"`, which brings matplotlib and lightspeed): figure packages
+"figo-format[mpl]"`, which brings matplotlib and lightspeed): figure packages
 captured from ordinary matplotlib calls, and drawn with matplotlib.
 `import figo` never loads it.
 

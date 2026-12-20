@@ -8,7 +8,7 @@ writes packages through it; any other program may. Version 2, limelight's
 before this one, is described only in "Changes from version 2" (section 14);
 nothing reads it. A version 2 package is refused with "rebuild it".
 
-The format and package were named pfig (`.pfig`, `.pfigf`, `"pfig": 3`) until 2026-12-20, when they became figo, as pfig is taken on PyPI; older notes and commits say pfig.
+The format and package were named pfig (`.pfig`, `.pfigf`, `"pfig": 3`) until 2026-12-20, when they became figo, as pfig is taken on PyPI; older notes and commits say pfig. On PyPI the package is figo-format (the name figo is reserved there); it is imported as `figo`.
 
 Examples in this form: [`../examples/`](../examples/README.md), five
 documents and four Python examples, each run by the tests. Section 15 has

@@ -1,6 +1,6 @@
 """Capturing a figure from matplotlib, and writing it as a figure package.
 
-Needs matplotlib and lightspeed: pip install "figo[mpl]".
+Needs matplotlib and lightspeed: pip install "figo-format[mpl]".
 
 `figo.mpl.subplots` is `plt.subplots`, but each call on its axes also
 records figo's model: `plot` a `Line`, `scatter` a `Scatter`, `axvspan` an

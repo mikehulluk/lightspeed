@@ -10,7 +10,7 @@ This repository holds three Python packages, one uv workspace
 |---|---|
 | [`python/`](python/) | `lightspeed-series` on PyPI (`import lightspeed`): the plots and their pyramid cache |
 | [`seriessource/`](seriessource/) | `seriessource`: the specs of recordings lightspeed plots ([doc/seriessource.md](doc/seriessource.md)) |
-| [`figo/`](figo/) | `figo`: the `.figo` figure-package format, one figure and the recordings it draws ([figo/doc/figo-format.md](figo/doc/figo-format.md)); it needs only seriessource |
+| [`figo/`](figo/) | `figo` (on PyPI as `figo-format`): the `.figo` figure-package format, one figure and the recordings it draws ([figo/doc/figo-format.md](figo/doc/figo-format.md)); it needs only seriessource |
 
 The pyramid cache's file format is written down in
 [doc/cache-format.md](doc/cache-format.md); a change to it bumps its
@@ -44,7 +44,7 @@ matches the tag, and uploads to PyPI through Trusted Publishing (no token):
 | Tag | Package |
 | --- | --- |
 | `seriessource-v<version>` | `seriessource/` (seriessource) |
-| `figo-v<version>` | `figo/` (figo) |
+| `figo-v<version>` | `figo/` (figo-format, imported as `figo`) |
 | `python-v<version>` | `python/` (lightspeed-series) |
 
 Release seriessource before the packages that need a new version of it:

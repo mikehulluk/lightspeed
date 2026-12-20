@@ -11,7 +11,7 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "figo",
+    "figo-format",
     "lightspeed-series",
     "seriessource",
 ]
@@ -625,7 +625,7 @@ wheels = [
 ]
 
 [[package]]
-name = "figo"
+name = "figo-format"
 version = "0.0.1"
 source = { editable = "figo" }
 dependencies = [

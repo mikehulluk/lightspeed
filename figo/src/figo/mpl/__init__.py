@@ -1,6 +1,6 @@
 """figo.mpl: figure packages from matplotlib, and drawn with it.
 
-Needs matplotlib and lightspeed (`pip install "figo[mpl]"`); `import figo`
+Needs matplotlib and lightspeed (`pip install "figo-format[mpl]"`); `import figo`
 alone loads neither.
 
 Capturing: ordinary matplotlib calls, recorded as a figure package.
@@ -41,7 +41,7 @@ for _needed in ("matplotlib", "lightspeed"):
         if _error.name != _needed:
             raise
         raise ImportError(f'figo.mpl needs {_needed}, which is not installed; install it with: '
-                          'pip install "figo[mpl]"') from _error
+                          'pip install "figo-format[mpl]"') from _error
 
 # Each name, and the module it comes from.
 _EXPORTS: dict[str, str] = {

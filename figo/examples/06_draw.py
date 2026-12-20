@@ -1,6 +1,6 @@
 """Drawing a figure package with matplotlib.
 
-Needs matplotlib and lightspeed: pip install "figo[mpl]".
+Needs matplotlib and lightspeed: pip install "figo-format[mpl]".
 
 `figo.mpl.draw` draws a package's figure - any package, captured or
 written with figo's model - on a matplotlib figure: one of its views, its

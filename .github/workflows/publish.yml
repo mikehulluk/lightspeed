@@ -9,7 +9,7 @@ name: Publish a Python package to PyPI
 # The tag names the package and its version:
 #
 #   seriessource-v0.0.1  ->  seriessource/   (seriessource)
-#   figo-v0.0.1          ->  figo/           (figo)
+#   figo-v0.0.1          ->  figo/           (figo-format)
 #   python-v0.1.0        ->  python/         (lightspeed-series)
 #
 # There is deliberately no manual trigger. A release on PyPI cannot be
@@ -44,7 +44,7 @@ jobs:
         run: |
           case "$GITHUB_REF_NAME" in
             seriessource-v*) folder=seriessource; dist=seriessource ;;
-            figo-v*)         folder=figo;         dist=figo ;;
+            figo-v*)         folder=figo;         dist=figo_format ;;
             python-v*)       folder=python;       dist=lightspeed_series ;;
             *) echo "::error::no package for tag $GITHUB_REF_NAME"; exit 1 ;;
           esac
