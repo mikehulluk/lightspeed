@@ -81,18 +81,26 @@ def format_hover_x(x_value: float, x_categories: CategoryAxis | None, x_time: st
 
 def render_figure_view(
     source: Source,
-    figure: MatplotlibFigure,
-    figure_id: str | None,
+    fig: MatplotlibFigure,
     *,
-    figure_view_actions: Sequence[pfig.Action] = (),
+    figure: str | None = None,
+    view: str | None = None,
     parameter_values: dict[str, Any] | None = None,
     zoom_syncs: list[Any] | None = None,
     hover_sink: list[HoverPoint] | None = None,
 ) -> None:
-    """Draws figure `figure_id` (pfig's model, `source.figures`) on
-    `figure`, with the actions of the view it is shown in
-    (`figure_view_actions`, pfig's `SetLimits` and `AddDecoration`)."""
-    figure.clear()
+    """Draws a figure of `source` on `fig`: one of its views, by id
+    (`view`, in `source.views`), with the view's actions - pfig's
+    `SetLimits` and `AddDecoration` - applied over it; or a figure as
+    written, by id (`figure`, in `source.figures`). Give exactly one.
+
+    `parameter_values` are the control parameters' values it is drawn
+    with; by default, the source's current ones
+    (`source.control_parameter_values`). A view fixes no parameter values:
+    the values are the reader's, whichever view is drawn."""
+    if (figure is None) == (view is None):
+        raise TypeError("render_figure_view draws a figure= or a view=: give exactly one")
+    fig.clear()
     # matplotlib holds an xlim callback by a weak reference, so a large
     # series' ZoomSync must be kept alive or it stops following the axes - in
     # particular a window set on a linked panel once every panel is drawn.
@@ -102,29 +110,31 @@ def render_figure_view(
         zoom_syncs = []
 
     text = source.figure_text()
-    if figure_id is None:
-        axes = figure.add_subplot(111)
-        axes.text(0.5, 0.5, "No figure selected", ha="center", va="center", fontproperties=text.body)
-        axes.set_axis_off()
-        return
+    if view is None:
+        figure_id, figure_view_actions = str(figure), ()
+    else:
+        found = source.views.get(view)
+        if found is None:
+            _draw_notice(fig, f"Unknown view: {view}", text)
+            return
+        figure_id, view_model = found
+        figure_view_actions = view_model.actions
 
     package = source.figures.get(figure_id)
     if package is None:
-        axes = figure.add_subplot(111)
-        axes.text(0.5, 0.5, f"Unknown figure: {figure_id}", ha="center", va="center", fontproperties=text.body)
-        axes.set_axis_off()
+        _draw_notice(fig, f"Unknown figure: {figure_id}", text)
         return
     model = package.figure
 
     if model.map is not None:
-        axes = figure.add_subplot(111)
+        axes = fig.add_subplot(111)
         _draw_map_contents(source, axes, figure_id, model.map)
         return
 
     specs = model.panels
     if not specs:
         raise TypeError(f"figure {figure_id!r} has no panels")
-    panels = _add_panels(figure, specs)
+    panels = _add_panels(fig, specs)
     _share_x_axes(panels, specs)
     _share_y_axes(panels, specs)
     labels_x = _panels_labelling_x(panels, specs)
@@ -153,7 +163,14 @@ def render_figure_view(
     _reapply_x_windows(panels, specs, figure_view_actions)
     # Stacked panels' y labels sit at one x whatever width their tick labels
     # take, so the column reads as one. A placed panel is where its frame put it.
-    figure.align_ylabels([axes for axes in panels if axes.get_subplotspec() is not None])
+    fig.align_ylabels([axes for axes in panels if axes.get_subplotspec() is not None])
+
+
+def _draw_notice(fig: MatplotlibFigure, message: str, text: FigureText) -> None:
+    """Says, in the middle of `fig`, why nothing is drawn on it."""
+    axes = fig.add_subplot(111)
+    axes.text(0.5, 0.5, message, ha="center", va="center", fontproperties=text.body)
+    axes.set_axis_off()
 
 
 def _reapply_x_windows(
@@ -1155,24 +1172,12 @@ def _source_of(package: Any, recordings: Any, files: Mapping[str, bytes] | None,
     return Source({package.figure.id: package}, found, files=all_files, text=text)
 
 
-def _view_actions(package: pfig.FigurePackage, view: str | pfig.View | None) -> tuple[pfig.Action, ...]:
-    if view is None:
-        return ()
-    if isinstance(view, pfig.View):
-        return tuple(view.actions)
-    for candidate in package.views:
-        if candidate.id == view:
-            return tuple(candidate.actions)
-    raise KeyError(f"figure {package.figure.id!r} has no view {view!r}; it has "
-                   f"{', '.join(repr(item.id) for item in package.views)}")
-
-
 def draw(
     package: pfig.FigurePackage | pfig.OpenedPackage,
     recordings: Mapping[str, ss.RecordingSpec] | Sequence[ss.RecordingSpec] = (),
     fig: MatplotlibFigure | None = None,
     *,
-    view: str | pfig.View | None = None,
+    view: str | None = None,
     parameters: Mapping[str, Any] | None = None,
     width: int = PREVIEW_COLUMN_PX,
     text: FigureText | None = None,
@@ -1183,8 +1188,8 @@ def draw(
     `package` is a `pfig.FigurePackage`, with the `recordings` it draws (by
     id, or a list), or a `pfig.OpenedPackage`, which brings its held
     recordings (give `recordings` for those it refers to). `view` is one of
-    its views, by id, or a `pfig.View`: its limits and decorations are
-    drawn too. `parameters` set control parameters' values (each starts at
+    its views, by id: its limits and decorations are drawn too; with none,
+    the figure as written. `parameters` set control parameters' values (each starts at
     its default). `text` is what its text is set in (`FigureText`),
     matplotlib's own by default; `files` the files its map layers draw, for
     a `FigurePackage`.
@@ -1196,7 +1201,9 @@ def draw(
     source = _source_of(package, recordings, files, text)
     (figure_id, document), = source.figures.items()
     model = document.figure
-    actions = _view_actions(document, view)
+    if view is not None and view not in source.views:
+        raise KeyError(f"figure {figure_id!r} has no view {view!r}; it has "
+                       f"{', '.join(repr(item.id) for item in document.views)}")
     values = dict(source.control_parameter_values)
     unknown = set(parameters or {}) - set(values)
     if unknown:
@@ -1210,8 +1217,8 @@ def draw(
         pixels = figure_width_px(model, width, LAYOUT_DPI)
         fig = new_figure(pixels, int(pixels * figure_aspect(model)))
     zoom_syncs: list[Any] = []
-    render_figure_view(source, fig, figure_id, figure_view_actions=actions, parameter_values=values,
-                       zoom_syncs=zoom_syncs)
+    render_figure_view(source, fig, figure=figure_id if view is None else None, view=view,
+                       parameter_values=values, zoom_syncs=zoom_syncs)
     # matplotlib holds a large series' zoom callbacks weakly: they live as long as the figure.
     fig._pfig_zoom_syncs = zoom_syncs  # type: ignore[attr-defined]
     return fig

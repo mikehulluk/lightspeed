@@ -15,6 +15,7 @@ from matplotlib.figure import Figure
 
 import pfig
 import pfig.mpl
+from pfig.mpl.drawing import render_figure_view
 from pfig.mpl.source import Source
 from pfig.mpl.write import write_pfig
 
@@ -58,6 +59,27 @@ def test_a_view_and_parameters_are_drawn(tmp_path: Path) -> None:
     [axes] = figure.axes
     assert tuple(float(limit) for limit in axes.get_xlim()) == (0.0, 3.0)
     assert [line.get_label() for line in axes.get_lines()] == ["v"]
+
+
+
+def test_render_figure_view_draws_a_view_by_id_or_a_figure_as_written(tmp_path: Path) -> None:
+    spec = _recording(tmp_path)
+    source = Source({"run": _package(spec)}, {"run": spec})
+    viewed, written = Figure(), Figure()
+    render_figure_view(source, viewed, view="run-start")
+    render_figure_view(source, written, figure="run")
+    assert tuple(float(limit) for limit in viewed.axes[0].get_xlim()) == (0.0, 3.0)
+    assert tuple(float(limit) for limit in written.axes[0].get_xlim()) != (0.0, 3.0)
+    # A view fixes no parameter values: they are given, or the source's.
+    render_figure_view(source, viewed, view="run-start", parameter_values={"which": "v"})
+    assert [line.get_label() for line in viewed.axes[0].get_lines()] == ["v"]
+    with pytest.raises(TypeError, match="exactly one"):
+        render_figure_view(source, Figure(), figure="run", view="run-start")
+    with pytest.raises(TypeError, match="exactly one"):
+        render_figure_view(source, Figure())
+    unknown = Figure()
+    render_figure_view(source, unknown, view="nope")
+    assert [text.get_text() for text in unknown.axes[0].texts] == ["Unknown view: nope"]
 
 
 def test_an_unknown_view_or_parameter_is_refused(tmp_path: Path) -> None:

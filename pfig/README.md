@@ -145,7 +145,13 @@ with pfig.open("trace.pfig") as opened:
   preview=Preview())` is the PNG a package holds. `Preview(column_px, dpi,
   text, draft)` says how. `FigureText` is what a figure's text is set in
   (`FigureText.default()`, matplotlib's own); `Source` is what drawing
-  reads, for a viewer that draws many figures.
+  reads, for a viewer that draws many figures, and
+  `pfig.mpl.drawing.render_figure_view(source, fig, *, figure=None,
+  view=None, parameter_values=None, ...)` draws one of its views by id
+  (its actions applied), or a figure as written by id: give exactly one.
+  It looks the view up in `source.views`; a view fixes no parameter
+  values, so `parameter_values` (by default the source's current ones)
+  are drawn whichever view it is.
 - **Data and builders**: `Dataset`, `read_dataset`, `write_dataset`,
   `csv_dataset`, `column`; `ControlParameter` (`.when()` for an artist's
   `visible_when=`, `.dropdown()`, `.slider()`), `TextOption`, and the
