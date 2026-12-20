@@ -3,14 +3,17 @@ name: Publish a Python package to PyPI
 # A pushed tag uploads one package's sdist and wheel to PyPI through Trusted
 # Publishing: PyPI accepts this workflow's OIDC token in place of an API
 # token, so there is no secret to store. Each project's publisher on PyPI is
-# registered against this workflow's file name (publish.yml) and the
-# environment below (pypi); change either and the upload is refused.
+# registered against this workflow's file name (publish.yml) and its own
+# environment; change either and the upload is refused.
 #
-# The tag names the package and its version:
+# The tag names the package, its version and its environment. Each package
+# needs an environment of its own: PyPI tells publishers apart only by
+# repository, workflow and environment, so two projects sharing all three
+# would get one project's token.
 #
-#   seriessource-v0.0.1  ->  seriessource/   (seriessource)
-#   figo-v0.0.1          ->  figo/           (figo-format)
-#   python-v0.1.0        ->  python/         (lightspeed-series)
+#   seriessource-v0.0.1  ->  seriessource/   (seriessource)       pypi-seriessource
+#   figo-v0.0.1          ->  figo/           (figo-format)        pypi-figo-format
+#   python-v0.1.0        ->  python/         (lightspeed-series)  pypi
 #
 # There is deliberately no manual trigger. A release on PyPI cannot be
 # replaced, so the only way to publish is the tag that names the version.
@@ -28,7 +31,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: ${{ startsWith(github.ref_name, 'seriessource-v') && 'pypi-seriessource' || startsWith(github.ref_name, 'figo-v') && 'pypi-figo-format' || 'pypi' }}
     # A job-level permissions block replaces the workflow's, so contents has
     # to be repeated here or the checkout cannot read the repository.
     permissions:

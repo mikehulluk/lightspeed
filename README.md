@@ -39,13 +39,15 @@ Each package is released on its own, from its own git tag. Its version is
 `version` in its `pyproject.toml`; push the tag that names the package and
 that version, and `.github/workflows/publish.yml` runs its tests, builds it
 as PyPI will see it (`uv build --no-sources`), checks the built version
-matches the tag, and uploads to PyPI through Trusted Publishing (no token):
+matches the tag, and uploads to PyPI through Trusted Publishing (no token).
+Each package publishes from a GitHub environment of its own, which its
+publisher on PyPI names:
 
-| Tag | Package |
-| --- | --- |
-| `seriessource-v<version>` | `seriessource/` (seriessource) |
-| `figo-v<version>` | `figo/` (figo-format, imported as `figo`) |
-| `python-v<version>` | `python/` (lightspeed-series) |
+| Tag | Package | Environment |
+| --- | --- | --- |
+| `seriessource-v<version>` | `seriessource/` (seriessource) | `pypi-seriessource` |
+| `figo-v<version>` | `figo/` (figo-format, imported as `figo`) | `pypi-figo-format` |
+| `python-v<version>` | `python/` (lightspeed-series) | `pypi` |
 
 Release seriessource before the packages that need a new version of it:
 
