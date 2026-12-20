@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "figo"
+version = "0.0.1"
+description = "The .figo figure-package format: one figure, its views and parameters, and the seriessource recordings it draws."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Mike Hull" }]
+# The format needs seriessource (recordings, axis kinds, the colour rule)
+# and nothing that draws: no matplotlib, Qt, Typst, Pillow or lightspeed;
+# figo.mpl, which captures and draws with matplotlib, is the `mpl` extra.
+dependencies = [
+    "seriessource",
+]
+
+[project.optional-dependencies]
+# figo.mpl: figure packages captured from matplotlib, and drawn with it (large
+# series through lightspeed).
+mpl = ["matplotlib>=3.8", "lightspeed-series[mpl]>=0.1,<0.2", "numpy>=1.26"]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "hypothesis>=6.100", "h5py>=3.10", "numpy>=1.26", "matplotlib>=3.8", "lightspeed-series[mpl]"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+figo = ["py.typed"]
+
+# While developing, the seriessource beside this package (the repository
+# root is a uv workspace).
+[tool.uv.sources]
+seriessource = { workspace = true }
+lightspeed-series = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

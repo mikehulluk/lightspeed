@@ -1,0 +1,27 @@
+{
+  "datasets": [
+    {"dataSha256": "5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c", "id": "depth-measurements", "kind": "held"}
+  ],
+  "figure": {
+    "forms": [],
+    "id": "salinity-against-depth",
+    "panels": [
+      {
+        "artists": [
+          {"alpha": 0.7, "colorBy": "temperature-c", "colorLabel": "Temperature (°C)", "data": "depth-measurements",
+           "edgeWidth": 0, "kind": "scatter", "sizeBy": "sample-volume-ml", "x": "depth-m", "y": "salinity"}
+        ],
+        "id": "plot",
+        "legend": false,
+        "x": {"kind": "continuous", "label": "Depth", "unit": "m"},
+        "y": {"kind": "continuous", "label": "Salinity", "scale": "log", "unit": "PSU",
+              "limits": {"kind": "number", "lower": 1, "upper": 100}}
+      }
+    ],
+    "title": "Salinity against depth"
+  },
+  "kind": "figurePackage",
+  "figo": 3,
+  "parameters": [],
+  "views": [{"actions": [], "id": "salinity-against-depth"}]
+}

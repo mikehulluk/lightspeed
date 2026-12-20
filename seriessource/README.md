@@ -2,7 +2,7 @@
 
 Describe recorded array data where it lies, with no intermediate write: one
 specification, in Python and JSON, read by lightspeed, timeseries.basis,
-limelight and pfig. The reference is
+limelight and figo. The reference is
 [../doc/seriessource.md](../doc/seriessource.md); why its rules are as they
 are, [../doc/seriessource-decisions.md](../doc/seriessource-decisions.md).
 
@@ -34,6 +34,6 @@ with spec.open() as recording:
 - **Downloads** of `https` files, all through `ss.downloads` (sign-in with
   the extra `seriessource[signin]`).
 - **JSON**: `ss.read_json` and `ss.write_json`, the one reader and writer
-  of every document, pfig's included.
+  of every document, figo's included.
 
 Examples, one folder per level, are in [examples/](examples/README.md).

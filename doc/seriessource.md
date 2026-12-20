@@ -6,7 +6,7 @@ section 14's questions are open.
 
 ## 1. What it is for
 
-lightspeed, timeseries.basis, limelight and pfig read recorded data. Each
+lightspeed, timeseries.basis, limelight and figo read recorded data. Each
 names its data by **one specification**: a JSON form, kept in `.ssrec`
 files, that says which files hold which arrays and what they mean. It reads
 data **from the files as they are, with no intermediate write**
@@ -16,7 +16,7 @@ data **from the files as they are, with no intermediate write**
 
 - **Not a plotting or analysis library.** No pyramids, windows or statistics.
 - **Not a package format.** limelight's packages (`.limelight`, `.llds`,
-  `.pfig` and their folder and `.local` forms) stay limelight's: containers
+  `.figo` and their folder and `.local` forms) stay limelight's: containers
   that hold specs and the files they name.
 - **Not the live stream of rolling-series.md**, which is samples appended in
   memory by the process that draws them.
@@ -62,7 +62,7 @@ prose: `ss.user_cache_folder()`, `ss.downloads.folder()`, lightspeed's
 `cache_folder=` and `$LIGHTSPEED_CACHE_FOLDER`.
 
 **In Python, the fields that name a thing are positional and the rest are
-keywords**, as pfig's model is: `ss.Column("force", "double", unit="N")`,
+keywords**, as figo's model is: `ss.Column("force", "double", unit="N")`,
 `ss.Table("fast", columns=[...], parts=[...], x="time")`,
 `ss.Hdf5("run.h5", "/force", column=2)`. `ss.Column("force", "double", "N")`
 is a `TypeError`, so a value cannot land in the wrong field.
@@ -79,14 +79,14 @@ is a `TypeError`, so a value cannot land in the wrong field.
   a value, and a reader refuses it. `to_json()` writes
   only what was set, never a default it filled in.
 - **Strict text.** Every document is read by `ss.read_json(data, where)`,
-  which pfig's `spec.json` is read by too. It refuses text that is not UTF-8,
+  which figo's `spec.json` is read by too. It refuses text that is not UTF-8,
   a byte order mark, a key given twice in one object, `null`, `NaN` and
   `Infinity` (and a number too large to be a finite float), an integer beyond
   ±(2^53 − 1) and a string holding a lone surrogate, as an `ss.JsonError` (a
   `SpecError`) naming the place in the document (`error.place`, such as
   `tables[0].name`).
 - **One writer.** Every document is written by `ss.write_json(value)`, which
-  writes pfig's `spec.json` too: keys sorted, a two-space indent, UTF-8 not
+  writes figo's `spec.json` too: keys sorted, a two-space indent, UTF-8 not
   escaped, a final newline; a float in the shortest form that reads back
   exactly, a whole one (within ±(2^53 − 1)) as an integer. It refuses what
   `read_json` would (ValueError; TypeError for what is not JSON), so what it
@@ -1190,7 +1190,7 @@ spec = ss.from_csv("daily.csv", step="1 day", start="2024-03-30", time_zone="Eur
   `rowCount` and `sameAs`; `spec.save(path, *, overwrite=False)` writes its
   JSON in one step (a temporary file, then a rename).
 - **Nothing is replaced unless asked.** `spec.save`, `template.save`,
-  `ss.RecordingWriter` and `ss.bundle` (and pfig's `write`) take
+  `ss.RecordingWriter` and `ss.bundle` (and figo's `write`) take
   `overwrite=False`: a file already where they write is a `FileExistsError`,
   raised before anything is written, unless `overwrite=True`. Replacing a
   data file silently would invalidate every spec checked against it.
@@ -1792,8 +1792,8 @@ spec = out.spec                                       # checked, with spec.image
 - **lightspeed** plots specs: its reference is
   [python/README.md](../python/README.md), its examples
   [python/examples/seriessource](../python/examples/seriessource).
-- **pfig**, the figure-package format, holds recordings as `.ssrec` files:
-  [pfig/doc/pfig-format.md](../pfig/doc/pfig-format.md).
+- **figo**, the figure-package format, holds recordings as `.ssrec` files:
+  [figo/doc/figo-format.md](../figo/doc/figo-format.md).
 - **timeseries.basis** opens a spec as a recording (`Recording.open(spec)`)
   and saves through `RecordingWriter`; **limelight** names its datasets as
   `.ssrec` files. Each documents its own use.

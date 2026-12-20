@@ -63,7 +63,7 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def is_id(value: Any) -> bool:
-    """Whether `value` is an id, a recording's or template's (and pfig's)."""
+    """Whether `value` is an id, a recording's or template's (and figo's)."""
     return isinstance(value, str) and _ID.fullmatch(value) is not None
 
 

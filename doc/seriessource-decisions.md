@@ -2,9 +2,9 @@
 
 Why some rules of [seriessource.md](seriessource.md) are as they are, where
 that is not plain from the rule. Only rules still in force are here; the
-reference says what each rule is. lightspeed's and pfig's own decisions are
+reference says what each rule is. lightspeed's and figo's own decisions are
 in [python/examples/seriessource/README.md](../python/examples/seriessource/README.md)
-and [pfig/doc/pfig-format.md](../pfig/doc/pfig-format.md).
+and [figo/doc/figo-format.md](../figo/doc/figo-format.md).
 
 ## Principles
 
@@ -25,7 +25,7 @@ and [pfig/doc/pfig-format.md](../pfig/doc/pfig-format.md).
 
 - **No floats in a spec.** A number that is not a whole one is text
   (`"0.001"`), read exactly as a fraction, so a spec's canonical JSON (RFC
-  8785) and its hashes are the same in every language. pfig documents hold
+  8785) and its hashes are the same in every language. figo documents hold
   finite floats; the one writer (`ss.write_json`) writes a whole one as an
   integer so that one number is one form.
 - **`null` is never a value**: a field is given or left out, so there is one

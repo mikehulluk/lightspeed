@@ -10,7 +10,7 @@ This repository holds three Python packages, one uv workspace
 |---|---|
 | [`python/`](python/) | `lightspeed-series` on PyPI (`import lightspeed`): the plots and their pyramid cache |
 | [`seriessource/`](seriessource/) | `seriessource`: the specs of recordings lightspeed plots ([doc/seriessource.md](doc/seriessource.md)) |
-| [`pfig/`](pfig/) | `pfig`: the `.pfig` figure-package format, one figure and the recordings it draws ([pfig/doc/pfig-format.md](pfig/doc/pfig-format.md)); it needs only seriessource |
+| [`figo/`](figo/) | `figo`: the `.figo` figure-package format, one figure and the recordings it draws ([figo/doc/figo-format.md](figo/doc/figo-format.md)); it needs only seriessource |
 
 The pyramid cache's file format is written down in
 [doc/cache-format.md](doc/cache-format.md); a change to it bumps its
@@ -24,7 +24,7 @@ The pyramid cache's file format is written down in
 
 ## Python
 
-lightspeed and pfig are developed against the seriessource beside them:
+lightspeed and figo are developed against the seriessource beside them:
 
 ```sh
 cd python

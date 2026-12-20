@@ -1,13 +1,13 @@
 """Reading and writing JSON text strictly (doc/seriessource.md, section
 4.1): the one reader and the one writer of seriessource's documents, and of
-pfig's.
+figo's.
 
 What it refuses, whichever format the document is: text that is not UTF-8,
 a byte order mark, a key given twice in one object, `null`, NaN and
 Infinity (and a number too large to be a finite float), an integer beyond
 ±(2^53 − 1), and a string holding a lone surrogate. Each format then has its
 own rules for the values it is left with: a seriessource spec holds no
-floats, a pfig document only finite ones.
+floats, a figo document only finite ones.
 
 `write_json` writes only what `read_json` reads back as the same value, and
 one value always as the same bytes: keys sorted, a two-space indent, UTF-8
